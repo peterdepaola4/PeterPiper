@@ -415,6 +415,66 @@ def load_rundata(path, condition: Optional[str] = None) -> RunData:
     return RunData.from_run(load_run(path), condition=condition)
 
 
+def common_options(runs: Sequence[RunData]) -> Tuple[List[str], List[str]]:
+    """4.2: (compartments, channels) that EVERY run has - the only choices offered, so
+    a graph never asks a movie for something it does not have. Channel order: the
+    first run's."""
+    runs = [r for r in runs if r is not None]
+    if not runs:
+        return [], []
+    comps = [c for c in COMPS if all(c in r.meas for r in runs)]
+    have = [set(r.channels) for r in runs[1:]]
+    chans = [c for c in runs[0].channels if all(c in h for h in have)]
+    return comps, chans
+
+
+def fit_quantity(q: Quantity, comps: Sequence[str], chans: Sequence[str],
+                 n_runs: int = 2) -> Tuple[Quantity, List[str]]:
+    """q with every compartment / channel switched to one of the offered ones (comps,
+    chans), and a short note per switch. Nothing to switch to: q unchanged."""
+    notes: List[str] = []
+    who = "This movie has no" if n_runs <= 1 else "Not every movie has"
+    if comps and q.comp not in comps:
+        new = comps[0]
+        notes.append(f"{who} {COMP_ADJ.get(q.comp, q.comp)} ROIs - showing "
+                     f"{COMP_ADJ.get(new, new)}.")
+        q = replace(q, comp=new)
+    if q.comp2 and (q.comp2 not in comps or q.comp2 == q.comp):
+        notes.append(f"{who} {COMP_ADJ.get(q.comp2, q.comp2)} ROIs - showing "
+                     f"{COMP_ADJ.get(q.comp, q.comp)} only.")
+        q = replace(q, comp2="")
+    chs = q.channels()
+    if chans and chs and any(c not in chans for c in chs):
+        out: List[str] = []
+        for c in chs:
+            if c in chans and c not in out:
+                out.append(c)
+                continue
+            new = next((v for v in chans if v not in out and v not in chs), None) or \
+                next((v for v in chans if v not in out), chans[0])
+            notes.append(f"{who} {c} - showing {new}.")
+            out.append(new)
+        q = replace(q, chan="/".join(out))
+    return q, notes
+
+
+def fit_spec(spec: "GraphSpec", comps: Sequence[str], chans: Sequence[str],
+             n_runs: int = 2) -> Tuple["GraphSpec", List[str]]:
+    """spec with Y, X, Z and the value conditions moved onto offered compartments /
+    channels (fit_quantity); the notes say what was switched (each once)."""
+    notes: List[str] = []
+
+    def fit(q):
+        if q is None:
+            return None
+        q2, n = fit_quantity(q, comps, chans, n_runs)
+        notes.extend(m for m in n if m not in notes)
+        return q2
+    fl = tuple(replace(f, q=fit(f.q)) if f.q is not None else f for f in spec.filters)
+    out = replace(spec, y=fit(spec.y), x=fit(spec.x), z=fit(spec.z), filters=fl)
+    return (spec if out == spec else out), notes
+
+
 def _condition(name: str) -> str:
     try:
         from .celllines import match

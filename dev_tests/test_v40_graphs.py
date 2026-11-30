@@ -22,7 +22,8 @@ F) parser: the user's three sentences, 20+ variations, errors with suggestions,
    spec -> sentence -> spec round trip (many specs), autocomplete, highlighting.
 G) recipes (favourites, recent) in the user's folder; table export (CSV / Excel with the
    sentence on top, never overwriting).
-H) widget: rows <-> sentence, swap, condition rows (4.1), star / recent, hover / click -> cell_clicked,
+H) widget: rows <-> sentence, swap, condition rows (4.1), saved / recent graphs (4.2: in
+   'Graphs ▾'), 'One line per' hidden for one run, hover / click -> cell_clicked,
    export PNG / SVG, auto-fit after changes and resizes, redraw time, screenshots of the
    user's three example graphs.
 I) Compare: the builder is the main page, gets the ticked runs, split by run / condition,
@@ -753,19 +754,20 @@ def part_h(app):
     p = w.set_sentence("F/F0 GFP vs time where DAPI is big")
     ok("H a typed condition that is not understood: an issue under the box, no row added",
        not p.ok and not w.spec().filters and "needs a comparison" in w.lbl_issue.text())
-    # star / recent
+    # saved / recent (4.2, changed on purpose: the star and the recent strip moved into
+    # 'Graphs ▾' - 'Save this graph…', 'Saved graphs ▸', 'Recent graphs ▸')
     w.set_sentence(EX1)
     w._remember_recent()
     w.set_sentence("F/F0 GFP vs time")
     w._remember_recent()
-    w._star()
-    ok("H star: the graph becomes a favourite; the recent strip lists the others",
-       w.btn_star.isChecked() and G.is_favourite(w.sentence()) and
-       any(b.text().startswith("★") for b in w._recent_btns) and
-       any("R/R0 nuclear Cy5/GFP" in b.text() for b in w._recent_btns),
-       [b.text() for b in w._recent_btns])
-    rb = next(b for b in w._recent_btns if "R/R0 nuclear Cy5/GFP" in b.text())
-    rb.click()
+    w.save_graph("F/F0 GFP")
+    w._fill_graphs_menu()
+    rec = [a.text() for a in w.menu_recent.actions()]
+    ok("H save this graph: kept as a saved graph; 'Recent graphs ▸' lists the others",
+       G.is_favourite(w.sentence()) and
+       [a.text() for a in w.menu_saved.actions()][0] == "F/F0 GFP" and
+       any("R/R0 nuclear Cy5/GFP" in t for t in rec), rec)
+    next(a for a in w.menu_recent.actions() if "R/R0 nuclear Cy5/GFP" in a.text()).trigger()
     pump()
     ok("H one click on a recent graph shows it again", w.spec().y == Q("nucleus", "Cy5/GFP",
                                                                          "rr0"))
@@ -813,7 +815,9 @@ def part_h(app):
     w._set_opt("drift", (2, 9))
     ok("H the drift add-on from Options: in the spec and the sentence",
        w.spec().drift == (2, 9) and "drift corrected frames 2-9" in w.ed.text())
-    ok("H 'Runs' split menu hidden for one run", not w.menu_split.menuAction().isVisible())
+    # 4.2 (changed on purpose): Options' 'Runs' menu became the 'One line per' row
+    ok("H 'One line per' hidden for one run (the analysis window)",
+       not w.row_line.isVisibleTo(w) and "split" not in w._opt_actions)
     # export
     pn = w.export_image(OUT / "plot.png")
     ps = w.export_image(OUT / "plot.svg")
@@ -876,7 +880,8 @@ def part_i(app):
     res = b.result()
     ok("I colour by condition across runs: U2OS (2 dishes) and HeLa",
        not res.error and len(res.groups) == 6 and res.n_runs == 3 and
-       b.menu_split.menuAction().isVisible(), (res.error, [g.label for g in res.groups]))
+       b.row_line.isVisible() and b.cmb_line.currentText() == "cell line",
+       (res.error, [g.label for g in res.groups]))
     b.set_sentence("F/F0 GFP vs time, per run")
     b.redraw()
     pump()

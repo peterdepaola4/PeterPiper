@@ -31,7 +31,7 @@ D) the app loop (app.run_loop with a fake UI): Next movie opens the next movie
    request from the start screen loads its run, Choose another file goes back,
    Switch user, errors; load_run uses load_run_file when there, else
    _load_roi_file, and waits until the window is not busy; the real window
-   class opens through the same path; charlotte is installed guarded.
+   class opens through the same path; no Charlotte's Web any more (4.1).
 E) recent analyses: from a made-up run list, the newest 8 of this user's runs
    (one per movie; others' runs and missing files left out); Open asks for that
    movie and run; Results folder opens it; a movie that is not here cannot be
@@ -705,30 +705,7 @@ def part_d():
        (loaded == ["saved_ROIs.npz"] or hasattr(win, "load_run_file")) and
        A.request_of(win) == {"nd2": "next.nd2", "run": None}, str(loaded))
 
-    ok("D charlotte: missing -> left out, no error", A._install_charlotte(APP) in (True, False))
-    fake = types.ModuleType("peterpiper.gui.charlotte")
-    got = []
-    fake.install = lambda app: got.append(app)
-    import peterpiper.gui as G
-    real_mod = sys.modules.get("peterpiper.gui.charlotte")
-    real_attr = getattr(G, "charlotte", None)
-    sys.modules["peterpiper.gui.charlotte"] = fake
-    G.charlotte = fake                       # the real game may be imported already
-    try:
-        r1 = A._install_charlotte(APP)
-        fake.install = lambda app: 1 / 0
-        r2 = A._install_charlotte(APP)
-    finally:
-        if real_mod is not None:
-            sys.modules["peterpiper.gui.charlotte"] = real_mod
-        else:
-            sys.modules.pop("peterpiper.gui.charlotte", None)
-        if real_attr is not None:
-            G.charlotte = real_attr
-        elif getattr(G, "charlotte", None) is fake:
-            delattr(G, "charlotte")
-    ok("D ... installed with the app when there; an error in it is ignored",
-       r1 is True and got == [APP] and r2 is False)
+    ok("D no Charlotte's Web installer any more (4.1)", not hasattr(A, "_install_charlotte"))
 
 
 # ======================================================================== E

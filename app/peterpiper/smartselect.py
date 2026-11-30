@@ -15,8 +15,7 @@ others). The detector's name carries the bin, its n and its ROI count, and its
 rule and held-out score are written into the run and its Methods like any
 trained auto-detect. Plain AUTO-DETECT is unchanged and always available.
 
-Unlocking (it goes with the Charlotte's Web game: every movie you draw by hand
-grows a web): hand-draw the cells on 3 or more movies from a movie queue and
+Unlocking: hand-draw the cells on 3 or more movies from a movie queue and
 SAVE each. Which movies count: a SAVE (event 'saved') of a movie that is in the
 movie queue and on which at least one cell was added by hand since it was opened.
 New hand-drawn movies are put into bins in the bins window (review_dialog),
@@ -180,8 +179,7 @@ HOW = ("Smart auto-select picks cells the way you do. It learns from movies in w
        "better it selects on big samples. Plain AUTO-DETECT is always there too.\n\n"
        "To unlock it: choose several movies at once on the start screen (a movie\n"
        f"queue) and draw the cells BY HAND on {NEEDED} of them, pressing SAVE on each.\n"
-       "Each one also grows a web in Charlotte's Web (the pink button). Then you put\n"
-       "those movies into bins (or make a new bin and name it).\n\n"
+       "Then you put those movies into bins (or make a new bin and name it).\n\n"
        "Its rule, the bin's n and its tested accuracy go into the Methods of every run.")
 
 

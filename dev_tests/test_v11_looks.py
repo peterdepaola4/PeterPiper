@@ -13,9 +13,8 @@ A) the logo extra: 20 clicks in a row (each within 1.5 s) unlock "palettes"; 19 
 B) the crown: 100 clicks in a row unlock "crown" (99 + pause + 1 do not); 20 clicks
    then typing "peter" anywhere unlocks it (the keys still reach the field);
    typing "peter" without the clicks does not; the crown is per user, permanent.
-C) name_flair: crown prefix; Charlotte's webs 0 / 1 / 5 / 12 / 30 -> tiers 0-4
-   (emoji, colour, bold, sparkles on both ends); the emoji varies between calls;
-   the colour is readable (>= 4.5) on every theme's list backgrounds.
+C) name_flair: crown prefix, otherwise a plain name (4.1: the web flair went with
+   Charlotte's Web - an old collection file gives nothing and stays untouched).
 D) themes: about 20; every one passes validate() (WCAG 2 contrast for every text /
    background pair the style sheet uses); the style sheet parses and the icons
    are drawn for each; labels; screenshot grid of a sample window in each theme.
@@ -26,7 +25,8 @@ E) cell colours: >= 3:1 against the trace plot background (white in every theme 
    the trace pens identical whatever theme; past the palette length the trace
    pens use cell_pen_style (dashed, dotted, dash-dot); the cell list shows a
    swatch and no coloured text.
-F) eggsdlg.show_achievements: the window lists what was found and "N more hidden".
+F) eggsdlg.show_achievements: the window lists what was found (not a key of an extra
+   that no longer exists) and "N more hidden" / "You found them all!".
 Screenshots: _out/shots/ (theme grid, logo reveal, trace panel in two themes,
 user list flair, hidden extras window).
 """
@@ -34,7 +34,6 @@ from __future__ import annotations
 
 import json
 import os
-import random
 import shutil
 import sys
 import time
@@ -247,54 +246,28 @@ def part_b():
 # ===================================================================== C
 def part_c():
     become("Flair 0")
-    for name, webs in (("Flair 1", 1), ("Flair 5", 5), ("Flair 12", 12), ("Flair 30", 30)):
-        if name not in users.list_users():
-            users.add_user(name)
-        userprefs.save_for(name, "charlotte", {"collection": [f"w{i}" for i in range(webs)]})
-    rng = random.Random(3)
-    f = {n: A.name_flair(n, rng) for n in ("Flair 0", "Flair 1", "Flair 5", "Flair 12",
-                                            "Flair 30", "Crown A")}
-    ok("C 0 webs: nothing", f["Flair 0"] == {"prefix": "", "suffix": "", "bold": False,
-                                            "colour": None, "tier": 0}, str(f["Flair 0"]))
-    ok("C 1 web: a small emoji after the name, normal weight, no colour",
-       f["Flair 1"]["tier"] == 1 and f["Flair 1"]["suffix"].strip() in A.WEB_EMOJI[1]
-       and not f["Flair 1"]["bold"] and f["Flair 1"]["colour"] is None)
-    ok("C 5 webs: emoji + colour", f["Flair 5"]["tier"] == 2 and f["Flair 5"]["colour"]
-       and not f["Flair 5"]["bold"])
-    ok("C 12 webs: bold + colour + emoji", f["Flair 12"]["tier"] == 3 and f["Flair 12"]["bold"]
-       and f["Flair 12"]["colour"] and f["Flair 12"]["suffix"])
-    f30 = f["Flair 30"]
-    ok("C 30 webs: bold, sparkles on both ends", f30["tier"] == 4 and f30["bold"]
-       and f30["prefix"].startswith(A.SPARKLE) and f30["suffix"].endswith(A.SPARKLE))
-    ok("C a crown before the name (Crown A)", f["Crown A"]["prefix"] == A.CROWN
-       and f["Crown A"]["tier"] == 0)
-    seen = {A.name_flair("Flair 30")["suffix"] for _ in range(40)}
-    ok("C the emoji changes between calls", len(seen) >= 3, str(len(seen)))
-    bad = []
-    for name in TH.THEMES:
-        t = TH.apply(APP, name, 10.0)
-        cols = []
-        for u in ("Flair 5", "Flair 12", "Flair 30"):
-            c = A.name_flair(u)["colour"]
-            cols.append(c)
-            for b in TH.tint_backgrounds(t):
-                if CV.contrast(c, b) < 4.5:
-                    bad.append(f"{name} {u} {c} on {b}: {CV.contrast(c, b):.2f}")
-        if name == "midnight":
-            mid = cols
-    ok("C the name colours are readable (>= 4.5) on every theme", not bad, "; ".join(bad[:4]))
+    if "Flair 30" not in users.list_users():
+        users.add_user("Flair 30")
+    old = {"collection": [f"w{i}" for i in range(30)]}          # a 1.1 - 4.0 web collection
+    userprefs.save_for("Flair 30", "charlotte", old)
+    f = {n: A.name_flair(n) for n in ("Flair 0", "Flair 30", "Crown A")}
+    plain = {"prefix": "", "suffix": "", "bold": False, "colour": None}
+    ok("C no extra: a plain name", f["Flair 0"] == plain, str(f["Flair 0"]))
+    ok("C an old web collection gives no flair (4.1)", f["Flair 30"] == plain,
+       str(f["Flair 30"]))
+    ok("C ... and its file is left as it was", userprefs.load_for("Flair 30", "charlotte") == old)
+    ok("C a crown before the name (Crown A), nothing else",
+       f["Crown A"] == dict(plain, prefix=A.CROWN), str(f["Crown A"]))
     for look in ("midnight", "daylight"):
         TH.apply(APP, look, 10.0)
         _flair_shot(look)
     TH.apply(APP, "midnight", 10.0)
-    ok("C tier colours get more vivid (saturation 0.55 -> 1.0)",
-       QColor(mid[0]).hslSaturationF() < QColor(mid[2]).hslSaturationF(), str(mid))
 
 
 def _flair_shot(look):
     """A picture of how a user list could show the flair."""
     lst = QListWidget()
-    for u in ("Flair 0", "Flair 1", "Flair 5", "Flair 12", "Flair 30", "Crown A"):
+    for u in ("Flair 0", "Flair 30", "Crown A"):
         fl = A.name_flair(u)
         it = QListWidgetItem(fl["prefix"] + u + fl["suffix"])
         if fl["bold"]:
@@ -525,12 +498,15 @@ def _de_lab(l1, l2):
 def part_f():
     from peterpiper.gui.eggsdlg import AchievementsDialog, show_achievements
     become("Crown A")
+    d = userprefs.load("achievements")
+    d["found"]["charlotte"] = "2026-11-02T09:00:00"     # an extra of an older version
+    userprefs.save("achievements", d)
     d = AchievementsDialog()
     d.show()
     pump(0.1)
-    ok("F the hidden extras window lists the found ones and how many are hidden",
-       d.rows == ["palettes", "crown"] and d.hidden == 1 and "1 more is hidden"
-       in d.lbl_more.text(), f"{d.rows} {d.lbl_more.text()}")
+    ok("F the hidden extras window lists the found ones (not an old extra's key) and "
+       "says all are found", d.rows == ["palettes", "crown"] and d.hidden == 0
+       and "You found them all" in d.lbl_more.text(), f"{d.rows} {d.lbl_more.text()}")
     d.grab().save(str(SHOTS / "hidden_extras.png"))
     d.close()
     ok("F show_achievements is there", callable(show_achievements))

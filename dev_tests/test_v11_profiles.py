@@ -160,7 +160,7 @@ def part_a():
     (h2 / "Prism style templates" / "look.prism").write_bytes(b"other look")
     (h2 / "Prism style templates" / "other.prism").write_bytes(b"other")
     jwrite(h2 / "Auto-detect" / "nuclei.json", {"kind": "x", "name": "nuclei"})
-    jwrite(h2 / "achievements.json", {"found": {"charlotte": "2026-11-02T09:00:00"}})
+    jwrite(h2 / "achievements.json", {"found": {"crown": "2026-11-02T09:00:00"}})
     jwrite(h2 / "queue.json", {"items": ["D:/d/m2.nd2"]})
     (h2 / "saved_files_log.jsonl").write_text('{"f": "one"}\n{"f": "two"}\n', encoding="utf-8")
     users.deactivate()
@@ -192,7 +192,7 @@ def part_a():
        and (h / "Prism style templates" / "look.prism").read_bytes() == b"ana look", str(tl))
     ok("A auto-detect, achievements, queue, saved-files log united",
        (h / "Auto-detect" / "nuclei.json").exists()
-       and set(jread(h / "achievements.json")["found"]) == {"palettes", "charlotte"}
+       and set(jread(h / "achievements.json")["found"]) == {"palettes", "crown"}
        and jread(h / "queue.json")["items"] == ["D:/d/m2.nd2"]
        and (h / "saved_files_log.jsonl").read_text(encoding="utf-8").splitlines()
        == ['{"f": "one"}', '{"f": "two"}'])

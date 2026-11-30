@@ -12,10 +12,12 @@ simply hides the extras again.
     found()                   -> {key: ISO date found}
     hidden_count()            -> how many extras of CATALOGUE are still hidden
     get / put                 -> small extra values an extra wants to keep
-    REQUIRES                  -> {extra: the extra that must be found first}
     set_target_user(name)     -> 'Who is using PeterPiper?': the user selected there
     name_flair(user)          -> how that user's name is decorated in the user list
-                                 (a crown; a little web flair for Charlotte's webs)
+                                 (a crown)
+
+A key in achievements.json that is not in CATALOGUE (an extra of an older version)
+stays in the file but is never shown or counted.
 
 Whose extras: the current user's (users.current()). Before anyone is chosen - the
 logo in "Who is using PeterPiper?" can be clicked too - an extra goes to the user
@@ -26,7 +28,6 @@ computer-level "pending" set that the next user to start takes over
 from __future__ import annotations
 
 import json
-import random
 from datetime import datetime
 from typing import Any, Dict, Optional
 
@@ -37,14 +38,9 @@ _TOPIC = "achievements"
 # Every hidden extra, with the words shown once it is found (never before).
 CATALOGUE: Dict[str, str] = {
     "palettes": "Colour palettes - you clicked the piper 20 times in a row.",
-    "charlotte": "Charlotte's Web magic - every web is Rare or Epic, and you can design "
-                 "your batch's webs before you collect them.",
     "crown": "A crown before your name - the piper clicked 100 times in a row "
              "(or his name typed).",
 }
-
-# An extra that can only be found once another one has been (that part checks it).
-REQUIRES: Dict[str, str] = {"charlotte": "palettes"}
 
 _target: Optional[str] = None          # the user selected in 'Who is using PeterPiper?'
 
@@ -163,71 +159,16 @@ def found_for(user: str) -> Dict[str, str]:
 
 # ------------------------------------------------------------- the user list
 CROWN = "\U0001F451 "                           # a crown, before the name
-# Little pictures after the name for Charlotte's webs - picked at random each
-# time the list is shown, from a set that grows with the collection.
-WEB_EMOJI = {
-    1: ("\U0001F578\ufe0f", "\U0001F577\ufe0f"),                                  # web, spider
-    2: ("\U0001F578\ufe0f", "\U0001F577\ufe0f", "\U0001F319", "\U0001F340", "\U0001F338"),
-    3: ("\U0001F578\ufe0f", "\u2728", "\U0001F4AB", "\u2b50", "\U0001F338", "\u26a1",
-        "\U0001F340"),
-    4: ("\U0001F48E", "\u2728", "\U0001F4AB", "\u2b50", "\u26a1", "\U0001F578\ufe0f",
-        "\U0001F31F"),
-}
-SPARKLE = "\u2728"
-# tier: (hue in degrees, saturation) of the name's colour - more vivid each tier
-_TIER_TINT = {2: (270.0, 0.55), 3: (300.0, 0.80), 4: (320.0, 1.00)}
 
 
-def web_tier(webs: int) -> int:
-    """0: no webs, 1: 1-2, 2: 3-9, 3: 10-24, 4: 25 or more."""
-    w = int(webs or 0)
-    return 0 if w <= 0 else 1 if w <= 2 else 2 if w <= 9 else 3 if w <= 24 else 4
-
-
-def web_count(user: str) -> int:
-    """How many Charlotte's webs a user has collected (the charlotte part keeps
-    them in that user's charlotte.json, key "collection")."""
-    try:
-        col = userprefs.load_for(user, "charlotte").get("collection", [])
-        return len(col) if isinstance(col, (list, tuple, dict)) else 0
-    except Exception:                                              # noqa: BLE001
-        return 0
-
-
-def name_flair(user: str, rng: Optional[random.Random] = None) -> Dict[str, Any]:
+def name_flair(user: str) -> Dict[str, Any]:
     """How to show `user`'s name in 'Who is using PeterPiper?':
-    {"prefix", "suffix", "bold", "colour" (None or '#RRGGBB', readable on the
-    current theme's list), "tier"}. Show it as prefix + name + suffix.
-
-    A crown before the name once "crown" is found (for good). Charlotte's webs:
-    0 nothing; 1-2 a small web / spider after the name; 3-9 and a colour; 10-24
-    bold and a brighter colour; 25+ bold, the brightest colour, sparkles on both
-    ends. The little picture is chosen at random each call (it changes each time
-    the list is shown)."""
-    rng = rng or random
-    out: Dict[str, Any] = {"prefix": "", "suffix": "", "bold": False, "colour": None,
-                           "tier": 0}
+    {"prefix", "suffix", "bold", "colour"}. Show it as prefix + name + suffix:
+    a crown before the name once "crown" is found (for good), otherwise plain."""
+    out: Dict[str, Any] = {"prefix": "", "suffix": "", "bold": False, "colour": None}
     try:
         if "crown" in found_for(user):
             out["prefix"] = CROWN
     except Exception:                                              # noqa: BLE001
         pass
-    tier = web_tier(web_count(user))
-    out["tier"] = tier
-    if tier == 0:
-        return out
-    emoji = rng.choice(WEB_EMOJI[tier])
-    out["suffix"] = " " + emoji
-    if tier >= 3:
-        out["bold"] = True
-    if tier == 4:
-        out["prefix"] += SPARKLE + " "
-        out["suffix"] += " " + SPARKLE
-    if tier >= 2:
-        try:
-            from .gui import theme as TH
-            hue, sat = _TIER_TINT[tier]
-            out["colour"] = TH.readable_tint(hue, sat, TH.current())
-        except Exception:                                          # noqa: BLE001
-            out["colour"] = None                # no colour rather than a bad one
     return out

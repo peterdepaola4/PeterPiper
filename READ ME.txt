@@ -1,16 +1,16 @@
-PeterPiper 4.0  -  quick start  (Windows and Mac: the same folder)
+PeterPiper 4.1  -  quick start  (Windows and Mac: the same folder)
 ===================================================================
 Full manual: README.html (double-click it - it opens in your web browser).
 Project page: https://github.com/peterdepaola4/PeterPiper
 
 FIRST: UNPACK THE ZIP
-  Windows: right-click PeterPiperV4.0.zip > Extract All...
-  Mac: double-click PeterPiperV4.0.zip (it unpacks itself).
+  Windows: right-click PeterPiperV4.1.zip > Extract All...
+  Mac: double-click PeterPiperV4.1.zip (it unpacks itself).
   Put the folder somewhere simple on this computer (not inside a cloud folder).
 
 START IT
-  Windows: double-click  PeterPiperV4.0.bat
-  Mac:     double-click  PeterPiperV4.0.command
+  Windows: double-click  PeterPiperV4.1.bat
+  Mac:     double-click  PeterPiperV4.1.command
   That is the only file you ever open. The first time it installs what it
   needs (about 5 minutes, internet once, about 250 MB) - keep its window open;
   a "still working" line every few seconds says what it is doing. After that
@@ -21,7 +21,7 @@ START IT
   Use that from then on.
 
 MAC: THE FIRST TIME ONLY
-  macOS may say it cannot check PeterPiperV4.0.command (it is not registered
+  macOS may say it cannot check PeterPiperV4.1.command (it is not registered
   with Apple). Then: right-click (or Control-click) the file > Open > Open.
   On newer macOS: click Done, open System Settings > Privacy & Security,
   scroll down, click "Open Anyway", then Open. After the first start macOS
@@ -42,18 +42,19 @@ NO PYTHON ON THIS COMPUTER?
              "macOS 64-bit universal2 installer".
 
 GOOD TO KNOW
-  - The install lives in  .PeterPiperV4.0  in your home folder (Windows:
-    %USERPROFILE%\.PeterPiperV4.0). Delete that folder to start fresh.
+  - The install lives in  .PeterPiperV4.1  in your home folder (Windows:
+    %USERPROFILE%\.PeterPiperV4.1). Delete that folder to start fresh.
   - It installs the exact package versions PeterPiper was tested with
     (app/requirements.txt); if this computer cannot use them it installs
     compatible versions and says so. What was really installed is listed in
-    .PeterPiperV4.0/venv/installed_versions.txt (for methods sections).
-  - Users, settings and runs from PeterPiper 1.0 - 1.2 carry over (PeterPiper
-    data). If 1.2 / 1.1 / 1.0 is installed with the same packages, 4.0 uses
-    that install and opens at once. The start screen then offers once to take
-    the older versions in: their program files and private Python go to the
-    Recycle Bin (Mac: the Trash), where you can restore them; your own files
-    stay. "Not now" / "Don't ask again for these" leave them as they are.
+    .PeterPiperV4.1/venv/installed_versions.txt (for methods sections).
+  - Users, settings and runs from PeterPiper 1.0 - 4.0 carry over (PeterPiper
+    data). If 4.0 / 1.2 / 1.1 / 1.0 is installed with the same packages, 4.1
+    uses that install and opens at once. The start screen then offers once
+    to take the older versions in: their program files and private Python
+    go to the Recycle Bin (Mac: the Trash), where you can restore them; your
+    own files stay. "Not now" / "Don't ask again for these" leave them as
+    they are.
   - Windows: "Cannot run from inside the zip"? Extract it first (see above).
     A very long folder path can stop the install: use a short one.
   - Mac: drives formatted for Windows (NTFS) can be read but not written to:

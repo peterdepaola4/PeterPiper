@@ -29,6 +29,7 @@ Shortcuts
                              Launchpad) + a Desktop alias
     write_windows_shortcut(lnk, target, icon, description)
     write_mac_app(apps_dir, launcher, icns, version)   the small wrapper app
+    mac_app_launcher(app)    the launcher that wrapper app starts ('' if not ours)
 Cloud folders (Box Drive, OneDrive, Google Drive, Dropbox, iCloud Drive)
     cloud_roots()            -> [(service, path)] that exist on this computer
     is_online_only(path)     the file's data is only online (opening downloads it)
@@ -152,7 +153,7 @@ def logs_dir(sysn: Optional[str] = None, home: Optional[Path] = None) -> Path:
 def install_home(app_name: str, env: Optional[Dict[str, str]] = None,
                  home: Optional[Path] = None) -> Path:
     """The launcher's install folder: $PETERPIPER_HOME, else ~/.<app_name>
-    (%USERPROFILE%\\.PeterPiperV4.0 on Windows, ~/.PeterPiperV4.0 on a Mac)."""
+    (%USERPROFILE%\\.PeterPiperV4.1 on Windows, ~/.PeterPiperV4.1 on a Mac)."""
     env = os.environ if env is None else env
     if env.get("PETERPIPER_HOME"):
         return Path(env["PETERPIPER_HOME"])
@@ -460,6 +461,17 @@ def is_our_mac_app(app: Path) -> bool:
             return MAC_MARK in plistlib.load(fh)
     except Exception:                                              # noqa: BLE001
         return False
+
+
+def mac_app_launcher(app: Path) -> str:
+    """4.1: the launcher a launcher-made PeterPiper.app starts (its MAC_MARK);
+    '' when it is not one of ours or cannot be read."""
+    try:
+        with open(Path(app) / "Contents" / "Info.plist", "rb") as fh:
+            info = plistlib.load(fh)
+        return str(info.get(MAC_MARK) or "") if isinstance(info, dict) else ""
+    except Exception:                                              # noqa: BLE001
+        return ""
 
 
 def mac_app_version(app: Path) -> str:

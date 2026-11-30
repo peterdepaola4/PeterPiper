@@ -1,6 +1,6 @@
 """
-PeterPiper 1.2 / 4.0: take in ("absorb") older PeterPiper versions left on this
-computer (4.0 takes in 1.2, 1.1 and 1.0 - on Windows and on a Mac).
+PeterPiper 1.2 / 4.0 / 4.1: take in ("absorb") older PeterPiper versions left on
+this computer (4.1 takes in 4.0, 1.2, 1.1 and 1.0 - on Windows and on a Mac).
 
 Profiles, settings and run lists already live in the SHARED "PeterPiper data"
 folder (users.base_dir()), so every version sees them. What each version keeps
@@ -10,8 +10,9 @@ for itself:
     shortcuts_for.txt (the .bat its shortcuts start) and error logs,
   - the PeterPiper.lnk shortcuts (program folder, Desktop, Start menu),
   - on a Mac: an older PeterPiper.app (from a .dmg) in /Applications or
-    ~/Applications (4.0; the small PeterPiper.app the 4.0 launcher makes itself
-    is never taken in - the launcher keeps it up to date).
+    ~/Applications (4.0; the small PeterPiper.app the launcher makes itself
+    (4.0 and newer) is never taken in - the launcher keeps it up to date, and
+    4.1: when it still starts the version taken in, it is re-pointed).
 
 find() looks for those (PeterPiper 1.0 and newer, older than the running one;
 PD4nav's installs are never part of this) quickly, without walking folders,
@@ -20,7 +21,8 @@ and never raises. absorb() then, for one version:
      installed package versions to <data>/logs/<version>; settings files found in
      the version folder to the current user) - nothing there is overwritten,
   2. makes the Desktop / Start-menu PeterPiper.lnk that started that version
-     start the running version's .bat,
+     start the running version's .bat (Mac, 4.1: the launcher-made
+     PeterPiper.app that started it starts the running version's .command),
   3. moves to the Recycle Bin (Mac: the Trash; platforms.move_to_trash) ONLY what
      is recognised as that version's program files, its private Python and (Mac)
      its PeterPiper.app. Anything else in its
@@ -551,40 +553,61 @@ def carry_over(f: Found, pl: Places) -> List[str]:
 def write_shortcut(lnk: Path, target: Path, icon: Optional[Path], description: str) -> bool:
     """(Re)write a Windows shortcut (platforms.write_windows_shortcut: WScript.Shell,
     paths passed as environment variables, never as code). False on any problem
-    (and always on a Mac, where the 4.0 launcher keeps its own PeterPiper.app)."""
+    (and always on a Mac, where the launcher keeps its own PeterPiper.app)."""
     return platforms.write_windows_shortcut(lnk, target, icon, description)
 
 
 def repoint_shortcuts(f: Found, pl: Places,
-                      writer: Callable[[Path, Path, Optional[Path], str], bool] = None
-                      ) -> List[str]:
+                      writer: Callable[[Path, Path, Optional[Path], str], bool] = None,
+                      mac_writer: Callable[..., Optional[Path]] = None) -> List[str]:
     """The Desktop / Start-menu PeterPiper.lnk that start this version (or a
-    PeterPiper .bat that is gone) start the running version's .bat instead."""
+    PeterPiper .bat that is gone) start the running version's .bat instead.
+    4.1 (Mac): likewise the PeterPiper.app the launcher made (platforms.MAC_MARK,
+    e.g. 4.0's in ~/Applications) starts the running version's .command."""
     writer = writer or write_shortcut
+    mac_writer = mac_writer or platforms.write_mac_app
     if pl.running_bat is None:
         return []
     olds = [_key(p) for p in f.programs + f.dev_copies]
     done: List[str] = []
+
+    def starts_this_version(t: str) -> bool:
+        """t (a launcher path) starts the version taken in: its own program
+        folder (not a developer copy), or a launcher of that version that is gone."""
+        if not t or _same(Path(t), pl.running_bat):
+            return False
+        tp = Path(t)
+        m = BAT_RE.match(tp.name)
+        if not m or (int(m.group(1)), int(m.group(2))) != f.version:
+            return False
+        mine = _key(tp.parent) in olds and not any(_same(tp.parent, d2) for d2 in f.dev_copies)
+        return mine or not tp.exists()
+
+    assets = pl.running_bat.parent / "app" / "peterpiper" / "assets"
     for d in pl.shortcut_dirs:
         lnk = Path(d) / LNK
         if not lnk.is_file():
             continue
-        t = read_lnk_target(lnk)
-        if not t or _same(Path(t), pl.running_bat):
+        if not starts_this_version(read_lnk_target(lnk)):
             continue
-        tp = Path(t)
-        m = BAT_RE.match(tp.name)
-        if not m or (int(m.group(1)), int(m.group(2))) != f.version:
-            continue
-        mine = _key(tp.parent) in olds and not any(_same(tp.parent, d2) for d2 in f.dev_copies)
-        if not (mine or not tp.exists()):
-            continue
-        icon = pl.running_bat.parent / "app" / "peterpiper" / "assets" / "PeterPiper.ico"
         from . import APP_TITLE
         desc = (f"{APP_TITLE} {pl.running[0]}.{pl.running[1]} - single-cell fluorescence "
                 "time courses")
-        if writer(lnk, pl.running_bat, icon, desc):
+        if writer(lnk, pl.running_bat, assets / "PeterPiper.ico", desc):
             done.append(f"{lnk} now starts {pl.running_bat.name}")
+    for d in pl.app_dirs:                                  # (Mac) the launcher's own app
+        app = Path(d) / f"{platforms.APP_LABEL}.app"
+        if not starts_this_version(platforms.mac_app_launcher(app)):
+            continue
+        from . import __version__
+        icns = assets / "PeterPiper.icns"
+        try:
+            made = mac_writer(Path(d), pl.running_bat, icns if icns.is_file() else None,
+                              __version__)
+        except OSError:
+            made = None
+        if made is not None:
+            done.append(f"{app} now starts {pl.running_bat.name}")
     return done
 
 

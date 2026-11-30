@@ -662,6 +662,24 @@ def part_i():
     ok("I ... but never a movie that is in the lab folder already",
        inlab.is_file() and X.upload_movie(inlab, center=c) is None)
     UP.set_server_option("upload_movies", False)
+    # 4.1: results already IN the lab folder (results root = People/<me>/Results):
+    # no upload task at all - it used to fail after every autosave with
+    # 'the second copy would be the results folder itself'
+    out_in = res                      # People/<me>/Results/OUTPUT_<movie>/<me>
+    (out_in / "PeterPiper_sessions").mkdir(parents=True, exist_ok=True)
+    ok("I results already in the lab folder: in_lab_folder() says so",
+       X.in_lab_folder(out_in) and not X.in_lab_folder(out))
+    ts = X.on_results_written(nd2, out_in, "autosave", center=c)
+    ok("I ... an autosave there makes no upload task (nothing can fail)", ts == [],
+       str([(t.title, t.state, t.error) for t in ts]))
+    ts = X.on_results_written(nd2, out_in, "export", extra=[str(out_in / exp.name)],
+                              center=c)
+    ok("I ... an export there (folder inside the lab folder) makes none either", ts == [],
+       str([(t.title, t.state, t.error) for t in ts]))
+    c.wait_all(5)
+    ok("I ... and no failed task anywhere in the list",
+       not [t for t in c.tasks() if t.state == T.FAILED],
+       str([(t.title, t.error) for t in c.tasks() if t.state == T.FAILED]))
     keep = L.link_info()
     L.unlink()
     ok("I no lab folder connected -> nothing", X.on_results_written(nd2, out, "export",

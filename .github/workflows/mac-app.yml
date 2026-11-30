@@ -9,7 +9,7 @@
 # itself when a release is published.
 #
 # 4.0: OPTIONAL. The main download is the ONE zip for Windows and Mac
-# (PeterPiperV4.1.zip, started with PeterPiperV4.1.command on a Mac - checked end to
+# (PeterPiperV4.2.zip, started with PeterPiperV4.2.command on a Mac - checked end to
 # end by launchers.yml). This self-contained app is an extra for Macs where
 # installing Python is not wanted; the updater uses its .dmg when a release has
 # one, else the zip.
@@ -77,7 +77,8 @@ jobs:
             tail -n 3 "$RUNNER_TEMP/$t.txt"
           done
           # 4.0: the other parts' portable suites (reported; a lab-data suite may skip)
-          for f in dev_tests/test_v40_*.py dev_tests/test_v41_*.py; do
+          for f in dev_tests/test_v40_*.py dev_tests/test_v41_*.py dev_tests/test_v42_*.py; do
+            [ -f "$f" ] || continue                      # 4.2: no test_v42_* yet -> skip the pattern
             t=$(basename "$f" .py)
             [ "$t" = "test_v40_launch" ] && continue
             [ "$t" = "test_v41_batch" ] && continue     # compares with this PC's 4.0.1 numbers

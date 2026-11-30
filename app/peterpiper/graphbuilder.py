@@ -1058,7 +1058,7 @@ def _group_name(run: RunData, split: str) -> str:
     if split == "run":
         return run.name
     if split == "condition":
-        return run.condition or "no condition"
+        return run.condition or "Unknown cell line"
     if split == "group":
         return run.group or run.name
     return "All cells"

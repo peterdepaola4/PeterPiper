@@ -326,17 +326,16 @@ def part_e():
        col["A old"] == col["A newest"] == col["A middle"] == DUP_COLOURS[0] and
        col["B old"] == col["B new"] == DUP_COLOURS[1] and
        cw._cells[P["solo"]][COL_FILE].background().style() == Qt.NoBrush, col)
-    ok("E older analyses in italics", cw._cells[P["A old"]][COL_LABEL].font().italic() and
-       not cw._cells[P["A newest"]][COL_LABEL].font().italic())
-    hdr = cw.tree.header()
-    ok("E sorted by Version, newest first (the default)",
-       hdr.sortIndicatorSection() == HEADERS.index("Version") and
-       hdr.sortIndicatorOrder() == Qt.DescendingOrder)
-    cw.tree.sortItems(COL_VER, Qt.DescendingOrder)
+    # 4.2 (changed on purpose): one row per movie - its newest analysis; the older ones
+    # are reached with right-click 'Use an older analysis' (no italics / Version sort)
     lab_of = {p: lab for lab, p in P.items()}
-    order = [lab_of[p] for p in cw._paths]
-    ok("E newest on top, each .nd2's older analyses right under it",
-       order == ["A newest", "A middle", "A old", "solo", "B new", "B old"], order)
+    shown = sorted(lab_of[p] for p in cw._paths)
+    ok("E one row per movie, showing its newest analysis",
+       shown == ["A newest", "B new", "solo"], shown)
+    ok("E each movie's analyses, newest first (for 'Use an older analysis')",
+       [lab_of[p] for p in cw.analyses_of(P["A newest"])] == ["A newest", "A middle", "A old"]
+       and cw.best_of(P["B old"]) == P["B new"],
+       [lab_of[p] for p in cw.analyses_of(P["A newest"])])
     cw.close()
 
 
@@ -421,24 +420,26 @@ def part_g():
         cw = CompareWindow(GS.GraphStyle().to_dict())
         for p in (e1, s1, s2):
             cw.add_run_file(p, quiet=True, check=False)
-        ok("G export + session with the same contents: ONE row, the copy kept with it",
-           len(cw._paths) == 2 and cw._copies.get(e1) == [s1] and s1 not in cw._cells,
-           (len(cw._paths), cw._copies))
+        # 4.2: one row per movie, its BEST analysis (SAVE > export > autosave): the export
+        # e1 (+ its identical copy s1) beats the later autosave s2 (changed on purpose:
+        # 4.1 showed e1 and s2 as two rows)
+        ok("G export + session with the same contents: ONE analysis, the copy kept with it; "
+           "the movie is one row (its best analysis: the export over a later autosave)",
+           cw._paths == [e1] and cw._copies.get(e1) == [s1] and s1 not in cw._cells,
+           (cw._paths, cw._copies))
         ok("G a changed later analysis is its own row: newest (2 of 2) / oldest (1 of 2)",
            cw.version_of(s2).endswith("newest of 2") and cw.version_of(e1).endswith("oldest of 2"),
            (cw.version_of(s2), cw.version_of(e1)))
-        ok("G V2.8: the Version tooltip says which other analysis (its save time), both "
-           "in one movie folder",
-           "saved 1 Nov 2026 10:00" in cw._cells[s2][COL_VER].toolTip() and
-           cw.folder_of(s2) is cw.folder_of(e1) is not None, cw._cells[s2][COL_VER].toolTip())
+        ok("G 4.2: the older analysis stays reachable (newest first), no movie folder",
+           cw.analyses_of(s2) == [s2, e1] and cw.folder_of(s2) is None, cw.analyses_of(s2))
         ok("G the copy's file is named in the tooltip", "m1_session.npz" in
            cw._cells[e1][7].toolTip())
-        ok("G adding the copy again ticks the existing row",
-           cw.add_run_file(s1, quiet=True, check=False) and len(cw._paths) == 2)
+        ok("G adding the copy again adds no row",
+           cw.add_run_file(s1, quiet=True, check=False) and len(cw._paths) == 1)
         hdr = cw.tree.header()
-        ok("G an older saved column order: Version and Saved moved right after the name",
-           [hdr.visualIndex(c) for c in (COL_LABEL, COL_VER, COL_SAVED)] == [2, 3, 4],
-           [hdr.visualIndex(c) for c in (COL_LABEL, COL_VER, COL_SAVED)])
+        ok("G 4.2: an older saved column order loads; Version and Saved are in the row's "
+           "hover, not columns", hdr.isSectionHidden(COL_VER) and hdr.isSectionHidden(COL_SAVED),
+           [hdr.isSectionHidden(c) for c in (COL_LABEL, COL_VER, COL_SAVED)])
         ok("G the Use column draws light tick boxes (seen on a dark list)",
            isinstance(cw.tree.itemDelegateForColumn(COL_USE), _TickDelegate) and
            cw.tree.styleSheet() == "")

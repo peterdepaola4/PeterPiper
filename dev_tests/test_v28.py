@@ -147,29 +147,24 @@ def part_bc(r1):
         cw._labels[r.path] = lab
     cw._mark_duplicates()
     P = {k: r.path for k, r in runs.items()}
-    fo = cw.folder_of(P["A new"])
-    ok("B two analyses of movieA are one movie folder, newest first",
-       fo is not None and fo is cw.folder_of(P["A old"]) and fo.childCount() == 2 and
-       fo.child(0).data(0, CW.PATH_ROLE) == P["A new"] and cw.folder_of(P["B"]) is None,
-       fo.text(CW.COL_LABEL) if fo else "")
-    ok("B the folder says what it is", fo is not None and "2 analyses" in fo.text(CW.COL_LABEL))
-    ok("B every run still listed, Cell line dropdowns attached",
-       set(cw._paths) == set(P.values()) and
-       all(cw.tree.itemWidget(cw._items[q], CW.COL_LINE) is cw._combos[q] for q in P.values()))
-    cw._use(P["A old"]).setCheckState(Qt.Checked)
-    cw._use(P["A new"]).setCheckState(Qt.Checked)
-    ok("B Each run: two analyses of one movie may be compared (with the red note)",
-       cw._is_on(P["A new"]) and cw._is_on(P["A old"]) and "same .nd2" in cw.duplicate_warning())
-    cw._use(P["A new"]).setCheckState(Qt.Unchecked)
+    # 4.2: one row per MOVIE (its best analysis); older analyses via right-click
+    # (changed on purpose: 1.x-4.1 listed every analysis in a movie folder)
+    ok("B one row per movie: movieA shows its newest analysis, B and C their own",
+       set(cw._paths) == {P["A new"], P["B"], P["C"]} and cw.best_of(P["A old"]) == P["A new"],
+       str([Path(q).name for q in cw._paths]))
+    ok("B every movie listed, Cell line dropdowns attached",
+       all(cw.tree.itemWidget(cw._items[q], CW.COL_LINE) is cw._combos[q] for q in cw._paths))
+    ok("B the older analysis stays reachable (newest first)",
+       cw.analyses_of(P["A new"]) == [P["A new"], P["A old"]],
+       str([Path(q).name for q in cw.analyses_of(P["A new"])]))
+    cw.use_analysis(P["A old"], remember=False)
+    ok("B 'Use an older analysis' swaps movieA's row (still one row)",
+       P["A old"] in cw._paths and P["A new"] not in cw._paths and len(cw._paths) == 3)
+    cw.use_analysis(P["A new"], remember=False)
     cw.set_mode("dishes")
     cw._use(P["A new"]).setCheckState(Qt.Checked)
-    ok("B Groups: one analysis per movie - ticking the newest unticks the older one",
-       cw._is_on(P["A new"]) and not cw._is_on(P["A old"]) and
-       fo.checkState(CW.COL_USE) == Qt.Checked)
-    fo.setCheckState(CW.COL_USE, Qt.Unchecked)
-    ok("B unticking the folder unticks its analysis", not cw._is_on(P["A new"]))
-    fo.setCheckState(CW.COL_USE, Qt.Checked)
-    ok("B ticking the folder ticks its newest analysis", cw._is_on(P["A new"]))
+    ok("B ticking movieA plots its newest analysis only",
+       cw._is_on(P["A new"]) and not cw._is_on(P["A old"]))
     for k in ("B", "C"):
         cw._use(P[k]).setCheckState(Qt.Checked)
     ok("B ticked rows bold, others dimmed",
@@ -190,13 +185,12 @@ def part_bc(r1):
        cw._cells[P["B"]][CW.COL_GROUP].text() == "U2OS" and gnames == ["U2OS", "IHH"],
        f"{cw.groups()} {gnames}")
     u = cw._gfolders["U2OS"]
-    ok("B the list is folders by group: U2OS holds its 2 dishes, both plotted",
-       u.text(CW.COL_VER) == "2 of 2 dishes plotted" and u.childCount() == 2 and
+    ok("B the list is folders by experiment: U2OS holds its 2 movies, both plotted",
+       u.text(CW.COL_VER) == "2 of 2 movies plotted" and u.childCount() == 2 and
        u.checkState(CW.COL_USE) == Qt.Checked and cw._items[P["B"]].parent() is u,
        (u.text(CW.COL_VER), u.childCount()))
-    ok("B the movie folder sits inside its group folder (A's two analyses)",
-       cw.folder_of(P["A new"]) is not None and cw.folder_of(P["A new"]).parent() is u and
-       cw.folder_of(P["A old"]) is cw.folder_of(P["A new"]))
+    ok("B 4.2: movieA's row sits straight in its experiment (no movie folder)",
+       cw._items[P["A new"]].parent() is u and cw.folder_of(P["A new"]) is None)
     lines, *_ = cw.current()
     ok("B the graph shows the groups (mean of dish means)",
        [g.label for g in lines] == ["U2OS", "IHH"] and lines[0].n_dishes == 2)
@@ -205,10 +199,19 @@ def part_bc(r1):
     QInputDialog.getText = staticmethod(lambda *a, **k: ("IHH renamed", True))
     cw._rename_group()
     ok("B rename a group: its runs follow", cw._groups[P["C"]] == "IHH renamed")
-    cw.tree.setCurrentItem(cw._gfolders["IHH renamed"])
-    cw._delete_group()
-    ok("B delete a group: its runs stay, ungrouped (in 'No group')",
-       cw._groups[P["C"]] == "" and P["C"] in cw._paths and
+    # 4.2: only an EMPTY experiment can be deleted (changed on purpose)
+    from PySide6.QtWidgets import QMessageBox
+    _info = QMessageBox.information
+    QMessageBox.information = staticmethod(lambda *a, **k: None)
+    try:
+        refused = cw.delete_group("IHH renamed") is False
+        cw.set_groups({P["C"]: ""}, ask=False)          # move C out first
+        deleted = cw.delete_group("IHH renamed") is True
+    finally:
+        QMessageBox.information = _info
+    ok("B delete an experiment: refused while it holds movies, done once empty; "
+       "its movie stays, under 'Not in an experiment'",
+       refused and deleted and cw._groups[P["C"]] == "" and P["C"] in cw._paths and
        cw._items[P["C"]].parent() is cw._gfolders[""])
     cw._gfolders["U2OS"].setCheckState(CW.COL_USE, Qt.Unchecked)
     ok("B unticking a group folder unticks its dishes",

@@ -219,14 +219,15 @@ def run(folder: Path, movie: str = "") -> int:
     ok("TRACK & MEASURE: every cell followed through every timepoint", w.track is not None)
     M, _inc = w._measured("nucleus")
     g = M.channels.index("GFP")
-    ff = M.ff0(g, 0, 5.0)                       # F/F0 of GFP, baseline timepoint 1
+    ff = M.ff0(g, 0)                            # F/F0 of GFP, baseline timepoint 1
     import numpy as np
-    sensor = [k for k in range(M.n_cells) if np.isfinite(ff[-1, k])]
+    low = M.low_vs_bg([g], 0)                   # 4.1: flagged low vs background, still measured
+    sensor = [k for k in range(M.n_cells) if not low[k]]
     late = float(np.nanmean(ff[-1, sensor])) if sensor else float("nan")
     ok("the sensor cells' GFP doubles (F/F0 = 2.0 +- 0.1 at the end)",
        len(sensor) == 8 and abs(late - 2.0) < 0.1, f"{len(sensor)} cells, F/F0 {late:.3f}")
-    ok("the cells without the sensor are left out of GFP F/F0 (ratio check)",
-       sum(1 for k in range(M.n_cells) if not np.isfinite(ff[-1, k])) == 8)
+    ok("the cells without the sensor are flagged low vs background, still measured",
+       int(np.sum(low)) == 8 and bool(np.isfinite(ff[-1]).all()))
     comps = w._export_data()
     keys = ["nucleus|csv", "nucleus|excel", "nucleus|prism", "nucleus|prismgraph",
             "nucleus|graph|dFF_GFP", "nucleus|roi_drawn", "*|methods"]

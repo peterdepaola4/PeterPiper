@@ -1016,9 +1016,9 @@ class CompareWindow(QDialog):
         rwrap.setMinimumWidth(360)
         split.addWidget(rwrap)
         self._rd: Dict[str, object] = {}          # run path -> graphbuilder.RunData
-        split.setStretchFactor(0, 11)
-        split.setStretchFactor(1, 9)
-        split.setSizes([560, 820])           # 4.0: the graph builder gets the room
+        split.setStretchFactor(0, 2)         # 4.1: the runs list stays narrow ...
+        split.setStretchFactor(1, 5)         # ... and the graph builder gets the room
+        split.setSizes([420, 940])
         self.setMinimumSize(900, 560)
         self._cap_combos()
         self.vsplit.setSizes([2000, scroll.minimumHeight()])

@@ -232,7 +232,8 @@ def main() -> int:
         users.activate(chosen)
         mine, _ = load_settings()                 # this user's look and text size
         from . import measure                     # ... and ratio baseline check
-        measure.set_min_snr(getattr(mine, "ratio_min_snr", 5.0))
+        measure.set_min_snr(getattr(mine, "ratio_min_snr", 5.0))   # kept: nothing is blanked
+        measure.set_low_bg(getattr(mine, "low_bg_multiple", 1.5))  # 4.1: the 'low' flag level
         theme.apply(app, getattr(mine, "ui_theme", "") or theme.DEFAULT,
                     max(10.0, base_font_pt() + 1.0))
         if mine.ui_font_pt:

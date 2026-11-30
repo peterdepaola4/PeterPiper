@@ -120,6 +120,7 @@ def relative_paths(keys: Sequence[str], comps: Dict[str, dict], stem: str, tag: 
         if "csv" in mine:
             for q in d.get("sheets") or []:
                 out.append(f"{cdir}/CSV/{pre}{_safe(_nice(q).replace('/', '-'))}.csv")
+            out.append(f"{cdir}/CSV/{pre}Cells vs background.csv")    # 4.1: the low-bg flags
         for k in mine:
             if k.startswith("graph|") and k.split("|", 1)[1] in (d.get("sheets") or []):
                 q = k.split("|", 1)[1]

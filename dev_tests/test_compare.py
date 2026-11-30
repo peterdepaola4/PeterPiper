@@ -341,8 +341,11 @@ def main() -> int:
     w1.btn_compare.click()
     pump(0.5)
     cw0 = getattr(w1, "_compare", None)
-    ok("B main window: 'Compare / average runs...' opens the window with this file's runs",
-       cw0 is not None and cw0.isVisible() and len(cw0._paths) >= 2, cw0 and len(cw0._paths))
+    # 4.2 (changed on purpose): one row per movie - this file's two analyses are one row
+    ok("B main window: 'Compare / average runs...' opens the window with this file's runs "
+       "(4.2: one row, both analyses known)",
+       cw0 is not None and cw0.isVisible() and len(cw0._paths) == 1 and len(cw0._cells) >= 2,
+       cw0 and (len(cw0._paths), len(cw0._cells)))
     acts = [a.text() for a in w1.menuBar().actions()[0].menu().actions()]
     ok("B File menu has 'Compare / average runs...'", "Compare / average runs..." in acts)
     cw0.close()
@@ -362,15 +365,15 @@ def main() -> int:
     cw.show()
     pump(0.3)
     paths = [r[0] for r in runs]
-    norm = {cw._norm(p) for p in cw._paths}
-    ok("B default list has the three saved runs", all(cw._norm(p) in norm for p in paths),
-       len(cw._paths))
-    cw.set_checked(paths)
+    norm = {cw._norm(p) for p in cw._cells}
+    # 4.2 (changed on purpose): one row per movie - nuc's first save is its older analysis
+    ok("B default list has the three saved runs (4.2: two movies, one row each; nuc's "
+       "first save under 'Use an older analysis')",
+       all(cw._norm(p) in norm for p in paths) and len(cw._paths) == 2 and
+       len(cw.analyses_of(cw._row_of(paths[0]))) == 2, (len(cw._paths), len(cw._cells)))
+    # 4.2: two analyses of one movie are never plotted together - checked in two passes
+    cw.set_checked(paths[:2])
     pump(0.3)
-    order = [cw._norm(p) for p in cw._paths]
-    rows = [order.index(cw._norm(p)) for p in paths]
-    cw.set_label(cw._paths[rows[2]], "nuc - 2 excluded")      # V2.8: by run, not row
-    pump(0.2)
     comps = [cw.cmb_comp.itemData(i) for i in range(cw.cmb_comp.count())]
     qs = [cw.cmb_q.itemText(i) for i in range(cw.cmb_q.count())]
     ok("B compartment / quantities in common", comps == ["nucleus"] and
@@ -378,13 +381,19 @@ def main() -> int:
     q = next((q for q in qs if q.startswith("R/R0")), qs[0] if qs else "")
     cw.cmb_q.setCurrentIndex(qs.index(q))
     pump(0.3)
-    lines, colours, comp, qq, warn = cw.current()
-    # in the order of `runs` (the window lists them in its own order)
-    pos = {cw._norm(s.run.path): i for i, s in enumerate(lines)}
-    idx = [pos.get(cw._norm(p), 0) for p in paths]
-    lines, colours = [lines[i] for i in idx], [colours[i] for i in idx]
-    ok("B three lines, distinct colours", len(lines) == 3 and len(set(colours)) == 3,
-       str(colours))
+    first, fcols, comp, qq, warn = cw.current()
+    cw.set_checked([paths[2], paths[1]])
+    cw.set_label(cw._row_of(paths[2]), "nuc - 2 excluded")   # V2.8: by run, not row
+    pump(0.2)
+    second, scols, *_ = cw.current()
+    by = {cw._norm(s.run.path): (s, c) for s, c in list(zip(first, fcols)) +
+          list(zip(second, scols))}
+    lines = [by[cw._norm(p)][0] for p in paths if cw._norm(p) in by]
+    ok("B the three runs plotted (two per pass), distinct colours in each graph",
+       len(lines) == 3 and len(set(fcols)) == 2 and len(set(scols)) == 2,
+       (str(fcols), str(scols)))
+    ok("B the second pass shows nuc's chosen analysis (one row, the other movie kept)",
+       cw._row_of(paths[2]) in cw._paths and cw._row_of(paths[0]) not in cw._paths)
     ok("B no interval warning for equal frame intervals", warn == "", warn)
     ok("B edited label used", [s.label for s in lines][2] == "nuc - 2 excluded")
     # numbers = each run's own single-run CSV export
@@ -423,8 +432,9 @@ def main() -> int:
        w_txt[:90])
     # live preview: one curve with a legend entry per run
     names = [it[1].text for it in cw.legend.items]
+    lines, colours = cw.current()[:2]          # 4.2: what is ticked now (two movies)
     ok("B live graph legend: one entry per run", sorted(names) == sorted(
-        C.legend_label(s) for s in lines), str(names))
+        C.legend_label(s) for s in lines) and len(names) == 2, str(names))
 
     # ---- save
     sdir = OUT / "saved"
@@ -461,8 +471,8 @@ def main() -> int:
     comparewin.CompareWindow.exec = lambda self: opened.append(len(self._paths)) or 0
     sd = setup.SetupDialog()
     sd.btn_compare.click()
-    ok("B start window: 'Compare saved runs...' opens the window (indexed runs listed)",
-       opened and opened[0] >= 3, opened)
+    ok("B start window: 'Compare saved runs...' opens the window (indexed runs listed; 4.2: "
+       "one row per movie)", opened and opened[0] >= 2, opened)
     sd.reject()
     cw.close()
 

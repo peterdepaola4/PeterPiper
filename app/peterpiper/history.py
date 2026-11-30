@@ -710,6 +710,34 @@ def _run_info(path, from_index: bool, name: str, stem: str, fp: dict, shape,
                    note=note, summary=s, app=str(s.get("app") or "PD4nav"))
 
 
+# -------------------------------------- 4.2: which analysis of a movie Compare uses
+# A movie analysed more than once appears ONCE in Compare, with its best analysis:
+# the newest SAVE (the user chose to keep it), else the newest export, else the
+# newest autosave; a file whose kind is not known comes last.
+KIND_RANK = {"saved": 3, "export": 2, "session": 1}
+
+
+def analysis_key(run: dict) -> tuple:
+    """Sort key of one analysis {path, kind, saved}: higher = better (kind first,
+    then the save time; equal kind and time: the path decides, so the choice
+    never depends on the order the files were found in)."""
+    d = _when(str(run.get("saved") or ""))
+    try:
+        ts = d.timestamp() if d else 0.0
+    except (OverflowError, OSError, ValueError):
+        ts = 0.0
+    return (KIND_RANK.get(str(run.get("kind") or ""), 0), ts,
+            # ties: the alphabetically FIRST path wins (negated characters: max() picks it)
+            tuple(-ord(ch) for ch in _path_key(run.get("path") or "")))
+
+
+def best_analysis(runs) -> Optional[str]:
+    """4.2: the path of the best analysis among one movie's analyses
+    [{path, kind, saved}] (see KIND_RANK); None for an empty list."""
+    runs = [r for r in runs or [] if r and r.get("path")]
+    return str(max(runs, key=analysis_key)["path"]) if runs else None
+
+
 def dedupe_runs(runs: List[RunInfo]) -> List[RunInfo]:
     """
     V2.5: one entry per identical analysis. Runs whose files hold the same

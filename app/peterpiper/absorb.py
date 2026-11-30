@@ -1,6 +1,7 @@
 """
-PeterPiper 1.2 / 4.0 / 4.1: take in ("absorb") older PeterPiper versions left on
-this computer (4.1 takes in 4.0, 1.2, 1.1 and 1.0 - on Windows and on a Mac).
+PeterPiper 1.2 / 4.0 / 4.1 / 4.2: take in ("absorb") older PeterPiper versions
+left on this computer (4.2 takes in 4.1, 4.0, 1.2, 1.1 and 1.0 - on Windows and
+on a Mac).
 
 Profiles, settings and run lists already live in the SHARED "PeterPiper data"
 folder (users.base_dir()), so every version sees them. What each version keeps

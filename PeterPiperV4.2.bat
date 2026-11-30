@@ -3,27 +3,27 @@ setlocal DisableDelayedExpansion
 rem other software's Python settings must not reach PeterPiper's private Python
 set "PYTHONHOME="
 set "PYTHONPATH="
-title PeterPiper 4.1
+title PeterPiper 4.2
 rem ===================================================================
-rem  PeterPiperV4.1 - the only file you need to double-click.
+rem  PeterPiperV4.2 - the only file you need to double-click.
 rem
 rem  First time on a computer: it installs what it needs (about 5 min,
 rem  needs internet once). Every time after that: it just opens, and
 rem  everything runs on this computer (nothing is uploaded).
 rem
-rem  The install lives in  %USERPROFILE%\.PeterPiperV4.1\venv
+rem  The install lives in  %USERPROFILE%\.PeterPiperV4.2\venv
 rem  (delete that folder to start fresh). IT / testing: set PETERPIPER_HOME
 rem  to put the install somewhere else; set PETERPIPER_INSTALL_ONLY=1 to
 rem  install / check only, without opening the app; set
 rem  PETERPIPER_NO_SHORTCUTS=1 to make no shortcuts.
-rem  "PeterPiperV4.1.bat --selftest [folder]" installs if needed, then runs
+rem  "PeterPiperV4.2.bat --selftest [folder]" installs if needed, then runs
 rem  PeterPiper's self-test in this window instead of opening it.
 rem
-rem  4.0: the SAME folder runs on a Mac with PeterPiperV4.1.command. If no
+rem  4.0: the SAME folder runs on a Mac with PeterPiperV4.2.command. If no
 rem  suitable Python (64-bit 3.10 - 3.14) is on this computer, this file
 rem  offers to download one with the small "uv" tool (a pinned uv release,
 rem  checked against its SHA-256 before it runs; Python from the official
-rem  python-build-standalone builds), all inside %USERPROFILE%\.PeterPiperV4.1.
+rem  python-build-standalone builds), all inside %USERPROFILE%\.PeterPiperV4.2.
 rem  PETERPIPER_UV=yes / no answers that question without asking;
 rem  PETERPIPER_USE_UV=1 skips the search and always uses uv (testing);
 rem  PETERPIPER_UV_FILE=<file> uses a copy of the uv zip already on this
@@ -44,7 +44,7 @@ rem ===================================================================
 
 set "HERE=%~dp0"
 set "APP=%HERE%app"
-set "HOME_DIR=%USERPROFILE%\.PeterPiperV4.1"
+set "HOME_DIR=%USERPROFILE%\.PeterPiperV4.2"
 if defined PETERPIPER_HOME set "HOME_DIR=%PETERPIPER_HOME%"
 set "ENV=%HOME_DIR%\venv"
 rem a log per launch, so a second copy of the app can open while one is running
@@ -87,7 +87,7 @@ rem earlier PeterPiper versions first, newest first, then PD4nav's
 if defined PETERPIPER_HOME goto checkenv
 if exist "%ENV%\Scripts\pythonw.exe" goto checkenv
 set "PREV="
-for %%P in (.PeterPiperV4.0 .PeterPiperV1.2 .PeterPiperV1.1 .PeterPiperV1.0 .PD4navV3.0 .PD4navV2.9 .PD4navV2.8 .PD4navV2.7 .PD4navV2.6 .PD4navV2.5 .PD4navV2.4 .PD4navV2.3 .PD4navV2.2 .PD4navV2.1) do (
+for %%P in (.PeterPiperV4.1 .PeterPiperV4.0 .PeterPiperV1.2 .PeterPiperV1.1 .PeterPiperV1.0 .PD4navV3.0 .PD4navV2.9 .PD4navV2.8 .PD4navV2.7 .PD4navV2.6 .PD4navV2.5 .PD4navV2.4 .PD4navV2.3 .PD4navV2.2 .PD4navV2.1) do (
     if not defined PREV if exist "%USERPROFILE%\%%P\venv\installed_requirements.txt" (
         fc /b "%USERPROFILE%\%%P\venv\installed_requirements.txt" "%APP%\requirements.txt" >nul 2>&1 && "%USERPROFILE%\%%P\venv\Scripts\python.exe" -c "" <nul >nul 2>&1 && set "PREV=%USERPROFILE%\%%P\venv"
     )
@@ -109,10 +109,10 @@ rem ===================================================================
 set "FRESH=1"
 if not defined ONLY cls
 call :logo
-echo   PeterPiper 4.1 - first-time setup
+echo   PeterPiper 4.2 - first-time setup
 echo   ---------------------------------
 echo.
-echo   Installing what PeterPiperV4.1 needs. This happens only once
+echo   Installing what PeterPiperV4.2 needs. This happens only once
 echo   and takes about 5 minutes. Please keep this window open.
 echo.
 title PLEASE WAIT FOR INSTALLATIONS - do not close this window
@@ -183,8 +183,8 @@ rem the exact tested versions exist for Python 3.11 - 3.14 only (not 3.14.1:
 rem networkx, needed by scikit-image, refuses that one release)
 "%VPY%" -c "import sys;sys.exit(0 if (3,11)<=sys.version_info[:2]<=(3,14) and sys.version_info[:3]!=(3,14,1) else 1)"
 if errorlevel 1 goto compatonly
-set "LIST=requirements.txt - the exact versions PeterPiperV4.1 was tested with"
-echo   [2/3] Downloading packages: the exact versions PeterPiperV4.1 was
+set "LIST=requirements.txt - the exact versions PeterPiperV4.2 was tested with"
+echo   [2/3] Downloading packages: the exact versions PeterPiperV4.2 was
 echo         tested with - about 250 MB, progress bars below ...
 echo.
 echo   PLEASE WAIT: when the text stops at "Installing collected packages"
@@ -223,19 +223,19 @@ call :checkpkgs
 if errorlevel 1 goto checkfail
 
 rem record what was really installed (for methods sections and bug reports)
-> "%ENV%\installed_versions.txt" echo # PeterPiperV4.1 install, %DATE% %TIME%
+> "%ENV%\installed_versions.txt" echo # PeterPiperV4.2 install, %DATE% %TIME%
 >> "%ENV%\installed_versions.txt" echo # package list: %LIST%
 "%VPY%" -c "import sys,platform;print('# Python '+sys.version.split()[0]+', '+platform.platform())" >> "%ENV%\installed_versions.txt"
 "%VPY%" -m pip freeze --disable-pip-version-check >> "%ENV%\installed_versions.txt"
 copy /y "%APP%\requirements.txt" "%STAMP%" >nul
 
 echo.
-title PeterPiper 4.1
+title PeterPiper 4.2
 echo   Setup finished.
 if not defined COMPAT goto setupdone
 echo.
 echo   NOTE: this computer got COMPATIBLE package versions, not the exact
-echo   ones PeterPiperV4.1 was tested with. The app works the same way; for
+echo   ones PeterPiperV4.2 was tested with. The app works the same way; for
 echo   published work, report the versions listed in
 echo   "%ENV%\installed_versions.txt"
 echo.
@@ -255,12 +255,12 @@ rem ===================================================================
 :launch
 if defined SELFTEST goto selftest
 if defined ONLY goto installonly
-title PeterPiper 4.1
+title PeterPiper 4.2
 cls
 call :logo
 rem the first start after an install is the slowest (Python prepares the packages)
 if defined FRESH (echo   Starting PeterPiper - the window opens in about 10-20 seconds.) else echo   Starting PeterPiper - the window opens in a few seconds.
-echo   PeterPiper 4.1 runs in its own window.
+echo   PeterPiper 4.2 runs in its own window.
 echo   Keep this window open while you work - it closes by itself when you
 echo   quit PeterPiper.
 echo.
@@ -282,7 +282,7 @@ echo   PETERPIPER_INSTALL_ONLY=1: install checked in "%ENV%"
 echo   The app was not opened.
 exit /b 0
 
-rem 4.0: "PeterPiperV4.1.bat --selftest [folder]" - the self-test in this window
+rem 4.0: "PeterPiperV4.2.bat --selftest [folder]" - the self-test in this window
 :selftest
 echo.
 if not defined FRESH echo   Already installed and up to date - nothing was downloaded.
@@ -294,13 +294,13 @@ exit /b %errorlevel%
 rem ===================================================================
 :notextracted
 echo.
-echo   PeterPiperV4.1 cannot run from inside the zip file.
+echo   PeterPiperV4.2 cannot run from inside the zip file.
 echo.
 echo   1. Close this window.
 echo   2. Right-click the zip file and choose  "Extract All..."
-echo   3. Open the extracted folder and double-click  PeterPiperV4.1.bat
+echo   3. Open the extracted folder and double-click  PeterPiperV4.2.bat
 echo.
-echo   Tip: extract it somewhere simple like  D:\PeterPiperV4.1
+echo   Tip: extract it somewhere simple like  D:\PeterPiperV4.2
 echo   (not OneDrive, not a network drive).
 echo.
 %WAIT%
@@ -314,9 +314,9 @@ echo   1. Go to  https://www.python.org/downloads/windows/
 echo   2. Download Python 3.13 (or 3.12 / 3.11), "Windows installer (64-bit)",
 echo      and run it.
 echo   3. IMPORTANT: on the first screen tick  "Add python.exe to PATH".
-echo   4. Then double-click  PeterPiperV4.1.bat  again.
+echo   4. Then double-click  PeterPiperV4.2.bat  again.
 echo.
-if defined UVARCH echo   (Or double-click PeterPiperV4.1.bat again and answer Y when it offers
+if defined UVARCH echo   (Or double-click PeterPiperV4.2.bat again and answer Y when it offers
 if defined UVARCH echo   to download Python by itself.)
 if defined UVARCH echo.
 %WAIT%
@@ -332,17 +332,17 @@ echo   Instead, install Python yourself:
 echo   1. Go to  https://www.python.org/downloads/windows/
 echo   2. Download Python 3.13 (or 3.12 / 3.11), "Windows installer (64-bit)",
 echo      and run it. On the first screen tick  "Add python.exe to PATH".
-echo   3. Then double-click  PeterPiperV4.1.bat  again.
+echo   3. Then double-click  PeterPiperV4.2.bat  again.
 echo.
 %WAIT%
 exit /b 1
 
 :badpython
 echo.
-echo   This computer's Python cannot run PeterPiperV4.1:
+echo   This computer's Python cannot run PeterPiperV4.2:
 call %ANYPY% --version <nul
-echo   PeterPiperV4.1 needs 64-bit Python 3.10 - 3.14 (3.11 - 3.14 is best).
-echo   Python 3.15 and newer are not supported yet (the packages PeterPiperV4.1
+echo   PeterPiperV4.2 needs 64-bit Python 3.10 - 3.14 (3.11 - 3.14 is best).
+echo   Python 3.15 and newer are not supported yet (the packages PeterPiperV4.2
 echo   needs are not available for them), and 32-bit Python does not work.
 echo   You can keep your Python: the one below is installed next to it.
 echo   Install Python 3.13 from https://www.python.org/downloads/windows/
@@ -356,7 +356,7 @@ exit /b 1
 echo.
 echo   Could not set up the private Python (the message above says why).
 echo   Most often: the folder is on OneDrive or a network drive. Move the
-echo   PeterPiperV4.1 folder to a local drive (e.g. D:\PeterPiperV4.1) and
+echo   PeterPiperV4.2 folder to a local drive (e.g. D:\PeterPiperV4.2) and
 echo   try again. If antivirus showed an alert, check it with IT first.
 echo.
 %WAIT%
@@ -370,7 +370,7 @@ echo   removed a file, or the download was cut off. Delete the folder
 echo   "%ENV%"
 echo   and double-click this file again (a completely fresh install). If it
 echo   fails again, send a screenshot of this window to whoever maintains
-echo   PeterPiperV4.1.
+echo   PeterPiperV4.2.
 echo.
 %WAIT%
 exit /b 1
@@ -399,10 +399,10 @@ echo.
 exit /b 1
 
 :crashed
->> "%LOG%" echo PeterPiperV4.1 exit code %errorlevel%
+>> "%LOG%" echo PeterPiperV4.2 exit code %errorlevel%
 echo.
-echo   PeterPiperV4.1 closed unexpectedly. Opening the error report ...
-echo   (Send that file to whoever maintains PeterPiperV4.1.)
+echo   PeterPiperV4.2 closed unexpectedly. Opening the error report ...
+echo   (Send that file to whoever maintains PeterPiperV4.2.)
 echo.
 start "" notepad "%LOG%"
 pause
@@ -540,7 +540,7 @@ type "%ART%"
 echo.
 exit /b 0
 :logotext
-echo   PeterPiper 4.1
+echo   PeterPiper 4.2
 echo.
 exit /b 0
 
@@ -568,7 +568,7 @@ if not exist "%PP_ICO%" exit /b 0
 set "MADE="
 if exist "%HOME_DIR%\shortcuts_for.txt" set /p MADE=<"%HOME_DIR%\shortcuts_for.txt"
 if /i "%MADE%"=="%PP_BAT%" exit /b 0
-powershell -NoProfile -NonInteractive -Command "$w=New-Object -ComObject WScript.Shell; foreach($d in @($env:PP_DIR,[Environment]::GetFolderPath('Desktop'),[Environment]::GetFolderPath('Programs'))){ if($d){ $l=$w.CreateShortcut((Join-Path $d 'PeterPiper.lnk')); $l.TargetPath=$env:PP_BAT; $l.WorkingDirectory=$env:PP_DIR; $l.IconLocation=$env:PP_ICO+',0'; $l.Description='PeterPiper 4.1 - single-cell fluorescence time courses'; $l.Save() } }" >nul 2>&1
+powershell -NoProfile -NonInteractive -Command "$w=New-Object -ComObject WScript.Shell; foreach($d in @($env:PP_DIR,[Environment]::GetFolderPath('Desktop'),[Environment]::GetFolderPath('Programs'))){ if($d){ $l=$w.CreateShortcut((Join-Path $d 'PeterPiper.lnk')); $l.TargetPath=$env:PP_BAT; $l.WorkingDirectory=$env:PP_DIR; $l.IconLocation=$env:PP_ICO+',0'; $l.Description='PeterPiper 4.2 - single-cell fluorescence time courses'; $l.Save() } }" >nul 2>&1
 if errorlevel 1 exit /b 0
 > "%HOME_DIR%\shortcuts_for.txt" echo %PP_BAT%
 echo   A PeterPiper shortcut with the logo is on your Desktop, in the Start

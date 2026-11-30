@@ -30,7 +30,7 @@ One zip for **Windows 10 / 11 (64-bit)** and **macOS 14 (Sonoma) or newer**:
 5. **4 Graphs & export**: build graphs, **SAVE** and **EXPORT** (in the background); in a queue, **Next movie**. *Compare runs* puts dishes together.
 
 **Cite** - name the version you used and keep the exported methods text with your data:
-DePaola P IV. PeterPiper: single-cell fluorescence time-course analysis for Nikon .nd2 movies, version 4.1.0 (2026). Schmitt Lab, University of California, Los Angeles. https://github.com/peterdepaola4/PeterPiper - also *Cite this repository* (from `CITATION.cff`) and section 11.
+DePaola P IV. PeterPiper: single-cell fluorescence time-course analysis for Nikon .nd2 movies, version 4.2.0 (2026). Schmitt Lab, University of California, Los Angeles. https://github.com/peterdepaola4/PeterPiper - also *Cite this repository* (from `CITATION.cff`) and section 11.
 
 **For developers** - `CONTRIBUTING.md` (tests run on a small synthetic movie shipped with the code), `docs/PUBLISHING.md`, `CHANGELOG.md`; the code map is in section 16.
 
@@ -38,7 +38,7 @@ DePaola P IV. PeterPiper: single-cell fluorescence time-course analysis for Niko
 
 ## The manual
 
-**PeterPiper version 4.1.0** (program name `PeterPiperV4.1`; formerly PD4nav, continuing PD4nav V3.0) · Windows 10 / 11, 64-bit, and macOS 14+ · Python 3.11 - 3.14 · runs entirely on your own computer
+**PeterPiper version 4.2.0** (program name `PeterPiperV4.2`; formerly PD4nav, continuing PD4nav V3.0) · Windows 10 / 11, 64-bit, and macOS 14+ · Python 3.11 - 3.14 · runs entirely on your own computer
 
 PeterPiper measures fluorescence in single cells over time in Nikon NIS-Elements `.nd2` time-lapse movies. You click on the cells; PeterPiper draws each region of interest (ROI) from the image, follows every ROI through every timepoint by redrawing it from that timepoint's pixels, measures every channel in every ROI, subtracts a background measured at every timepoint, and exports Excel, GraphPad Prism, CSV, graphs, ROI pictures and a ready-to-edit methods text. Saved runs (dishes) can be compared and averaged as replicates (mean of dish means ± SEM, n = dishes).
 
@@ -1448,9 +1448,9 @@ Colour and accessibility checks of the user interface (1.1, section 6.18; they d
 
 ### 11.5 How to cite PeterPiper
 
-> DePaola P IV. PeterPiper: single-cell fluorescence time-course analysis for Nikon .nd2 movies, version 4.1.0 (2026). Schmitt Lab, University of California, Los Angeles. https://github.com/peterdepaola4/PeterPiper https://doi.org/10.5281/zenodo.24120837.
+> DePaola P IV. PeterPiper: single-cell fluorescence time-course analysis for Nikon .nd2 movies, version 4.2.0 (2026). Schmitt Lab, University of California, Los Angeles. https://github.com/peterdepaola4/PeterPiper https://doi.org/10.5281/zenodo.24120837.
 
-`CITATION.cff` in the repository holds the same (GitHub shows it as *Cite this repository*). Name the version you used (`4.1.0`; the program `PeterPiperV4.1`, shown in the window title, the Settings sheet and every methods text) and keep the exported methods text and provenance with your data.
+`CITATION.cff` in the repository holds the same (GitHub shows it as *Cite this repository*). Name the version you used (`4.2.0`; the program `PeterPiperV4.2`, shown in the window title, the Settings sheet and every methods text) and keep the exported methods text and provenance with your data.
 
 ## 12. Validation
 

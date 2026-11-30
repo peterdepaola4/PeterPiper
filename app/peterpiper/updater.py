@@ -13,14 +13,14 @@ program folder - and are never touched):
 4.0: ONE release zip (PeterPiperV<x.y>.zip) for Windows AND macOS - the same
 files, started with the .bat (Windows) or the .command (Mac). So a zip install
 updates the same way on both systems:
-- a release of the same program folder (e.g. 4.1.0 -> 4.1.1, same
-  PeterPiperV4.1 and the same package list): only the program files that differ
+- a release of the same program folder (e.g. 4.2.0 -> 4.2.1, same
+  PeterPiperV4.2 and the same package list): only the program files that differ
   from the release zip are replaced; each replaced file is first copied to
   <program folder>/_update_backup/<old version>_<time>/. Nothing outside the
   zip's own file list is touched. The file permissions stored in the zip are
   kept (the Mac launcher stays double-clickable).
-- a release with a new program folder or new packages (e.g. 4.0.x -> 4.1.0:
-  PeterPiperV4.0 -> PeterPiperV4.1): the release is unpacked into its own new
+- a release with a new program folder or new packages (e.g. 4.0.x or 4.1.x ->
+  4.2.0: PeterPiperV4.0 / V4.1 -> PeterPiperV4.2): the release is unpacked into its own new
   folder next to this one (never over an existing folder) - start it with its
   own .bat / .command; this version stays as it is (the new one then offers to
   take it in, absorb.py).

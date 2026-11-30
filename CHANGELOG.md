@@ -1,5 +1,57 @@
 # Changelog
 
+## PeterPiper 4.1.0 (2026-11-29)
+
+Tracking and the measured values are unchanged: the same movie gives the same ROIs
+and the same raw, background and background-subtracted numbers. Two things change
+in the results: values that 4.0 left blank for cells that are dim compared with the
+background now have numbers (item 2), and total durations now come from your frame
+interval (item 3). Saved runs, ROI files and sessions of every earlier version open
+in 4.1.
+
+1. **Graph conditions are rows of dropdowns - no typing.** In the graph builder,
+   *+ condition* adds a row like the Y / vs X / vs Z rows: compartment, channel (or
+   ratio), measure, time, operator (`>`, `≥`, `<`, `≤`, between, not between, top N %,
+   bottom N %) and value. Each row shows the range of the data and "keeps N of M
+   cells"; rows apply in order, top to bottom. The first dropdown also offers
+   *included cells* (on by default) and, with several runs in Compare, condition (cell
+   line) / run / group *is* / *is not* a value. A typed sentence with "where ..."
+   still works and becomes a row.
+2. **Cells low compared with the background are flagged, never blanked.** Every
+   reading is kept everywhere: traces, graph builder, Excel, CSV, Prism and Compare.
+   The include / exclude list has an **x bg** column - each channel's ROI mean /
+   background mean at the baseline, e.g. "GFP 0.8x low · Cy5 5.0x" (hover for the
+   exact numbers). A folded box *Low vs background* sets "Flag cells below [1.5] x
+   background" (0 = no flag). The Excel Include sheet has "<channel> x background
+   (baseline)" columns and "Low vs background (flagged, still measured)"; a new CSV
+   "Cells vs background.csv"; Prism tables and notes name the low cells; the methods
+   text says they were flagged, not removed. The old "Ratios need baseline ≥ x noise"
+   check no longer blanks anything (old settings still load). Only your own ticks
+   (and an IF tracking rule, if you chose one) exclude cells, and excluded cells are
+   still measured.
+3. **Time is always timepoint x your interval** (from the baseline): plots, Excel,
+   Prism, kinetics, Compare - and now also the total duration and the methods text
+   ("the recorded time stamps were not used"). In the start window, time stamps that
+   vary a little (e.g. a few seconds late while a drug was added) get a calm grey
+   note; only a gap of more than twice the interval asks you to check the movie.
+4. **Lighter batch analysis; the mini-game is gone.** The Charlotte's Web mini-game
+   (the pink button) is removed completely. Batch analysis closes each movie's window
+   when it is done, updates progress at most 10 times a second, runs the automatic
+   background search off the window's own thread and never waits in a busy loop: the
+   window's own work took about 65-70% of a batch and now under 10%. The numbers are
+   unchanged.
+5. **Uploads to the lab folder.** When your results already go to the lab folder
+   (`People/<you>/Results`), nothing is uploaded and nothing fails (4.0 showed a
+   failed upload after every autosave). The background task list shows one row per
+   job (the newest), not every autosave.
+6. **Version 4.1.0**: `PeterPiperV4.1.bat` / `PeterPiperV4.1.command`, install folder
+   `.PeterPiperV4.1`. It reuses an identical 4.0 install (nothing to download) and
+   offers to take in PeterPiper 4.0 (program files to the Recycle Bin / Trash, your
+   files kept; on a Mac the PeterPiper app in Applications is pointed at 4.1). From
+   4.0, *Check for updates* offers 4.1 as a new program folder.
+
+New developer tests: `test_v41_cond.py`, `test_v41_lowtime.py`, `test_v41_batch.py`.
+
 ## PeterPiper 4.0.1 (2026-11-23)
 
 The same program as 4.0.0 (same numbers, same files, same install): only the automatic
@@ -243,10 +295,8 @@ numbers are unchanged (the same measurement code; every earlier test suite passe
   kept in `_update_backup/`), or a new version unpacked into its own folder; Mac: the
   right .dmg saved in Downloads and opened; developer copies never changed; user
   data never touched.
-- **Charlotte's Web**: a small game (pink button) - a unique web for every movie
-  picked by hand, finished by SAVE, collected in a gallery and exportable as
-  pictures; it stores only its own file and never touches data, measurements or
-  results. A few further optional hidden extras.
+- An optional mini-game (pink button) that never touched data, measurements or
+  results (removed in 4.1).
 - Manual: new sections 6.14 - 6.19 and 8.13; privacy, storage, troubleshooting,
   limitations and validation updated.
 

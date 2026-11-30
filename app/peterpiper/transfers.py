@@ -287,6 +287,21 @@ def connected() -> bool:
         return False
 
 
+def in_lab_folder(path) -> bool:
+    """4.1: True when `path` already lies inside the linked lab folder (e.g. the
+    results go straight to People/<me>/Results): nothing to upload - copying it
+    would only copy the folder onto itself."""
+    try:
+        from . import labshare
+        root = labshare.linked_folder()
+        if not root or not path:
+            return False
+        r, p = _key(root).rstrip("\\/"), _key(path).rstrip("\\/")
+        return p == r or p.startswith(r + os.sep)
+    except Exception:                                              # noqa: BLE001
+        return False
+
+
 # ======================================================== the movie cache
 _cache_lock = threading.RLock()
 _pinned: Dict[str, int] = {}       # 4.0: a reference count per open / reading user
@@ -618,6 +633,15 @@ def upload_results(nd2_path, out_dir, what: str = "saves", extra=(),
     from . import cloud
     nd2s, outs = str(nd2_path), str(out_dir)
     extra = [str(e) for e in extra if e] if what == "exports" else []
+    # 4.1: results (and any export folder) already in the lab folder: nothing to
+    # upload - no task (it used to fail with 'would be the results folder itself').
+    if in_lab_folder(outs) and all(in_lab_folder(e) for e in extra):
+        return None
+    try:
+        if cloud._norm(cloud.copy_target(nd2s, outs, root)) == cloud._norm(outs):
+            return None
+    except Exception:                                              # noqa: BLE001
+        pass
 
     def work(progress, cancelled):
         rep = cloud.keep_copy(nd2s, outs, str(root), extra=extra,

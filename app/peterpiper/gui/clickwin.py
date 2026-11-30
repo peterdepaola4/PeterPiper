@@ -353,6 +353,11 @@ def keep_copy_task(nd2: str, out: str, extra=(), on_text=None):
         return None
     if not root:
         return None
+    try:                       # 4.1: the second folder IS where the results go: nothing to do
+        if cloud._norm(cloud.copy_target(nd2, out, root)) == cloud._norm(out):
+            return None
+    except Exception:                                              # noqa: BLE001
+        pass
     with _COPY_LOCK:
         _COPY_EXTRA.setdefault(out, [])
         _COPY_EXTRA[out] += [str(e) for e in extra if e and not str(e).startswith(out)]

@@ -205,7 +205,15 @@ class TaskListPopup(QDialog):
     def _visible_tasks(self):
         ts = [t for t in self.center.tasks() if not t.data.get("quiet")]
         act = [t for t in ts if not t.finished]
-        ended = sorted((t for t in ts if t.finished), key=lambda t: -t.ended)
+        ended, seen = [], set()
+        # 4.1: one row per job - the newest finished autosave / upload of a movie,
+        # not one row for every autosave since the program started
+        for t in sorted((t for t in ts if t.finished), key=lambda t: -t.ended):
+            k = (t.kind, t.title)
+            if k in seen:
+                continue
+            seen.add(k)
+            ended.append(t)
         return (sorted(act, key=lambda t: (t.state != T.RUNNING, t.priority, t.id))
                 + ended)[:MAX_ROWS]
 

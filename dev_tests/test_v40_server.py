@@ -1023,4 +1023,20 @@ def main():
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    rc = main()
+    # 4.1: shut Qt down in order (windows, then the app object) before leaving: left
+    # to the end of the process, Qt's own shutdown sometimes crashed after every check
+    # had passed, so the result looked like a failure
+    sys.stdout.flush()
+    sys.stderr.flush()
+    try:
+        import shiboken6
+        for w in APP.topLevelWidgets():
+            w.close()
+            w.deleteLater()
+        APP.processEvents()
+        APP.processEvents()
+        shiboken6.delete(APP)
+    except Exception:                                              # noqa: BLE001
+        pass
+    os._exit(rc)

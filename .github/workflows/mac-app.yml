@@ -77,9 +77,10 @@ jobs:
             tail -n 3 "$RUNNER_TEMP/$t.txt"
           done
           # 4.0: the other parts' portable suites (reported; a lab-data suite may skip)
-          for f in dev_tests/test_v40_*.py; do
+          for f in dev_tests/test_v40_*.py dev_tests/test_v41_*.py; do
             t=$(basename "$f" .py)
             [ "$t" = "test_v40_launch" ] && continue
+            [ "$t" = "test_v41_batch" ] && continue     # compares with this PC's 4.0.1 numbers
             echo "::group::$t"
             if ! PETERPIPER_HOME="$RUNNER_TEMP/home_$t" python "$f" 2>&1 | tee "$RUNNER_TEMP/$t.txt"; then
               echo "::warning::$t failed on macOS"

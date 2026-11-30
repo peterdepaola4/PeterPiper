@@ -941,15 +941,36 @@ def main():
     print(f"\n{N[0]} / {total} checks passed")
     if FAILS:
         print("FAILED: " + "; ".join(FAILS))
-        sys.exit(1)
+    # 4.1: shut Qt down in order (windows, then the app object) before leaving: left
+    # to the end of the process, Qt's own shutdown sometimes crashed after every check
+    # had passed, so the result looked like a failure
+    sys.stdout.flush()
+    sys.stderr.flush()
+    try:
+        import shiboken6
+        for w in APP.topLevelWidgets():
+            w.close()
+            w.deleteLater()
+        APP.processEvents()
+        APP.processEvents()
+        shiboken6.delete(APP)
+    except Exception:                                              # noqa: BLE001
+        pass
+    os._exit(1 if FAILS else 0)
 
 
 if __name__ == "__main__":
+    rc = 0
     try:
         main()
-    except SystemExit:
-        raise
+    except SystemExit as e:
+        rc = e.code if isinstance(e.code, int) else (0 if e.code is None else 1)
     except Exception:                                              # noqa: BLE001
         traceback.print_exc()
         print(f"\n{N[0]} / {N[0] + len(FAILS) + 1} checks passed (the test stopped)")
-        sys.exit(1)
+        rc = 1
+    # 4.1: leave without Qt's teardown (it sometimes crashed after every check had
+    # passed, so the result looked like a failure); the result is printed already
+    sys.stdout.flush()
+    sys.stderr.flush()
+    os._exit(rc)

@@ -89,8 +89,13 @@ START SCREEN  (1.1)
     COMPARE / AVERAGE SAVED RUNS   runs you saved before - no image needed
   Then CHECK the pixel size and frame interval (every size and time depends
   on them), rename the channels if you like, and press "Open in the analysis
-  window". Uneven gaps between timepoints, several stage positions and
-  "Analysed before" are shown here; "Open results folder" opens the results.
+  window". Several stage positions and "Analysed before" are shown here;
+  "Open results folder" opens the results.
+  TIME (4.1): every time - graphs, Excel, Prism, CSV, kinetics, Compare, the
+  total duration and the methods text - is timepoint x YOUR frame interval.
+  The file's own time stamps are not used. If they vary a little (e.g. a
+  timepoint a few seconds late while you added a drug), a grey note says so:
+  nothing to do. Only a gap over 2x the interval asks you to check.
   Right: RECENT ANALYSES (double-click: the movie opens with that run loaded)
   and QUEUE. Footer: Saved files, Storage & cloud, Check for updates, More
   (batch, Prism templates, export / import profile), text size, theme.
@@ -162,7 +167,13 @@ ANALYSIS WINDOW  -  four pages, shown across the top
        Play (space bar) under the image: watch the outlines follow the cells.
        TRACES (right): tick / untick cells (THE place to include / exclude),
        the BASELINE TIMEPOINT (time 0, F/F0 = 1) and Undo, beside the list.
-       Tracking settings and the ratio check are folded ("advanced").
+       X BG column (4.1): each channel's cell mean / background mean at the
+       baseline, e.g. "GFP 0.8x low, Cy5 5.0x" (hover for the numbers).
+       A LOW cell is only FLAGGED - every value is kept everywhere (traces,
+       graphs, Excel, CSV, Prism, Compare). Only YOUR ticks (and an IF rule,
+       if you chose one) exclude a cell; excluded cells are still measured.
+       Tracking settings and "Low vs background" (Flag cells below [1.5] x
+       background; 0 = no flag) are folded ("advanced").
   4  GRAPHS & EXPORT
        THE GRAPH BUILDER (right): type a graph like a sentence, e.g.
          F/F0 GFP vs time
@@ -170,6 +181,11 @@ ANALYSIS WINDOW  -  four pages, shown across the top
          whole cell mCherry at T=30 vs F/F0 of GFP at T=30
        (T=0 is the baseline; T=30 = 30 timepoints after it) - or pick Y, X
        and Z from the three rows. Export the graph as PNG / SVG / table.
+       + CONDITION (4.1) adds a row of dropdowns that keeps only some cells:
+         [Nucleus] [GFP] [F/F0] [T=0] [>] [1.5]    keeps 12 of 16 cells
+       operators > >= < <=, between, not between, top N %, bottom N %.
+       Rows apply in order; "included cells" is on by default; in Compare
+       also condition / run / group is / is not. Typing "where ..." works too.
        ADD-ONS (optional): the baseline drift slope (window T2-T9).
        SAVE (with a short note) keeps this version of your work.
        EXPORT...: put what you want on YOUR EXPORT LIST; only that is
@@ -204,7 +220,9 @@ WHAT CAN BE EXPORTED (per compartment)
                    sheet (1/0), Graphs, QC, Settings (baseline dropdown) and
                    Methods (a ready-to-edit methods text, every setting used);
                    Sum_<channel>, Area_px, Area_um2: the raw pixel sums and
-                   areas behind every mean (Raw = Sum / Area_px)
+                   areas behind every mean (Raw = Sum / Area_px); 4.1: the
+                   Include sheet also gives each cell's x background and a
+                   "Low vs background (flagged, still measured)" column
   Prism graphs     Prism 10+ (.prism), one per key quantity, GRAPH ALREADY MADE:
                    in your graph look (default: the built-in Prism template
                    look, mean +/- SEM of the included cells), title = file -
@@ -214,7 +232,8 @@ WHAT CAN BE EXPORTED (per compartment)
   Prism tables     .pzfx for any Prism version: per quantity 'cells as
                    replicates', 'mean, SEM, n', 'each cell'
   Graphs           300 dpi PNG in your graph look ("As exported" view)
-  CSV tables       one per quantity: included cells + mean, SEM, n
+  CSV tables       one per quantity: included cells + mean, SEM, n; 4.1: also
+                   "Cells vs background.csv" (the x background and low flag)
   Baseline drift   (add-on) each cell's slope of a straight line through
                    timepoints T2-T9 (window: Graphs & export > Add-ons),
                    per minute - only when ticked in the export list
@@ -295,7 +314,8 @@ SAVED SETTINGS AND BATCH (V2.7)
   baseline, export list and graph look as a named file; Load... uses it.
   "Batch analyse .nd2 files..." (first window or File menu) runs saved
   settings on many .nd2 files without clicking (auto-detect, track, export)
-  and writes a log. Every file is flagged "automatic - check": open it and
+  and writes a log (4.1: much lighter - the window stays responsive; same
+  numbers). Every file is flagged "automatic - check": open it and
   check it before you use its numbers. 1.2: "Save exports in" puts every
   movie's export into one folder (a subfolder per movie); names too long for
   Windows are shortened by themselves (the log says so).
@@ -305,10 +325,8 @@ STORAGE & CLOUD  (1.1, start screen)
   OneDrive, Google Drive, Box, Dropbox or iCloud Drive: their own app does the
   uploading; PeterPiper never signs in. File > Back up this analysis... copies
   the results (and the movie, if you like) into a back-up folder - never
-  overwriting anything.
-
-CHARLOTTE'S WEB  (1.1)  the pink button: a small game - every movie you pick
-  by hand grows a web for your collection. It never touches your data.
+  overwriting anything. 4.1: when your results already go into the lab
+  folder (People/<you>/Results), nothing is uploaded and nothing fails.
 
 HOW THE NUMBERS ARE MADE
   ROI value = sum of the raw (full-resolution) pixel values under the ROI /
@@ -316,12 +334,12 @@ HOW THE NUMBERS ARE MADE
   frame and channel (sum / number of ALL the background region's pixels -
   nothing is left out; jumps and drift are only reported, never
   corrected); ratio = background-subtracted channel A / channel B; F/F0, R/R0
-  divide by the baseline timepoint; a cell's F/F0 / ratio / R/R0 is left out
-  where a channel is below 5 x the noise of its ROI mean at baseline (and a
-  ratio's points where the denominator collapses) - Track & check > Ratio check, "Ratios need
-  baseline"; mean +/- SD over the included cells (SD with n - 1; SEM = SD /
-  sqrt(n) also given); across dishes: mean +/- SD of the dish means
-  (n = dishes). Details: README.html, section 8.
+  divide by the baseline timepoint; 4.1: no value is ever left out for a
+  dim cell - cells below 1.5x background at the baseline are flagged "low"
+  (the old "Ratios need baseline" check no longer blanks anything); time =
+  timepoint x your interval; mean +/- SD over the included cells (SD with
+  n - 1; SEM = SD / sqrt(n) also given); across dishes: mean +/- SD of the
+  dish means (n = dishes). Details: README.html, section 8.
 
 Loading bars (1.2) show the percent, about how long is left and which file or
 folder is being read.

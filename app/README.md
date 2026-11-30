@@ -1,12 +1,12 @@
-# PeterPiperV1.2
+# PeterPiperV4.1
 
 Click-to-draw (plus 'auto-select the obvious ones') ROI tracking for Nikon .nd2
-fluorescence time series. See `READ ME.txt` next to `PeterPiperV1.2.bat` for how to use it.
+fluorescence time series. See `READ ME.txt` next to `PeterPiperV4.1.bat` for how to use it.
 
-Install: `PeterPiperV1.2.bat` makes a private Python environment in
-`%USERPROFILE%\.PeterPiperV1.2\venv` from the exact versions in `requirements.txt`
-(fallback: `requirements-compatible.txt`), or reuses an earlier PeterPiper install made
-from a byte-identical list (1.1, then 1.0, then PD4nav's); what was really installed is
+Install: `PeterPiperV4.1.bat` (Mac: `PeterPiperV4.1.command`) makes a private Python
+environment in `%USERPROFILE%\.PeterPiperV4.1\venv` from the exact versions in
+`requirements.txt` (fallback: `requirements-compatible.txt`), or reuses an earlier
+PeterPiper install made from a byte-identical list (4.0, then 1.2, 1.1, 1.0, then PD4nav's); what was really installed is
 written to `venv\installed_versions.txt`. While pip runs, `install_progress.py` (standard
 library only) adds a "still working" line whenever pip is quiet and checks the packages
 one by one. After that everything runs locally (see `SECURITY.md`).
@@ -49,8 +49,8 @@ Code map (`peterpiper/`):
 - `detectors.py`, `gui/traindlg.py` - trained auto-detect (V3.0): learns which cells you
   pick from your hand-analysed runs; scoreboard, quiz, saved buttons
 - `measure.py`, `nd2io.py`, `config.py` - the measurements, reading the .nd2, settings
-  (V3.0: the ratio check - F/F0 / ratio / R/R0 only where a channel is clearly above
-  background at baseline)
+  (4.1: every value kept; cells below the 'x background' level at baseline are only
+  flagged - `bg_flags`; the V3.0 ratio check no longer blanks anything)
 - `segment.py`, `compartments.py` - the ROI object, image helpers, background region,
   mitochondria and whole-cell helpers used when you click
 - `qc.py` - the quality checks that exclude a cell (with the reason shown)
@@ -58,7 +58,7 @@ Code map (`peterpiper/`):
   file is written and read with the extended-length form, so results deeper than 260
   characters still work)
 
-PeterPiper 1.1 (see the manual, sections 6.14 - 6.19 and 8.13):
+PeterPiper 1.1 (see the manual, sections 6.14 - 6.18 and 8.13):
 - `gui/setup.py` - the start screen (Analyse movies / Continue your queue / Compare,
   recent analyses, the queue); `gui/clickwin.py` - the analysis window (step pages,
   SAVE and EXPORT, the queue row, Smart auto-select)
@@ -71,8 +71,7 @@ PeterPiper 1.1 (see the manual, sections 6.14 - 6.19 and 8.13):
 - `updater.py`, `gui/updatedlg.py` - Check for updates: the only network use, on request
 - `gui/theme.py`, `gui/colourvision.py`, `gui/widgets.py` - themes with their WCAG
   contrast check, colour-vision checks, the colour-blind-safe cell colours
-- `gui/charlotte*.py`, `achievements.py`, `gui/eggsdlg.py` - Charlotte's Web and the
-  optional hidden extras (they never touch data)
+- `achievements.py`, `gui/eggsdlg.py` - optional extras (they never touch data)
 
 PeterPiper 1.2 (see the manual, sections 3.2, 3.8, 6.2, 6.4, 6.7 and 8.2):
 - `absorb.py`, `gui/absorbdlg.py` - finding older PeterPiper versions on the computer and
@@ -88,3 +87,11 @@ PeterPiper 1.2 (see the manual, sections 3.2, 3.8, 6.2, 6.4, 6.7 and 8.2):
   or folder (`BusyPanel`, `ProgressStrip`, `TimeLeft`, `run_with_progress`, `busy`)
 - `gui/batchdlg.py` - 'Save exports in' for a batch; `gui/comparewin.py` - Close button
 - `../install_progress.py` - what the launcher shows while pip installs
+
+PeterPiper 4.1 (see the manual, sections 6.6, 6.19, 8.7 and 15):
+- `graphbuilder.py`, `gui/graphbuilder.py` - graph conditions as rows of dropdowns,
+  applied in order, each with 'keeps N of M cells'
+- `measure.py`, `excel.py`, `export.py`, `plots.py`, `gui/traces.py` - the low-vs-background
+  flag (the 'x bg' column, Include sheet, `Cells vs background.csv`, Prism notes)
+- `config.py`, `provenance.py`, `gui/setup.py` - every time from timepoint x the interval
+- `transfers.py` - no upload when the results already go into the lab folder

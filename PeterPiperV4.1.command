@@ -1,7 +1,7 @@
 #!/bin/bash
 # =====================================================================
-#  PeterPiperV4.0 for macOS - the only file you need to double-click.
-#  (On Windows, double-click PeterPiperV4.0.bat in this same folder:
+#  PeterPiperV4.1 for macOS - the only file you need to double-click.
+#  (On Windows, double-click PeterPiperV4.1.bat in this same folder:
 #  the same program, the same files.)
 #
 #  First time on a Mac: it installs what it needs (about 5 min, needs
@@ -14,13 +14,13 @@
 #  Anyway. After the first start the PeterPiper folder is marked as
 #  checked, so it opens with a double-click from then on.
 #
-#  The install lives in  ~/.PeterPiperV4.0/venv  (delete that folder to
+#  The install lives in  ~/.PeterPiperV4.1/venv  (delete that folder to
 #  start fresh). It is the same as the Windows launcher's:
 #   - a 64-bit Python 3.11 - 3.14 on this Mac (3.10: compatible versions);
 #     if there is none, it offers to download one with the small "uv" tool
 #     (a pinned uv release, checked against its SHA-256 before it runs;
 #     Python from the official python-build-standalone builds), all inside
-#     ~/.PeterPiperV4.0 - nothing else on the Mac changes;
+#     ~/.PeterPiperV4.1 - nothing else on the Mac changes;
 #   - the exact tested package versions (app/requirements.txt), else the
 #     compatible ones (app/requirements-compatible.txt), and the versions
 #     really installed in venv/installed_versions.txt;
@@ -34,7 +34,7 @@
 #  PETERPIPER_USE_UV=1 skips the search and always uses uv;
 #  PETERPIPER_UV_FILE=<file> uses a copy of the uv archive already on this
 #  Mac (no download; still checked against the SHA-256).
-#  "PeterPiperV4.0.command --selftest [folder]" installs if needed, then runs
+#  "PeterPiperV4.1.command --selftest [folder]" installs if needed, then runs
 #  PeterPiper's self-test in this window instead of opening it.
 #
 #  Works with the bash that comes with macOS (3.2): no newer bash features.
@@ -43,8 +43,8 @@
 # other software's Python / pip / uv settings must not reach PeterPiper's Python
 unset PYTHONHOME PYTHONPATH PYTHONSTARTUP
 
-PP_NAME="PeterPiperV4.0"
-PP_TITLE="PeterPiper 4.0"
+PP_NAME="PeterPiperV4.1"
+PP_TITLE="PeterPiper 4.1"
 # the uv tool, used only when no suitable Python is found: a pinned release and
 # the SHA-256 of its macOS archives, as published with that release
 PPUV_VERSION="0.12.24"
@@ -329,7 +329,7 @@ pp_main() {
     # (only if its Python still starts), newest first
     if [ -z "$PETERPIPER_HOME" ] && [ ! -x "$ENV/bin/python" ]; then
         local p
-        for p in .PeterPiperV1.2 .PeterPiperV1.1 .PeterPiperV1.0; do
+        for p in .PeterPiperV4.0 .PeterPiperV1.2 .PeterPiperV1.1 .PeterPiperV1.0; do
             if [ -f "$HOME/$p/venv/installed_requirements.txt" ] \
                && cmp -s "$HOME/$p/venv/installed_requirements.txt" "$APP/requirements.txt" \
                && "$HOME/$p/venv/bin/python" -c "" </dev/null >/dev/null 2>&1; then

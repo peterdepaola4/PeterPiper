@@ -9,7 +9,7 @@
 # itself when a release is published.
 #
 # 4.0: OPTIONAL. The main download is the ONE zip for Windows and Mac
-# (PeterPiperV4.0.zip, started with PeterPiperV4.0.command on a Mac - checked end to
+# (PeterPiperV4.1.zip, started with PeterPiperV4.1.command on a Mac - checked end to
 # end by launchers.yml). This self-contained app is an extra for Macs where
 # installing Python is not wanted; the updater uses its .dmg when a release has
 # one, else the zip.

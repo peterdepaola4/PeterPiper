@@ -9,8 +9,19 @@ picked from three compact rows, drawn at once (pyqtgraph, white plot).
         .set_run_colours({name: colour})     Compare: colours of runs / conditions / groups
         .set_drift_window(a, b)              the drift add-on's frames (Settings.drift_*)
         .export_image(path) / .export_table(path)   .png / .svg ; .csv / .xlsx
+        .add_condition(Filter=None)          '+ condition' (None: a row started from the data)
+        .cond_rows                           the condition rows (CondRow), in order
         cell_clicked(run key, cell k)        a point / trace was clicked
         spec_changed(GraphSpec)
+
+4.1 conditions: rows of dropdowns under Y / vs X / vs Z, in the same columns (CondRow):
+the first dropdown is a compartment (then channel, measure, time, an operator > >= <
+<= between / not between / top N % / bottom N %, and the number) or the cells
+themselves ('included cells', and with several runs 'condition' / 'run' / 'group'
+is / is not <a loaded value>). Each row shows how many cells it keeps, the footer
+the total; changes redraw ~150 ms after the last one. The rows <-> GraphSpec
+(included_only + filters) <-> the sentence ('where ...'). Rows wrap when narrow and
+fold into 'N more conditions' past COND_FOLD rows / COND_SHARE of the height.
 
 Embeddable: the analysis window's Graphs page (one run) and Compare's 'Graphs across
 runs' (several runs; the split choice appears). Every control has a hover
@@ -19,6 +30,7 @@ itself again after every change and every resize.
 """
 from __future__ import annotations
 
+import math
 import time
 from dataclasses import replace
 from pathlib import Path
@@ -26,10 +38,12 @@ from typing import Dict, List, Optional, Sequence
 
 import numpy as np
 import pyqtgraph as pg
-from PySide6.QtCore import QBuffer, QByteArray, QIODevice, QStringListModel, Qt, QTimer, Signal
-from PySide6.QtWidgets import (QComboBox, QCompleter, QDoubleSpinBox, QHBoxLayout, QLabel,
-                               QLineEdit, QMenu, QSizePolicy, QSpinBox, QToolButton, QVBoxLayout,
-                               QWidget, QWidgetAction)
+from PySide6.QtCore import (QBuffer, QByteArray, QIODevice, QPoint, QRect, QSize,
+                            QStringListModel, Qt, QTimer, Signal)
+from PySide6.QtGui import QFont, QFontMetrics, QValidator
+from PySide6.QtWidgets import (QComboBox, QCompleter, QDoubleSpinBox, QFrame, QHBoxLayout,
+                               QLabel, QLayout, QLineEdit, QMenu, QScrollArea, QSizePolicy,
+                               QSpinBox, QToolButton, QVBoxLayout, QWidget)
 
 from .. import graphbuilder as G
 from .. import graphparse as P
@@ -66,23 +80,26 @@ class QuantityRow(QWidget):
     """One row: [compartment] [channel] [/ channel B] [measure] [time] [t1] [t2] [unit]."""
     changed = Signal()
 
-    def __init__(self, role: str, parent=None) -> None:
+    def __init__(self, role: str, parent=None, label: bool = True, stretch: bool = True) -> None:
         super().__init__(parent)
         self.role = role
         self._busy = False
         lay = QHBoxLayout(self)
         lay.setContentsMargins(0, 0, 0, 0)
         lay.setSpacing(3)
-        self.lbl = QLabel({"Y": "Y", "X": "vs X", "Z": "vs Z"}[role])
+        self.lbl = QLabel({"Y": "Y", "X": "vs X", "Z": "vs Z", "C": "and"}[role])
         self.lbl.setMinimumWidth(34)
         self.lbl.setStyleSheet("font-weight: bold;")
         lay.addWidget(self.lbl)
+        self.lbl.setVisible(label)
         self.cmb_comp = _combo([])
         self.cmb_a = _combo([])
         self.lbl_over = QLabel("/")
         self.cmb_b = _combo([])
         self.cmb_m = _combo([(k, MEASURE_SHORT[k]) for k in G.MEASURES], G.MEASURE_TIPS)
-        self.cmb_t = _combo([(k, TIME_SHORT[k]) for k in G.TIMES], G.TIME_TIPS)
+        # a condition needs one number per cell: no 'trace' (4.1)
+        self.cmb_t = _combo([(k, TIME_SHORT[k]) for k in G.TIMES if role != "C" or k != "trace"],
+                            G.TIME_TIPS)
         self.sp1, self.sp2 = QDoubleSpinBox(), QDoubleSpinBox()
         for sp, special in ((self.sp1, "start"), (self.sp2, "end")):
             sp.setRange(NO_T, 100000)
@@ -105,9 +122,11 @@ class QuantityRow(QWidget):
         self.extra = QHBoxLayout()
         self.extra.setSpacing(3)
         lay.addLayout(self.extra)
-        lay.addStretch(1)
+        if stretch:
+            lay.addStretch(1)
         what = {"Y": "the Y axis (up)", "X": "the X axis (across) - or Time",
-                "Z": "the third thing: shown as colour or as bins (groups)"}[role]
+                "Z": "the third thing: shown as colour or as bins (groups)",
+                "C": "a condition (only the cells that meet it are plotted)"}[role]
         tip(self.cmb_comp, f"Where it is measured, for {what}. 'nuclear/cytoplasmic'-style "
                            "ratios: type them in the sentence box.", title="Compartment")
         tip(self.cmb_a, "The channel (for a ratio: channel A, the top of A/B).", title="Channel")
@@ -140,7 +159,7 @@ class QuantityRow(QWidget):
 
     def quantity(self) -> Optional[G.Quantity]:
         comp = self.cmb_comp.currentData()
-        if not comp or comp == "time":
+        if not comp or comp == "time" or str(comp).startswith("@"):
             return None
         m = self.cmb_m.currentData() or "mean"
         need = G.MEASURES.get(m, ("", 1))[1]
@@ -180,6 +199,9 @@ class QuantityRow(QWidget):
                 _set(self.cmb_m, q.measure)
                 _set(self.cmb_t, q.time)
                 _set(self.cmb_u, q.unit)
+                # 4.1: the spin boxes' limits follow the time first ('at' has no 'start',
+                # a window has) - else 'start' was clipped to -99999 going at -> max
+                self._apply_visibility()
                 self.sp1.setValue(NO_T if q.t1 is None else q.t1)
                 self.sp2.setValue(NO_T if q.t2 is None else q.t2)
         finally:
@@ -188,7 +210,7 @@ class QuantityRow(QWidget):
 
     def _apply_visibility(self) -> None:
         comp = self.cmb_comp.currentData()
-        on = bool(comp) and comp != "time"
+        on = bool(comp) and comp != "time" and not str(comp).startswith("@")
         m = self.cmb_m.currentData()
         need = G.MEASURES.get(m, ("", 1))[1]
         t = self.cmb_t.currentData()
@@ -223,19 +245,430 @@ class QuantityRow(QWidget):
             self.changed.emit()
 
 
-class Chip(QToolButton):
-    """A removable condition: its text and a ✕ (click = remove)."""
+def _parse_num(text: str) -> float:
+    """'2e5', '200k', '2.5M', '1G', '2 x 10^5' -> float (ValueError when not a number)."""
+    s = str(text).strip().replace(" ", "")
+    if s[-1:] in ("G", "g") and len(s) > 1:
+        return float(P._fnum(s[:-1])) * 1e9
+    return float(P._fnum(s))
 
-    def __init__(self, text: str, on_remove, tiptext: str = "") -> None:
+
+def _nice(v: float) -> float:
+    """3 significant digits: a starting value people can read (2.47e5 -> 247000)."""
+    return float(f"{float(v):.3g}") if np.isfinite(v) else 0.0
+
+
+class NumSpin(QDoubleSpinBox):
+    """A number box for any size of number: shows '200k' / '2.5M' / '1.25', takes
+    what people type ('2e5', '200000', '200k'); the arrows step by a sensible amount."""
+
+    def __init__(self) -> None:
         super().__init__()
-        self.setText(text + "  ✕")
-        self.setAutoRaise(False)
-        self.setCursor(Qt.PointingHandCursor)
-        self.setStyleSheet("QToolButton{border:1px solid #8AA4C8;border-radius:10px;"
-                           "padding:1px 8px;}")
-        self.clicked.connect(on_remove)
-        tip(self, tiptext or "A condition: only cells that meet it are plotted. Click to "
-                             "remove it.", title="Condition", pic="graphs_filter")
+        self.setDecimals(9)
+        self.setRange(-1e15, 1e15)
+        self.setKeyboardTracking(True)
+        self.setMinimumWidth(78)
+        self.setMaximumWidth(100)
+
+    def textFromValue(self, v: float) -> str:                       # noqa: N802
+        return G.human(v, 6)
+
+    def valueFromText(self, text: str) -> float:                    # noqa: N802
+        try:
+            return _parse_num(text)
+        except (ValueError, IndexError):
+            return self.value()
+
+    def validate(self, text: str, pos: int):
+        try:
+            _parse_num(text)
+            return (QValidator.Acceptable, text, pos)
+        except (ValueError, IndexError):
+            if all(ch in "0123456789+-.eEkKmMgGx^ ," for ch in text):
+                return (QValidator.Intermediate, text, pos)
+            return (QValidator.Invalid, text, pos)
+
+    def set_step_for(self, lo: float, hi: float) -> None:
+        span = abs(hi - lo)
+        if not np.isfinite(span) or span <= 0:
+            span = abs(hi) if np.isfinite(hi) and hi else 1.0
+        self.setSingleStep(10 ** math.floor(math.log10(span / 20.0)) if span > 0 else 1.0)
+
+
+# the first dropdown of a condition row: compartments (a measured value), then these
+CELL_KINDS = (("@included", "included cells"), ("@condition", "condition"), ("@run", "run"),
+              ("@group", "group"))
+CELL_KIND_TIPS = {"@included": "Only the cells you included (on by default). Remove this row "
+                               "(×) to also plot the excluded cells.",
+                  "@condition": "The runs' condition (cell line): keep the runs that are / are "
+                                "not the one you pick.",
+                  "@run": "Keep the run (movie) you pick, or every run but it.",
+                  "@group": "Keep the runs of one replicate group (or every other group)."}
+COND_OPS = ((">", ">"), (">=", "≥"), ("<", "<"), ("<=", "≤"), ("between", "between"),
+            ("outside", "not between"), ("top", "top N %"), ("bottom", "bottom N %"))
+COND_OP_TIPS = {">": "Keep the cells whose value is above the number.",
+                ">=": "Keep the cells whose value is at least the number.",
+                "<": "Keep the cells whose value is below the number.",
+                "<=": "Keep the cells whose value is at most the number.",
+                "between": "Keep the cells whose value is between the two numbers (both "
+                           "included).",
+                "outside": "Keep the cells whose value is NOT between the two numbers.",
+                "top": "Keep the N % of the cells with the highest values (of the cells still "
+                       "kept by the rows above, all runs together).",
+                "bottom": "Keep the N % of the cells with the lowest values (of the cells "
+                          "still kept by the rows above, all runs together)."}
+
+
+class FlowLayout(QLayout):
+    """Widgets left to right, wrapping onto the next line when the width runs out
+    (hidden widgets take no room); each line's widgets centred on the line."""
+
+    def __init__(self, parent=None, spacing: int = 3) -> None:
+        super().__init__(parent)
+        self._items: list = []
+        self._sp = spacing
+        self.setContentsMargins(0, 0, 0, 0)
+
+    def addItem(self, item) -> None:                                 # noqa: N802
+        self._items.append(item)
+
+    def count(self) -> int:
+        return len(self._items)
+
+    def itemAt(self, i):                                             # noqa: N802
+        return self._items[i] if 0 <= i < len(self._items) else None
+
+    def takeAt(self, i):                                             # noqa: N802
+        return self._items.pop(i) if 0 <= i < len(self._items) else None
+
+    def expandingDirections(self):                                   # noqa: N802
+        return Qt.Orientation(0)
+
+    def hasHeightForWidth(self) -> bool:                             # noqa: N802
+        return True
+
+    def heightForWidth(self, w: int) -> int:                         # noqa: N802
+        return self._place(QRect(0, 0, w, 0), True)
+
+    def setGeometry(self, r) -> None:                                # noqa: N802
+        super().setGeometry(r)
+        self._place(r, False)
+
+    def _shown(self):
+        return [it for it in self._items if not it.isEmpty()]
+
+    def sizeHint(self):                                              # noqa: N802
+        its = self._shown()
+        w = sum(it.sizeHint().width() for it in its) + self._sp * max(0, len(its) - 1)
+        return QSize(w, max((it.sizeHint().height() for it in its), default=0))
+
+    def minimumSize(self):                                           # noqa: N802
+        its = self._shown()
+        return QSize(max((it.minimumSize().width() for it in its), default=0),
+                     max((it.sizeHint().height() for it in its), default=0))
+
+    def _place(self, rect, test: bool) -> int:
+        lines, cur, x = [], [], 0
+        for it in self._shown():
+            w = it.sizeHint().width()
+            if cur and x + w > rect.width():
+                lines.append(cur)
+                cur, x = [], 0
+            cur.append(it)
+            x += w + self._sp
+        if cur:
+            lines.append(cur)
+        y = rect.y()
+        for ln in lines:
+            h = max(it.sizeHint().height() for it in ln)
+            if not test:
+                x = rect.x()
+                for it in ln:
+                    hint = it.sizeHint()
+                    it.setGeometry(QRect(QPoint(x, y + (h - hint.height()) // 2), hint))
+                    x += hint.width() + self._sp
+            y += h + self._sp
+        return max(0, y - rect.y() - self._sp)
+
+
+class CondRow(QWidget):
+    """One condition, built from dropdowns in the same columns as Y / vs X / vs Z:
+    [what ▾][channel ▾][measure ▾][time ▾ + T][operator ▾][value] (range) keeps 12 of
+    16 cells ×. The first dropdown holds the compartments (a measured value) and the
+    'cells' kinds: included cells, condition (cell line) / run / group is (not) ...
+    The parts wrap onto a second line when the builder is narrow (FlowLayout)."""
+    changed = Signal()
+    remove = Signal(object)
+
+    def __init__(self, builder: "GraphBuilder") -> None:
+        super().__init__()
+        self.b = builder
+        self._busy = False
+        self._on = True
+        self._last_q: Optional[G.Quantity] = None
+        self._last_kind = ""
+        self._last_op = ""
+        lay = QHBoxLayout(self)
+        lay.setContentsMargins(0, 0, 0, 0)
+        lay.setSpacing(3)
+        self.lbl = QLabel("and")
+        self.lbl.setStyleSheet("font-weight: bold;")
+        lay.addWidget(self.lbl, 0, Qt.AlignTop)
+        self.box = QWidget()
+        self.flow = FlowLayout(self.box)
+        lay.addWidget(self.box, 1)
+        # the Y row's dropdowns (same lists, same logic), laid out in the flow
+        self.q = QuantityRow("C", label=False, stretch=False)
+        self.q.setVisible(False)
+        for w in (self.q.cmb_comp, self.q.cmb_a, self.q.lbl_over, self.q.cmb_b, self.q.cmb_m,
+                  self.q.cmb_t, self.q.sp1, self.q.lbl_to, self.q.sp2, self.q.cmb_u):
+            self.q.layout().removeWidget(w)
+            self.flow.addWidget(w)
+        self.cmb_op = _combo(COND_OPS, COND_OP_TIPS)
+        tip(self.cmb_op, "How to compare: above / below a number, between two numbers, or the "
+                         "top / bottom N % of the cells. Hover each entry.", title="Compare")
+        self.cmb_is = _combo([("=", "is"), ("!=", "is not")])
+        tip(self.cmb_is, "Keep the runs whose value is (or is not) the one on the right.",
+            title="is / is not")
+        self.cmb_text = QComboBox()
+        self.cmb_text.setSizeAdjustPolicy(QComboBox.AdjustToContents)
+        tip(self.cmb_text, "Pick one of the loaded runs' values (conditions = cell lines, run "
+                           "names or replicate groups). Only the runs that match are plotted.",
+            title="Which")
+        self.sp_a = NumSpin()
+        self.lbl_and = QLabel("and")
+        self.sp_b = NumSpin()
+        tip(self.sp_a, "The number to compare with. Type it ('2e5', '200k', '200000') or use "
+                       "the arrows; the plot follows at once. The cells' values right now are "
+                       "shown next to it.", title="Value")
+        tip(self.sp_b, "The other end of the range.", title="Up to")
+        self.sp_pct = QDoubleSpinBox()
+        self.sp_pct.setRange(0.1, 100.0)
+        self.sp_pct.setDecimals(1)
+        self.sp_pct.setSingleStep(5.0)
+        self.sp_pct.setValue(10.0)
+        self.sp_pct.setSuffix(" %")
+        self.sp_pct.setMaximumWidth(84)
+        tip(self.sp_pct, "How many of the cells to keep, in percent (10 % of 60 cells = 6 "
+                         "cells).", title="N %")
+        self.lbl_range = QLabel("")
+        self.lbl_range.setProperty("role", "muted")
+        tip(self.lbl_range, "The lowest and highest value of the cells that reach this row "
+                            "(included, and kept by the rows above) - a guide for the number.",
+            title="The cells' values")
+        self.lbl_count = QLabel("")
+        self.lbl_count.setProperty("role", "muted")
+        tip(self.lbl_count, "How many cells this condition keeps, of the cells that reach it "
+                            "(the rows act one after another, all runs together).",
+            title="Cells kept")
+        self.btn_x = QToolButton()
+        self.btn_x.setText("×")
+        self.btn_x.setAutoRaise(True)
+        self.btn_x.setCursor(Qt.PointingHandCursor)
+        self.btn_x.setObjectName("condRemove")
+        self.btn_x.setStyleSheet("QToolButton#condRemove{padding:0px;font-weight:bold;}")
+        self.btn_x.setFixedSize(24, 24)
+        self.btn_x.clicked.connect(lambda: self.remove.emit(self))
+        tip(self.btn_x, "Remove this condition.", title="Remove")
+        for w in (self.cmb_op, self.cmb_is, self.cmb_text, self.sp_a, self.lbl_and, self.sp_b,
+                  self.sp_pct, self.lbl_range, self.lbl_count, self.btn_x):
+            self.flow.addWidget(w)
+        tip(self.q.cmb_comp, "What the condition is about: a compartment (then a channel, a "
+                             "measure and a time, as for Y), or the cells themselves - "
+                             "<b>included cells</b> only, or which <b>condition</b> (cell line) "
+                             "/ <b>run</b> / <b>group</b> they come from.", title="Condition")
+        self.q.changed.connect(self._q_changed)
+        self.cmb_op.currentIndexChanged.connect(lambda _i: self._op_changed())
+        self.cmb_is.currentIndexChanged.connect(lambda _i: self._emit())
+        self.cmb_text.currentIndexChanged.connect(lambda _i: self._emit())
+        for sp in (self.sp_a, self.sp_b, self.sp_pct):
+            sp.valueChanged.connect(lambda _v: self._emit())
+        self.lbl.setMinimumHeight(self.q.cmb_comp.sizeHint().height())
+        self._visibility()
+
+    def row_height(self, w: int) -> int:
+        """The row's height at width w (the parts wrap when they do not fit)."""
+        inner = w - max(self.lbl.minimumWidth(), self.lbl.sizeHint().width()) - 3
+        return max(self.lbl.minimumHeight(), self.flow.heightForWidth(max(40, inner)))
+
+    # ------------------------------------------------------------------ options
+    def set_options(self, comps: Sequence[str], channels: Sequence[str],
+                    kinds: Sequence[str]) -> None:
+        """The first dropdown: the compartments, then the 'cells' kinds offered."""
+        keep = self.filter()
+        self._busy = True
+        try:
+            self.q.set_options(comps, channels)
+            c = self.q.cmb_comp
+            c.blockSignals(True)
+            c.insertSeparator(c.count())
+            for key, text in CELL_KINDS:
+                if key[1:] in kinds:
+                    c.addItem(text, key)
+                    c.setItemData(c.count() - 1, CELL_KIND_TIPS[key], Qt.ToolTipRole)
+            c.blockSignals(False)
+        finally:
+            self._busy = False
+        self.set_filter(keep)
+
+    def _ensure_kind(self, key: str) -> None:
+        c = self.q.cmb_comp
+        if c.findData(key) < 0:
+            c.addItem(dict(CELL_KINDS).get(key, key), key)
+
+    # ------------------------------------------------------------------ state
+    def kind(self) -> str:
+        """'included' | 'condition' | 'run' | 'group' | 'value'."""
+        k = self.q.cmb_comp.currentData()
+        return str(k)[1:] if str(k or "").startswith("@") else "value"
+
+    def filter(self):
+        """'included', a graphbuilder.Filter, or None (nothing chosen yet)."""
+        k = self.kind()
+        if k == "included":
+            return "included"
+        if k in G.TEXT_KINDS:
+            return G.Filter(kind=k, op=self.cmb_is.currentData() or "=",
+                            text=str(self.cmb_text.currentData() or ""), on=self._on)
+        q = self.q.quantity()
+        if q is None:
+            return None
+        op = self.cmb_op.currentData() or ">"
+        if op in ("top", "bottom"):
+            return G.Filter(q=q, op=op, a=float(self.sp_pct.value()), on=self._on)
+        b = float(self.sp_b.value()) if op in ("between", "outside") else 0.0
+        return G.Filter(q=q, op=op, a=float(self.sp_a.value()), b=b, on=self._on)
+
+    def set_filter(self, f) -> None:
+        self._busy = True
+        try:
+            if f == "included":
+                self._ensure_kind("@included")
+                _set(self.q.cmb_comp, "@included")
+            elif isinstance(f, G.Filter) and f.kind in G.TEXT_KINDS:
+                self._on = f.on
+                self._ensure_kind("@" + f.kind)
+                _set(self.q.cmb_comp, "@" + f.kind)
+                _set(self.cmb_is, "!=" if f.op == "!=" else "=")
+                self._fill_text(f.kind, f.text)
+            elif isinstance(f, G.Filter) and f.q is not None:
+                self._on = f.on
+                self.q.set_quantity(f.scalar_q())
+                _set(self.cmb_op, f.op if f.op in dict(COND_OPS) else ">")
+                if f.op in ("top", "bottom"):
+                    self.sp_pct.setValue(f.a)
+                else:
+                    self.sp_a.setValue(f.a)
+                    self.sp_b.setValue(f.b)
+            self._last_q = self.q.quantity()
+            self._last_kind = self.kind()
+            self._last_op = self.cmb_op.currentData()
+        finally:
+            self._busy = False
+        self.q._apply_visibility()
+        self._visibility()
+
+    def _fill_text(self, kind: str, current: str = "") -> None:
+        vals = self.b.text_values(kind)
+        if current and not any(v.lower() == current.lower() for v in vals):
+            vals = [current] + vals
+        self.cmb_text.blockSignals(True)
+        self.cmb_text.clear()
+        for v in vals:
+            self.cmb_text.addItem(v, v)
+        i = next((j for j, v in enumerate(vals) if v.lower() == (current or "").lower()), 0)
+        self.cmb_text.setCurrentIndex(i if vals else -1)
+        self.cmb_text.blockSignals(False)
+
+    def _visibility(self) -> None:
+        k = self.kind()
+        val = k == "value"
+        op = self.cmb_op.currentData()
+        two = val and op in ("between", "outside")
+        pct = val and op in ("top", "bottom")
+        self.cmb_op.setVisible(val)
+        self.sp_a.setVisible(val and not pct)
+        self.lbl_and.setVisible(two)
+        self.sp_b.setVisible(two)
+        self.sp_pct.setVisible(pct)
+        self.lbl_range.setVisible(val and not pct and bool(self.lbl_range.text()))
+        self.cmb_is.setVisible(k in G.TEXT_KINDS)
+        self.cmb_text.setVisible(k in G.TEXT_KINDS)
+
+    # ------------------------------------------------------------------ changes
+    def _q_changed(self) -> None:
+        if self._busy:
+            return
+        k = self.kind()
+        if k != self._last_kind:
+            if k in G.TEXT_KINDS:
+                self._fill_text(k)
+            self._last_kind = k
+        q = self.q.quantity()
+        if k == "value" and q is not None and q != self._last_q:
+            new_thing = self._last_q is None or q.base() != self._last_q.base()
+            self._starting_values(reset=new_thing)
+        self._last_q = q
+        self._visibility()
+        self._emit()
+
+    def _op_changed(self) -> None:
+        if self._busy:
+            return
+        op = self.cmb_op.currentData()
+        was_two = self._last_op in ("between", "outside")
+        if op in ("between", "outside") and not was_two:
+            self._starting_values(reset=True)
+        self._last_op = op
+        self._visibility()
+        self._emit()
+
+    def _starting_values(self, reset: bool) -> None:
+        """Data range of this row's quantity (of the cells that reach it) -> the range
+        hint, the arrows' step and, for a new quantity, a starting number (the median;
+        'between': the middle half)."""
+        q = self.q.quantity()
+        if q is None:
+            return
+        v = self.b.cond_values(q, self)
+        if not len(v):
+            self.set_range(math.nan, math.nan)
+            return
+        lo, hi = float(v.min()), float(v.max())
+        self.set_range(lo, hi)
+        a = float(self.sp_a.value())
+        if reset or not (lo <= a <= hi):
+            self._busy = True
+            try:
+                if self.cmb_op.currentData() in ("between", "outside"):
+                    p25, p75 = np.percentile(v, [25, 75])
+                    self.sp_a.setValue(_nice(p25))
+                    self.sp_b.setValue(_nice(p75))
+                else:
+                    self.sp_a.setValue(_nice(float(np.median(v))))
+            finally:
+                self._busy = False
+
+    def set_range(self, lo: float, hi: float) -> None:
+        if np.isfinite(lo) and np.isfinite(hi):
+            self.lbl_range.setText(f"({G.human(lo)} – {G.human(hi)})")
+            for sp in (self.sp_a, self.sp_b):
+                sp.set_step_for(lo, hi)
+        else:
+            self.lbl_range.setText("")
+        self._visibility()
+
+    def set_count(self, kept: Optional[int], of: Optional[int]) -> None:
+        if kept is None:
+            self.lbl_count.setText("")
+        elif not self._on:
+            self.lbl_count.setText("off")
+        else:
+            self.lbl_count.setText(f"keeps {kept} of {of} cells")
+
+    def _emit(self) -> None:
+        if not self._busy:
+            self.changed.emit()
 
 
 class GraphBuilder(QWidget):
@@ -367,33 +800,61 @@ class GraphBuilder(QWidget):
         for s in (self.sp_xbins, self.sp_zn):
             s.valueChanged.connect(lambda _v: self._rows_changed())
         self.ed_cuts.editingFinished.connect(self._rows_changed)
-        # --- conditions
-        self.chips = QHBoxLayout()
-        self.chips.setSpacing(4)
-        self.lbl_cond = QLabel("Cells:")
-        self.chips.addWidget(self.lbl_cond)
-        self._chip_widgets: List[QWidget] = []
+        # --- conditions (4.1): rows of dropdowns, in the same columns as Y / vs X / vs Z
+        self.cond_rows: List[CondRow] = []
+        self._cond_open = False             # more than COND_FOLD rows: all shown?
+        # the rows sit in a frameless block whose height the builder sets (_layout_conds):
+        # folded, it holds the rows that fit the height budget (no scroll bar); opened
+        # with 'N more conditions', it scrolls inside when there are many
+        self.cond_scroll = QScrollArea()
+        self.cond_scroll.setFrameShape(QFrame.NoFrame)
+        self.cond_scroll.setWidgetResizable(True)
+        self.cond_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        self.cond_scroll.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Fixed)
+        self.cond_scroll.setStyleSheet("QScrollArea{background:transparent;border:none;}")
+        self.cond_inner = QWidget()
+        self.cond_inner.setObjectName("condInner")
+        self.cond_inner.setStyleSheet("QWidget#condInner{background:transparent;}")
+        self.cond_box = QVBoxLayout(self.cond_inner)
+        self.cond_box.setSpacing(3)
+        self.cond_box.setContentsMargins(0, 0, 0, 0)
+        self.cond_box.addStretch(1)
+        self.cond_scroll.setWidget(self.cond_inner)
+        self.cond_scroll.viewport().setAutoFillBackground(False)
+        self.cond_scroll.setFixedHeight(0)
+        lay.addWidget(self.cond_scroll)
+        self.cond_foot = QHBoxLayout()
+        self.cond_foot.setSpacing(4)
+        self.lbl_cond = QLabel("Cells")
+        self.lbl_cond.setStyleSheet("font-weight: bold;")
+        self.cond_foot.addWidget(self.lbl_cond)
         self.btn_add_cond = QToolButton()
         self.btn_add_cond.setText("+ condition")
-        self.btn_add_cond.setPopupMode(QToolButton.InstantPopup)
-        self.menu_cond = QMenu(self)
-        self.ed_cond = QLineEdit()
-        self.ed_cond.setMinimumWidth(320)
-        self.ed_cond.setPlaceholderText("e.g. summed nuclear DAPI at T=0 > 2e6")
-        self.ed_cond.returnPressed.connect(self._add_condition_typed)
-        wa = QWidgetAction(self.menu_cond)
-        wa.setDefaultWidget(self.ed_cond)
-        self.menu_cond.addAction(wa)
-        self.menu_cond.aboutToShow.connect(lambda: QTimer.singleShot(0, self.ed_cond.setFocus))
-        self.btn_add_cond.setMenu(self.menu_cond)
-        tip(self.btn_add_cond, "Add a condition: only cells that meet it are plotted, e.g. "
-                               "<b>summed nuclear DAPI at T=0 &gt; 2e6</b>, <b>nuclear GFP x "
-                               "background at T=0 &gt; 3</b>, <b>F/F0 GFP max between 1.2 and "
-                               "5</b>, <b>condition = U2OS</b>. Type it and press Enter.",
-            title="Conditions", pic="graphs_filter")
-        self.chips.addWidget(self.btn_add_cond)
-        self.chips.addStretch(1)
-        lay.addLayout(self.chips)
+        self.btn_add_cond.clicked.connect(lambda: self.add_condition())
+        tip(self.btn_add_cond, "Add a condition row: only the cells that meet it are plotted. "
+                               "Every part is a dropdown filled from your data - pick e.g. "
+                               "<b>nuclear · DAPI · summed · at T=0 · &gt; 200k</b>, or the "
+                               "<b>top 10 %</b>, or (several runs) <b>condition is U2OS</b>. "
+                               "The rows act one after another; each shows how many cells it "
+                               "keeps.", title="Conditions", pic="graphs_filter")
+        self.cond_foot.addWidget(self.btn_add_cond)
+        self.btn_fold = QToolButton()
+        self.btn_fold.setAutoRaise(True)
+        self.btn_fold.clicked.connect(self._toggle_fold)
+        tip(self.btn_fold, "Show or hide the other condition rows (they always apply).",
+            title="More conditions")
+        self.cond_foot.addWidget(self.btn_fold)
+        self.cond_foot.addStretch(1)
+        self.lbl_cond_total = QLabel("")
+        tip(self.lbl_cond_total, "The cells plotted after every condition, of all the cells "
+                                 "(with the plotted compartments) in the run(s).",
+            title="Cells plotted")
+        self.cond_foot.addWidget(self.lbl_cond_total)
+        lay.addLayout(self.cond_foot)
+        self._cond_timer = QTimer(self)
+        self._cond_timer.setSingleShot(True)
+        self._cond_timer.setInterval(150)
+        self._cond_timer.timeout.connect(self._conds_changed)
         # --- the plot
         self.plot = pg.PlotWidget(background="w")
         self.plot.setMenuEnabled(False)
@@ -470,6 +931,7 @@ class GraphBuilder(QWidget):
         threading.Thread(target=G.warm_up, daemon=True).start()
         self._refresh_recent()
         self._set_split_visible()
+        self._align_labels()
 
     # ================================================================== helpers
     def _small(self, text, tiptext, fn) -> QToolButton:
@@ -571,6 +1033,9 @@ class GraphBuilder(QWidget):
         self._comps, self._chans = comps, chans
         for row in (self.row_y, self.row_x, self.row_z):
             row.set_options(comps, chans)
+        kinds = self._cond_kinds()
+        for r in self.cond_rows:
+            r.set_options(comps, chans, kinds)
         self._set_split_visible()
         many = len(self._runs) > 1
         if self._spec is not None and keep_spec and many != getattr(self, "_many", many)                 and self._spec.x is None:
@@ -674,7 +1139,7 @@ class GraphBuilder(QWidget):
         finally:
             self._busy = False
         self._extras_visibility()
-        self._rebuild_chips()
+        self._sync_cond_rows()
 
     def _extras_visibility(self) -> None:
         xq = self.row_x.quantity()
@@ -724,28 +1189,193 @@ class GraphBuilder(QWidget):
             else:
                 self.set_spec(replace(s, x=s.z, z=s.x))
 
-    # ================================================================== chips
-    def _rebuild_chips(self) -> None:
-        for w in self._chip_widgets:
-            self.chips.removeWidget(w)
-            w.hide()
-            w.deleteLater()
-        self._chip_widgets = []
+    # ================================================================== conditions
+    COND_FOLD = 4                    # at most this many rows shown while folded
+    COND_SHARE = 0.22                # ... and at most this share of the builder's height
+
+    def _cond_kinds(self) -> List[str]:
+        """The 'cells' kinds the first dropdown offers: included cells only always;
+        condition / run (/ group) when several runs are plotted (Compare)."""
+        kinds = ["included"]
+        if self.multi_run or len(self._runs) > 1:
+            kinds += ["condition", "run"]
+            if any(r.group for r in self._runs):
+                kinds.append("group")
+        return kinds
+
+    def text_values(self, kind: str) -> List[str]:
+        """The loaded runs' conditions (cell lines) / names / groups - the value dropdown."""
+        attr = {"condition": "condition", "run": "name", "group": "group"}.get(kind, "name")
+        out: List[str] = []
+        for r in self._runs:
+            v = str(getattr(r, attr, "") or "")
+            if v and v not in out:
+                out.append(v)
+        return sorted(out, key=str.lower)
+
+    def cond_values(self, q: G.Quantity, row: Optional["CondRow"] = None) -> np.ndarray:
+        """q's values of the cells that reach 'row' (included, kept by the rows above)."""
+        if self._spec is None or not self._runs:
+            return np.zeros(0)
+        upto = None
+        if row is not None and row in self.cond_rows:
+            upto = sum(1 for r in self.cond_rows[:self.cond_rows.index(row)]
+                       if r.kind() != "included")
+        try:
+            return G.pool_values(self._runs, self._spec, q, upto)
+        except Exception:                                              # noqa: BLE001
+            return np.zeros(0)
+
+    def _rows_state(self) -> list:
+        return [r.filter() for r in self.cond_rows]
+
+    def _sync_cond_rows(self) -> None:
+        """The rows follow the spec: 'included cells only' first, then spec.filters."""
         s = self._spec
         if s is None:
             return
-        pos = 1
-        inc = Chip("included cells only" if s.included_only else "all cells (also excluded)",
-                   lambda *_a: self._set_opt("included_only", not self._spec.included_only),
-                   "Which cells: only the ones you included (default), or all of them. Click "
-                   "to switch.")
-        self.chips.insertWidget(pos, inc)
-        self._chip_widgets.append(inc)
-        for i, f in enumerate(s.filters):
-            pos += 1
-            c = Chip(P.filter_text(f), lambda _c=False, i=i: self.remove_filter(i))
-            self.chips.insertWidget(pos, c)
-            self._chip_widgets.append(c)
+        want = (["included"] if s.included_only else []) + list(s.filters)
+        if self._rows_state() == want:
+            return
+        if len(self.cond_rows) != len(want) or any(
+                (r.kind() == "included") != (f == "included") for r, f in zip(self.cond_rows, want)):
+            for r in self.cond_rows:
+                self.cond_box.removeWidget(r)
+                r.hide()
+                r.deleteLater()
+            self.cond_rows = []
+            kinds = self._cond_kinds()
+            for f in want:
+                r = CondRow(self)
+                r.set_options(self._comps or [], self._chans or [], kinds)
+                r.set_filter(f)
+                r.changed.connect(self._cond_timer.start)
+                r.remove.connect(self._remove_row)
+                self.cond_box.insertWidget(len(self.cond_rows), r)
+                self.cond_rows.append(r)
+        else:
+            for r, f in zip(self.cond_rows, want):
+                if r.filter() != f:
+                    r.set_filter(f)
+        self._layout_conds()
+
+    def _layout_conds(self) -> None:
+        """Labels, folding and the block's height. Folded (default), the block shows
+        the rows that fit its height budget (COND_SHARE of the builder, at most
+        COND_FOLD rows) and 'N more conditions ▸' for the rest - never a scroll bar;
+        opened, every row, scrolling inside past ~45 % of the height."""
+        rows = self.cond_rows
+        for i, r in enumerate(rows):
+            r.lbl.setText("Cells" if i == 0 else "and")
+        self.lbl_cond.setText("" if rows else "Cells")
+        self._align_labels()
+        w = max(200, self.cond_scroll.width() if self.cond_scroll.width() > 50 else self.width())
+        sp = self.cond_box.spacing()
+        hs = [r.row_height(w) for r in rows]
+        h_ref = self.height() if self.height() > 100 else 600
+        budget = max(hs[0] if hs else 0, int(self.COND_SHARE * h_ref))
+        if self._cond_open:
+            shown = len(rows)
+        else:
+            shown, used = 0, 0
+            for h in hs[:self.COND_FOLD]:
+                if shown and used + sp + h > budget:
+                    break
+                used += (sp if shown else 0) + h
+                shown += 1
+        for i, r in enumerate(rows):
+            r.setVisible(i < shown)
+        n_more = len(rows) - shown
+        self.btn_fold.setVisible(n_more > 0 or (self._cond_open and len(rows) > 1 and
+                                                self._folds_when_closed(hs, budget)))
+        self.btn_fold.setText(f"{n_more} more condition{'s' if n_more > 1 else ''} ▸"
+                              if n_more > 0 else "show fewer ▴")
+        total = sum(hs[:shown]) + sp * max(0, shown - 1)
+        cap = max(budget, int(0.45 * h_ref)) if self._cond_open else total
+        self.cond_scroll.setVerticalScrollBarPolicy(
+            Qt.ScrollBarAsNeeded if self._cond_open and total > cap else Qt.ScrollBarAlwaysOff)
+        self.cond_scroll.setFixedHeight(min(total, cap))
+        self.cond_scroll.setVisible(shown > 0)
+
+    def _folds_when_closed(self, hs: List[int], budget: int) -> bool:
+        if len(hs) > self.COND_FOLD:
+            return True
+        return sum(hs) + self.cond_box.spacing() * (len(hs) - 1) > budget
+
+    def _toggle_fold(self) -> None:
+        self._cond_open = not self._cond_open
+        self._layout_conds()
+        if self._cond_open and self.cond_rows:
+            QTimer.singleShot(0, lambda: self.cond_scroll.ensureWidgetVisible(self.cond_rows[-1]))
+
+    def _align_labels(self) -> None:
+        """One label column for Y / vs X / vs Z / Cells / and, and the same widths for
+        the dropdowns of every row, so the columns line up."""
+        f = QFont(self.font())
+        f.setBold(True)
+        fm = QFontMetrics(f)
+        w = max(fm.horizontalAdvance(t) for t in ("Y", "vs X", "vs Z", "Cells", "and")) + 8
+        for lbl in [self.row_y.lbl, self.row_x.lbl, self.row_z.lbl, self.lbl_cond] + \
+                [r.lbl for r in self.cond_rows]:
+            lbl.setMinimumWidth(w)
+        rows = [self.row_y, self.row_x, self.row_z] + [r.q for r in self.cond_rows]
+        for name in ("cmb_comp", "cmb_a", "cmb_m", "cmb_t"):
+            cs = [getattr(r, name) for r in rows]
+            for c in cs:
+                c.setMinimumWidth(0)
+            cw = max(c.sizeHint().width() for c in cs)
+            for c in cs:
+                c.setMinimumWidth(cw)
+
+    def _fit_rows(self) -> None:
+        """After a resize / new counts: the rows wrap again; the block's height follows."""
+        self._layout_conds()
+
+    def _conds_changed(self) -> None:
+        """The rows changed (150 ms after the last change): the spec follows them."""
+        self._cond_timer.stop()
+        if self._spec is None:
+            return
+        inc, fl = False, []
+        for r in self.cond_rows:
+            f = r.filter()
+            if f == "included":
+                inc = True
+            elif f is not None:
+                fl.append(f)
+        sp = replace(self._spec, included_only=inc, filters=tuple(fl))
+        if sp != self._spec:
+            self.set_spec(sp)
+
+    def _remove_row(self, row: "CondRow") -> None:
+        if row in self.cond_rows:
+            self.cond_rows.remove(row)
+            self.cond_box.removeWidget(row)
+            row.hide()
+            row.deleteLater()
+        self._layout_conds()
+        self._conds_changed()
+
+    def default_condition(self) -> Optional[G.Filter]:
+        """A new row: Y's compartment and first channel, mean intensity at T=0 (the
+        baseline), '>' the median of the cells that reach it."""
+        s = self._spec
+        if s is None:
+            return None
+        ch = (s.y.channels() or self._chans or [""])[0]
+        q = G.Quantity(comp=s.y.comp, chan=ch, measure="mean", time="at", t1=0.0, unit="tp")
+        v = G.pool_values(self._runs, s, q) if self._runs else np.zeros(0)
+        return G.Filter(q=q, op=">", a=_nice(float(np.median(v))) if len(v) else 0.0)
+
+    def add_condition(self, f: Optional[G.Filter] = None) -> None:
+        """'+ condition': a new row (f, or default_condition()); shown at once."""
+        f = f or self.default_condition()
+        if f is None:
+            return
+        self._conds_changed()                  # pending edits first
+        self.add_filter(f)
+        if self.cond_rows and self.cond_rows[-1].isHidden():
+            self._toggle_fold()                # open the rows: the new one is seen
 
     def add_filter(self, f: G.Filter) -> None:
         if self._spec is not None:
@@ -757,18 +1387,29 @@ class GraphBuilder(QWidget):
             fl.pop(i)
             self.set_spec(replace(self._spec, filters=tuple(fl)))
 
-    def _add_condition_typed(self) -> None:
-        issues: List[P.Issue] = []
-        f = P.parse_filter(self.ed_cond.text(), 0, self._chans, self._comps or G.COMPS, issues)
-        errs = [i for i in issues if i.level == "error"]
-        if f is None or errs:
-            self.ed_cond.setToolTip("<br>".join(i.message for i in errs) or "Not understood.")
-            self.ed_cond.setStyleSheet("QLineEdit{border:1px solid #C00000;}")
-            return
-        self.ed_cond.setStyleSheet("")
-        self.ed_cond.clear()
-        self.menu_cond.hide()
-        self.add_filter(f)
+    def _update_counts(self) -> None:
+        """'keeps 12 of 16 cells' on every row and the total, after each draw."""
+        res = self._result
+        c = res.counts if res is not None else None
+        fi = 0
+        for r in self.cond_rows:
+            if c is None:
+                r.set_count(None, None)
+                continue
+            if r.kind() == "included":
+                r.set_count(c.n_included, c.n_all)
+                continue
+            if fi < len(c.rows):
+                kept, of = c.rows[fi]
+                r.set_count(kept, of)
+                if r.kind() == "value":
+                    r.set_range(*c.ranges[fi])
+            fi += 1
+        if c is None or (res is not None and res.error):
+            self.lbl_cond_total.setText("")
+        else:
+            self.lbl_cond_total.setText(f"{c.n_final} of {c.n_all} cells plotted")
+        self._fit_rows()
 
     # ================================================================== recipes
     def _remember_recent(self) -> None:
@@ -798,8 +1439,21 @@ class GraphBuilder(QWidget):
             self.recent_row.insertWidget(1 + len(self._recent_btns), b)
             self._recent_btns.append(b)
         self.lbl_recent.setVisible(bool(self._recent_btns))
+        self._fit_recent()
         self.btn_star.setChecked(G.is_favourite(cur) if cur else False)
         self.btn_star.setText("★" if self.btn_star.isChecked() else "☆")
+
+    def _fit_recent(self) -> None:
+        """4.1: only the recent graphs that fit on the line are shown (a narrow panel
+        is never pushed wider by its history)."""
+        if not self._recent_btns:
+            return
+        avail = self.width() - self.lbl_recent.sizeHint().width() - 12
+        used = 0
+        for b in self._recent_btns:
+            w = b.sizeHint().width() + 3
+            b.setVisible(used + w <= avail)
+            used += w
 
     def open_recipe(self, r: dict) -> None:
         sp = G.GraphSpec.from_dict(r.get("spec"))
@@ -844,6 +1498,8 @@ class GraphBuilder(QWidget):
     def resizeEvent(self, e) -> None:                               # noqa: N802
         super().resizeEvent(e)
         self._fit_timer.start()
+        self._fit_rows()
+        self._fit_recent()
 
     def fit(self) -> None:
         """Show everything (after every change and every resize)."""
@@ -982,6 +1638,7 @@ class GraphBuilder(QWidget):
 
     def _after_draw(self, t0: float, t1: float) -> None:
         self.fit()
+        self._update_counts()
         self.last_compute_ms = (t1 - t0) * 1000
         self.last_draw_ms = (time.perf_counter() - t0) * 1000
 

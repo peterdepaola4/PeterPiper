@@ -31,7 +31,8 @@ Options anywhere: per run / by condition / by group / pooled, SEM / SD / 95% CI,
 log x / log y / log-log, spearman / pearson / no r, trajectories / points coloured
 by time, no points / means only, all cells (also the excluded ones),
 drift corrected frames 2-9 (the drift add-on).
-Conditions: 'where <part> > 2e6 and <part> between 1 and 3 and condition = U2OS'.
+Conditions: 'where <part> > 2e6 and <part> between 1 and 3 and condition = U2OS'; 4.1:
+'<part> in the top 10%' / 'bottom 5% of <part>', 'condition is not HeLa'.
 
 parse() never raises: unknown words become Issues (start, end, word, message,
 suggestions) for the box to underline; the spec is made from what was understood.
@@ -518,11 +519,27 @@ def parse_filter(text: str, offset: int, channels: Sequence[str], comps: Sequenc
     """'nuclear DAPI summed at T=0 > 2e6' / 'GFP x background between 2 and 5' /
     'condition = U2OS' / 'run is dish 2' -> Filter."""
     t = text.strip()
-    m = re.match(r"(condition|cell\s*line|run|movie|group)\s*(?:=|==|is|:)\s*(.+)$", t, re.I)
+    m = re.match(r"(condition|cell\s*line|run|movie|group)\s*(?:(!=|≠|is\s+not\b|isn't\b|"
+                 r"not\b)|=|==|is\b|:)\s*(.+)$", t, re.I)
     if m:
         kind = {"cell line": "condition", "cellline": "condition", "movie": "run"}.get(
             re.sub(r"\s+", " ", m.group(1).lower()), m.group(1).lower())
-        return Filter(kind=kind, text=m.group(2).strip().strip("'\""))
+        return Filter(kind=kind, op="!=" if m.group(2) else "=",
+                      text=m.group(3).strip().strip("'\""))
+    # 'top 10%' / 'bottom 5 %' (4.1): 'X in the top 10%' or 'top 10% of X'
+    pm = r"(top|bottom|highest|lowest|brightest|dimmest)\s+(" + _NUM + r")\s*(?:%|percent\b)"
+    m = re.search(r"\s+(?:(?:is\s+)?in\s+(?:the\s+)?)?" + pm + r"\s*$", " " + text, re.I)
+    m0 = None if m else re.match(r"\s*(?:the\s+)?" + pm + r"\s*(?:of\s+(?:the\s+)?(?:cells\s+)?"
+                                 r"(?:by|in|for|with)?\s*)?", text, re.I)
+    if m or m0:
+        mm = m or m0
+        op = "top" if mm.group(1).lower() in ("top", "highest", "brightest") else "bottom"
+        rest, roff = (text[:max(0, m.start() - 1)], offset) if m else \
+            (text[m0.end():], offset + m0.end())
+        q = parse_quantity(rest, roff, channels, comps, issues, "Condition")
+        if q is None:
+            return None
+        return Filter(q=q, op=op, a=float(_fnum(mm.group(2))))
     m = re.search(r"\b(not\s+)?between\s+(" + _NUM + r"(?:\s*x\s*10\^?\d+)?)\s*(?:and|-|to)\s*(" +
                   _NUM + r"(?:\s*x\s*10\^?\d+)?)", text, re.I)
     if m:
@@ -726,16 +743,24 @@ def _bins_text(b: BinSpec) -> str:
     return f"in {b.n} {'equal-width' if b.kind == 'width' else 'equal-count'} bins"
 
 
+def _n(v: float) -> str:
+    """A condition's number as written in the sentence (enough digits to come back)."""
+    return f"{float(v):.8g}"
+
+
 def filter_text(f: Filter) -> str:
-    """The chip text: 'summed nuclear DAPI at T=0 > 2e+06'."""
+    """The condition in words: 'summed nuclear DAPI at T=0 > 2e+06',
+    'nuclear GFP at T=0 in the top 10%', 'condition is not HeLa'."""
     if f.kind in ("condition", "run", "group"):
-        return f"{f.kind} = {f.text}"
+        return f"{f.kind} {'is not' if f.op == '!=' else '='} {f.text}"
     if f.q is None:
         return "?"
     q = quantity_text(f.q)
     if f.op in ("between", "outside"):
-        return f"{q} {'not ' if f.op == 'outside' else ''}between {f.a:g} and {f.b:g}"
-    return f"{q} {f.op} {f.a:g}"
+        return f"{q} {'not ' if f.op == 'outside' else ''}between {_n(f.a)} and {_n(f.b)}"
+    if f.op in ("top", "bottom"):
+        return f"{q} in the {f.op} {_n(f.a)}%"
+    return f"{q} {f.op} {_n(f.a)}"
 
 
 def sentence(spec: GraphSpec) -> str:

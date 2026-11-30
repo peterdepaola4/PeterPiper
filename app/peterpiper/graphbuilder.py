@@ -575,25 +575,56 @@ class BinSpec:
                        cuts=tuple(float(c) for c in (d.get("cuts") or ())))
 
 
+VALUE_OPS = (">", ">=", "<", "<=", "between", "outside", "top", "bottom")
+TEXT_KINDS = ("condition", "run", "group")
+
+
+def percent_cut(v: np.ndarray, op: str, pct: float) -> float:
+    """The value that keeps the top (op 'top') or bottom pct % of the finite values v:
+    k = ceil(n x pct / 100) cells; 'top' keeps v >= the k-th highest, 'bottom' keeps
+    v <= the k-th lowest (ties keep a few more). NaN when there is nothing to keep."""
+    f = np.sort(np.asarray(v, float)[np.isfinite(np.asarray(v, float))])
+    n = len(f)
+    k = int(math.ceil(n * max(0.0, min(100.0, float(pct))) / 100.0 - 1e-9))
+    if n == 0 or k <= 0:
+        return math.nan
+    return float(f[n - k]) if op == "top" else float(f[k - 1])
+
+
 @dataclass(frozen=True)
 class Filter:
-    """A removable condition. kind 'value': q (one number per cell) op a [b];
-    'condition' / 'run' / 'group': text must equal (case-insensitive) the run's."""
+    """A removable condition. kind 'value': q (one number per cell) op a [b]
+    (op 'top' / 'bottom': a = the percent of the cells kept, highest / lowest q);
+    'condition' / 'run' / 'group': text must equal (case-insensitive) the run's
+    (op '!=': must not)."""
     kind: str = "value"
     q: Optional[Quantity] = None
-    op: str = ">"                   # > >= < <= between outside
+    op: str = ">"                   # > >= < <= between outside top bottom ; text: = !=
     a: float = 0.0
     b: float = 0.0
     text: str = ""
     on: bool = True
+
+    def __post_init__(self) -> None:
+        # text kinds: '=' or '!=' only (4.0 saved them with the default op '>')
+        if self.kind in TEXT_KINDS and self.op != "!=":
+            object.__setattr__(self, "op", "=")
 
     def scalar_q(self) -> Optional[Quantity]:
         if self.q is None:
             return None
         return replace(self.q, time="at", t1=0.0, unit="tp") if self.q.is_trace else self.q
 
-    def keep(self, v: np.ndarray) -> np.ndarray:
+    def keep(self, v: np.ndarray, cut: Optional[float] = None) -> np.ndarray:
+        """Which values pass. 'top' / 'bottom': cut = percent_cut() over the cells
+        the condition is given (all runs together); None = over v itself."""
+        v = np.asarray(v, float)
         with np.errstate(invalid="ignore"):
+            if self.op in ("top", "bottom"):
+                c = percent_cut(v, self.op, self.a) if cut is None else cut
+                if not np.isfinite(c):
+                    return np.zeros(v.shape, bool)
+                return v >= c if self.op == "top" else v <= c
             if self.op == ">":
                 return v > self.a
             if self.op == ">=":
@@ -608,6 +639,12 @@ class Filter:
             if self.op == "outside":
                 return (v < lo) | (v > hi)
         return np.isfinite(v)
+
+    def matches(self, run: "RunData") -> bool:
+        """Text kinds: does the run pass ('=' / '!=' its condition / name / group)?"""
+        have = {"condition": run.condition, "run": run.name, "group": run.group}.get(self.kind, "")
+        same = str(have).strip().lower() == self.text.strip().lower()
+        return not same if self.op == "!=" else same
 
     def to_dict(self) -> dict:
         return {"kind": self.kind, "q": self.q.to_dict() if self.q else None, "op": self.op,
@@ -866,6 +903,7 @@ class Result:
     y: Optional[Quantity] = None
     x: Optional[Quantity] = None
     z: Optional[Quantity] = None
+    counts: Optional["CellCounts"] = None
 
     def points(self) -> Tuple[np.ndarray, np.ndarray, List[Tuple[str, str, int, float]]]:
         """Every drawn per-cell point (x, y, [(run key, run name, k, t)]) - for hover / click."""
@@ -967,6 +1005,109 @@ def _group_name(run: RunData, split: str) -> str:
     return "All cells"
 
 
+# ================================================================= which cells
+@dataclass
+class CellCounts:
+    """How many cells each condition keeps (all runs together), for the builder's
+    'keeps 12 of 16 cells' next to every condition row. The conditions act in
+    their order: 'included cells only' first, then spec.filters one after another;
+    each row's count is (kept, of the cells that reached it)."""
+    n_all: int = 0                      # every drawn cell with the plotted compartments
+    n_included: int = 0                 # after 'included cells only' (= n_all when off)
+    rows: List[Tuple[int, int]] = field(default_factory=list)     # per spec.filters
+    ranges: List[Tuple[float, float]] = field(default_factory=list)  # min..max it was given
+    cuts: List[float] = field(default_factory=list)  # 'top' / 'bottom': the cut value
+    n_final: int = 0
+
+
+def select_cells(runs: Sequence[RunData], spec: GraphSpec,
+                 quantities: Sequence[Optional[Quantity]] = ()
+                 ) -> Tuple[List[Tuple[RunData, np.ndarray]], CellCounts, List[str]]:
+    """Which cells count, per run: [(run, bool mask)], the counts per condition and
+    the runs left out (plain words). A cell counts when it has every plotted
+    compartment (quantities), is included (spec.included_only) and passes every
+    switched-on condition in order. 'top' / 'bottom N %' takes the N % of the cells
+    still kept at that row, all runs together."""
+    drift = spec.drift
+    comps = sorted({c for q in quantities if q is not None for c in q.comps()})
+    prep, errors = [], []
+    for run in runs:
+        if run is None:
+            continue
+        try:
+            live = np.ones(run.n_cells, bool)
+            start = np.ones(run.n_cells, bool)
+            for c in comps:
+                if c not in run.meas:
+                    raise QuantityError(f"{run.name} has no {COMP_ADJ.get(c, c)} ROIs.")
+                live &= run.mask(c, False)
+                start &= run.mask(c, spec.included_only)
+            fv = []
+            for f in spec.filters:
+                if f.on and f.kind == "value" and f.scalar_q() is not None:
+                    fq = f.scalar_q()
+                    cm = np.ones(run.n_cells, bool)
+                    for c in fq.comps():
+                        if c in run.meas:
+                            cm &= run.mask(c, spec.included_only)
+                    fv.append((np.asarray(values(run, fq, drift), float), cm))
+                else:
+                    fv.append(None)
+            prep.append((run, live, start, fv))
+        except QuantityError as e:
+            errors.append(str(e))
+    cnt = CellCounts(n_all=int(sum(p[1].sum() for p in prep)),
+                     n_included=int(sum(p[2].sum() for p in prep)))
+    masks = [p[2].copy() for p in prep]
+    for i, f in enumerate(spec.filters):
+        before = int(sum(m.sum() for m in masks))
+        rng, cut = (math.nan, math.nan), math.nan
+        if f.on and f.kind == "value" and f.scalar_q() is not None:
+            seen = [v[m & cm & np.isfinite(v)] for (_r, _l, _s, fv), m in zip(prep, masks)
+                    for v, cm in [fv[i]]]
+            pool = np.concatenate(seen) if seen else np.zeros(0)
+            if len(pool):
+                rng = (float(pool.min()), float(pool.max()))
+            if f.op in ("top", "bottom"):
+                cut = percent_cut(pool, f.op, f.a)
+            for (_r, _l, _s, fv), m in zip(prep, masks):
+                v, cm = fv[i]
+                m &= f.keep(v, cut if f.op in ("top", "bottom") else None) & cm
+        elif f.on and f.kind in TEXT_KINDS:
+            for (run, _l, _s, _fv), m in zip(prep, masks):
+                if not f.matches(run):
+                    m[:] = False
+        cnt.rows.append((int(sum(m.sum() for m in masks)), before))
+        cnt.ranges.append(rng)
+        cnt.cuts.append(cut)
+    cnt.n_final = int(sum(m.sum() for m in masks))
+    return [(p[0], m) for p, m in zip(prep, masks)], cnt, errors
+
+
+def pool_values(runs: Sequence[RunData], spec: GraphSpec, q: Quantity,
+                upto: Optional[int] = None) -> np.ndarray:
+    """The finite values of q (one number per cell) of the cells that reach
+    condition row 'upto' (None = after every condition), all runs together - the
+    builder's data range and starting value for a condition row."""
+    y, x, z, _n = effective(spec)
+    sub = replace(spec, filters=tuple(spec.filters)[:upto] if upto is not None else spec.filters)
+    sel, _c, _e = select_cells(runs, sub, (y, x, z))
+    f = Filter(q=q)
+    fq = f.scalar_q()
+    out = []
+    for run, m in sel:
+        try:
+            v = np.asarray(values(run, fq, spec.drift), float)
+        except QuantityError:
+            continue
+        cm = m.copy()
+        for c in fq.comps():
+            if c in run.meas:
+                cm &= run.mask(c, spec.included_only)
+        out.append(v[cm & np.isfinite(v)])
+    return np.concatenate(out) if out else np.zeros(0)
+
+
 # ================================================================= compute
 def compute(runs: Sequence[RunData], spec: GraphSpec,
             cell_colour: Optional[Callable[[int], str]] = None,
@@ -992,29 +1133,10 @@ def compute(runs: Sequence[RunData], spec: GraphSpec,
                          f"{drift[0]}-{drift[1]} was taken out of its trace.")
     # ---- per run: the values and which cells count
     per_run = []
-    errors = []
-    for run in runs:
+    sel, counts, errors = select_cells(runs, spec, (y, x, z))
+    res.counts = counts
+    for run, m in sel:
         try:
-            qs = [q for q in (y, x, z) if q is not None]
-            comps = sorted({c for q in qs for c in q.comps()})
-            m = np.ones(run.n_cells, bool)
-            for c in comps:
-                if c not in run.meas:
-                    raise QuantityError(f"{run.name} has no {COMP_ADJ.get(c, c)} ROIs.")
-                m &= run.mask(c, spec.included_only)
-            for f in spec.filters:
-                if not f.on:
-                    continue
-                if f.kind == "value" and f.scalar_q() is not None:
-                    fq = f.scalar_q()
-                    for c in fq.comps():
-                        if c in run.meas:
-                            m &= run.mask(c, spec.included_only)
-                    m &= f.keep(values(run, fq, drift))
-                elif f.kind in ("condition", "run", "group"):
-                    have = {"condition": run.condition, "run": run.name, "group": run.group}[f.kind]
-                    if str(have).strip().lower() != f.text.strip().lower():
-                        m[:] = False
             yv = values(run, y, drift)
             xv = values(run, x, drift) if x is not None else None
             zv = values(run, z, drift) if z is not None else None
@@ -1026,7 +1148,7 @@ def compute(runs: Sequence[RunData], spec: GraphSpec,
         return res
     for e in dict.fromkeys(errors):
         res.notes.append("Left out: " + e)
-    res.n_runs = len(per_run)
+    res.n_runs = sum(1 for p in per_run if len(p[1]))      # 4.1: runs with a cell plotted
     # ---- Z: continuous colour range or bins (over every cell / point drawn)
     zall = []
     for _run, ks, _yv, _xv, zv in per_run:

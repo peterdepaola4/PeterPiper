@@ -884,6 +884,7 @@ class ClickWindow(QMainWindow):
             finally:
                 for k, v in keep.items():              # (it sets white plots for itself)
                     pg.setConfigOption(k, v)
+            self.graphs.set_line_options([])           # 4.2: one movie - no 'One line per'
             self.graphs.cell_clicked.connect(lambda _key, k: self._select(int(k)))
             self.graphs.set_drift_window(int(self.settings.drift_from),
                                          int(self.settings.drift_to))

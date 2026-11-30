@@ -21,7 +21,7 @@ D) widget, one run: every dropdown of a condition row pre-filled from the data (
    row and in total; each operator set in the row filters as numpy does; the plot
    follows ~150 ms after a change (debounced); remove a row (x); the 'included cells
    only' row (x = all cells); sentence -> rows and rows -> sentence; more than 4 rows
-   fold into 'N more conditions'; a narrow builder puts the operator part under the
+   fold into 'N more rules' (4.2 wording); a narrow builder puts the operator part under the
    dropdowns (no overflow).
 E) several runs (Compare): 'condition (cell line)' / 'run' in the first dropdown, the
    value dropdown lists the loaded runs' conditions / names; is / is not; the
@@ -326,7 +326,9 @@ def part_d(app, fav_spec, old_spec):
     ok("D starts with one row: 'included cells only' (keeps 58 of 60 cells)",
        len(w.cond_rows) == 1 and w.cond_rows[0].kind() == "included" and
        w.cond_rows[0].lbl_count.text() == "keeps 58 of 60 cells" and
-       w.lbl_cond_total.text() == "58 of 60 cells plotted",
+       # 4.2 (changed on purpose): the total moved to the panel's status line
+       w.lbl_info.text() == "58 cells from 1 movie" and
+       "58 of 60 cells plotted" in w.lbl_info.toolTip(),
        (len(w.cond_rows), w.cond_rows[0].lbl_count.text() if w.cond_rows else ""))
     w.add_condition()
     pump()
@@ -429,8 +431,9 @@ def part_d(app, fav_spec, old_spec):
        rows[0].lbl_count.text() == "keeps 58 of 60 cells" and
        rows[1].lbl_count.text() == f"keeps {int(m1.sum())} of 58 cells" and
        rows[2].lbl_count.text() == f"keeps {want} of {int(m1.sum())} cells" and
-       w.lbl_cond_total.text() == f"{want} of 60 cells plotted",
-       [x.lbl_count.text() for x in rows] + [w.lbl_cond_total.text()])
+       w.lbl_info.text() == f"{want} cells from 1 movie" and
+       f"{want} of 60 cells plotted" in w.lbl_info.toolTip(),
+       [x.lbl_count.text() for x in rows] + [w.lbl_info.text()])
     before = w.spec()
     w.set_sentence(w.ed.text())
     ok("D rows -> sentence -> rows: the same graph", w.spec() == before)
@@ -462,9 +465,9 @@ def part_d(app, fav_spec, old_spec):
     k = sum(shown)
     bars = [s for s in w.findChildren(QScrollBar) if s.isVisible()]
     ok(f"D 7 rows: the first {k} shown (at most 4, within the height budget), the rest folded "
-       f"into '{7 - k} more conditions ▸'; no scroll bar",
+       f"into '{7 - k} more rules ▸' (4.2: rules); no scroll bar",
        len(shown) == 7 and 1 <= k <= 4 and shown == [True] * k + [False] * (7 - k) and
-       w.btn_fold.isVisible() and w.btn_fold.text() == f"{7 - k} more conditions ▸" and
+       w.btn_fold.isVisible() and w.btn_fold.text() == f"{7 - k} more rules ▸" and
        not bars and w.cond_scroll.height() <= 0.22 * w.height() + 40,
        (shown, w.btn_fold.text(), w.cond_scroll.height(), w.height()))
     w.btn_fold.click()

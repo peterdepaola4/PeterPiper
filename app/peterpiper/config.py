@@ -36,6 +36,8 @@ class Experiment:
     # V3.0: from every frame's time stamp (not saved; read again when a movie opens).
     # Gaps between timepoints more than GAP_TOLERANCE off the median: [(t, seconds)],
     # t = the 1-based timepoint the gap starts at; span_s = first to last frame.
+    # 4.1: INFORMATION ONLY - no number anywhere uses the time stamps: every time is
+    # (timepoint - baseline) x seconds_per_frame, the interval you set at start-up.
     frame_gaps: List[tuple] = field(default_factory=list)
     span_s: float = 0.0
 
@@ -51,12 +53,36 @@ class Experiment:
         """Elapsed minutes at 0-based timepoint index t."""
         return t * self.seconds_per_frame / 60.0
 
+    def total_minutes(self, interval_s: Optional[float] = None) -> float:
+        """4.1: first to last timepoint = (timepoints - 1) x YOUR interval (the
+        file's time stamps are never used for a number). 0 when not known."""
+        spf = float(self.seconds_per_frame if interval_s is None else interval_s or 0.0)
+        return max(0, int(self.n_timepoints) - 1) * spf / 60.0 if spf > 0 else 0.0
+
     def recorded_minutes(self) -> float:
-        """V3.0: first to last frame as recorded (the time stamps); the even-spacing
-        total when they are not known."""
-        if self.span_s > 0:
-            return self.span_s / 60.0
-        return self.time_minutes(max(0, self.n_timepoints - 1))
+        """4.1: the total duration as every result uses it: (timepoints - 1) x the
+        interval (V3.0 took the first-to-last time stamp here; no longer)."""
+        return self.total_minutes()
+
+    def stamps_note(self, interval_s: Optional[float] = None, limit: int = 3) -> str:
+        """4.1: '' when the file's time stamps are even; else the calm note of the
+        start window: 'The file's own time stamps vary a little (e.g. timepoint 10
+        → 11: 41 s instead of 30 s). PeterPiper uses YOUR interval of 30 s for every
+        timepoint in every graph and file.' interval_s: your interval (default the
+        experiment's)."""
+        g = list(self.frame_gaps or [])
+        if not g:
+            return ""
+        spf = float(self.seconds_per_frame if interval_s is None else interval_s or 0.0)
+        parts = [f"timepoint {int(t)} → {int(t) + 1}: {duration_text(s)}" for t, s in g[:limit]]
+        ex = "; ".join(parts) + (f"; and {len(g) - limit} more" if len(g) > limit else "")
+        if spf <= 0:
+            return (f"The file's own time stamps vary (e.g. {ex}). Type your frame interval: "
+                    f"PeterPiper uses it for every timepoint in every graph and file.")
+        little = all(abs(float(s) - spf) <= spf for _t, s in g)
+        return (f"The file's own time stamps vary{' a little' if little else ''} (e.g. {ex} "
+                f"instead of {duration_text(spf)}). PeterPiper uses YOUR interval of "
+                f"{duration_text(spf)} for every timepoint in every graph and file.")
 
     def gaps_text(self, limit: int = 4) -> str:
         """V3.0: the uneven gaps in words ('' if none): 'timepoint 1 → 2: 3 h 17 min;
@@ -88,6 +114,15 @@ class Experiment:
 
 
 GAP_TOLERANCE = 0.2          # V3.0: a gap 20% off the median is reported as uneven
+
+# 4.1: the hover of the start window's time-stamp note
+STAMPS_TIP = ("Why your interval: the microscope writes down when each timepoint was really "
+              "taken. That can be a few seconds late - for example when adding a drug between "
+              "two timepoints takes a little longer. Your experiment is still planned at even "
+              "steps, so PeterPiper takes time = (timepoint - baseline) x your interval for "
+              "every graph, Excel, Prism and CSV file, every duration and every average across "
+              "movies. The recorded time stamps are not used for any number, and the Methods "
+              "say so. If the interval below is not what you set on the microscope, change it.")
 
 
 def duration_text(sec: float) -> str:
@@ -193,10 +228,13 @@ class Settings:
     ui_font_pt: float = 0.0              # text size of the whole app; 0 = Windows default
     ui_theme: str = "midnight"            # V2.9: "midnight" (dark) | "daylight" (light)
     ui_fold_steps: bool = True           # V2.9: the steps you are not on fold to their title
-    # V3.0 ratio check: a cell's F/F0 / ratio / R/R0 is left out when a channel it uses
-    # is below this x the noise of the ROI's mean at baseline (and a ratio's points
-    # where its denominator is) - measure.Measurements.ratio_checked. 0 = off
+    # V3.0 ratio check (k x the noise of the ROI's mean). 4.1: still read from older
+    # settings files, but it leaves nothing out any more (every value is kept)
     ratio_min_snr: float = 5.0
+    # 4.1: cells whose ROI mean is below this x the background region's mean (same
+    # channel, baseline timepoint) are FLAGGED ('low vs background') - never left
+    # out. measure.set_low_bg / Measurements.low_vs_bg. 0 = no flag
+    low_bg_multiple: float = 1.5
     # v2.1: 'Follow [compartment] - measure [channels]' rows, e.g. [["nucleus", ["GFP", "Cy5"]]]
     follow_rows: List[list] = field(default_factory=list)
     export_list: List[str] = field(default_factory=list)    # your remembered export list

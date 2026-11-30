@@ -6,6 +6,10 @@ derived quantity (background subtraction, channel ratios, normalisation) is a
 pure function of those numbers, so the same arithmetic is used for the on-screen
 traces and for the workbook formulas.
 
+4.1: no value is ever left out because a cell is dim; cells below
+LOW_BG_MULTIPLE x background at the baseline are only flagged (low_vs_bg,
+bg_flags).
+
 BLOCK: add a new derived quantity as a method here and it can be plotted and
 exported without touching the measuring code.
 """
@@ -17,12 +21,16 @@ from typing import List, Optional, Sequence, Tuple
 
 import numpy as np
 
-# V3.0 ratio check: dividing by (almost) nothing gives meaningless numbers. A
-# cell's F/F0, ratio and R/R0 are left out when a channel they use is, at the
-# baseline timepoint, below k x the noise of that ROI's mean (background pixel SD
-# / sqrt(ROI pixels)); a ratio's single timepoints are left out where its
-# denominator drops below k x that noise (a cell fading or leaving). 0 = off.
-# Settings.ratio_min_snr sets k (set_min_snr).
+# 4.1: NOTHING is ever left out (blanked) for being dim. Every cell keeps every
+# value in every output; a cell that is low compared with the background is only
+# FLAGGED: its ROI mean / the background region's mean (raw counts, same channel,
+# at the baseline timepoint - the same "N x background" as the image badges,
+# bgmultiple.py) is below LOW_BG_MULTIPLE. Settings.low_bg_multiple sets it
+# (set_low_bg); 0 = no flag.
+LOW_BG_MULTIPLE = 1.5
+
+# V3.0 'ratio check' (k x the noise of the ROI's mean): kept so older code and
+# settings (Settings.ratio_min_snr) still load; since 4.1 it blanks nothing.
 MIN_BASELINE_SNR = 5.0
 
 
@@ -36,6 +44,53 @@ def set_min_snr(k) -> None:
 
 def min_snr(k=None) -> float:
     return MIN_BASELINE_SNR if k is None else max(0.0, float(k))
+
+
+def set_low_bg(k) -> None:
+    """4.1: the 'Flag cells below [k] x background' threshold (0 = no flag)."""
+    global LOW_BG_MULTIPLE
+    try:
+        v = float(k)
+    except (TypeError, ValueError):
+        return
+    if np.isfinite(v):
+        LOW_BG_MULTIPLE = max(0.0, v)
+
+
+def low_bg(k=None) -> float:
+    """The flag threshold in use (k when given)."""
+    if k is None:
+        return LOW_BG_MULTIPLE
+    try:
+        v = float(k)
+    except (TypeError, ValueError):
+        return LOW_BG_MULTIPLE
+    return max(0.0, v) if np.isfinite(v) else LOW_BG_MULTIPLE
+
+
+def quantity_channels(quantity: str, channels: Sequence[str]) -> List[int]:
+    """4.1: the channels (indices) a trace quantity uses: 'F/F0 - GFP' -> [GFP],
+    'R/R0 - GFP/Cy5' / 'Ratio - GFP/Cy5' -> [GFP, Cy5], 'Intensity - GFP' -> [GFP].
+    Also the export's names ('dRR_GFP_over_Cy5', 'R/R0 GFP/Cy5'). [] when unknown."""
+    q = str(quantity or "")
+    names = list(channels)
+    for p in ("dRR_", "dFF_", "R_", "BgSub_"):
+        if q.startswith(p):
+            q = q[len(p):].replace("_over_", "/")
+            break
+    else:
+        for p in ("F/F0", "R/R0", "Ratio", "Intensity", "ΔF/F0", "ΔR/R0"):
+            if q.startswith(p + " - ") or q.startswith(p + " "):
+                q = q[len(p):].lstrip(" -")
+                break
+    if q in names:
+        return [names.index(q)]
+    parts = q.split("/")
+    for i in range(1, len(parts)):                    # a channel name may hold a '/'
+        a, b = "/".join(parts[:i]), "/".join(parts[i:])
+        if a in names and b in names:
+            return [names.index(a), names.index(b)]
+    return []
 
 
 @dataclass
@@ -100,7 +155,34 @@ class Measurements:
             out = trace / f0[None, :]
         return np.where(np.isfinite(out), out, np.nan)
 
-    # ------------------------------------------- V3.0: too little signal (ratio check)
+    # ------------------------------------- 4.1: low compared with the background (flag)
+    def bg_multiple(self, t: int) -> np.ndarray:
+        """(C, N) every ROI's mean / the background region's mean (raw counts, same
+        channel) at 0-based timepoint t - the image badges' 'N x background'. NaN
+        where the background is not above 0 or the ROI has no value."""
+        t = int(np.clip(t, 0, self.n_timepoints - 1))
+        m = np.asarray(self.mean[t], float)
+        b = np.asarray(self.background[t], float)[:, None]
+        with np.errstate(divide="ignore", invalid="ignore"):
+            out = np.where(np.isfinite(b) & (b > 0), m / np.where(b > 0, b, 1.0), np.nan)
+        return np.where(np.isfinite(out), out, np.nan)
+
+    def low_vs_bg(self, chans: Sequence[int], baseline_t: int, k=None) -> np.ndarray:
+        """(N,) True for cells where any of these channels is, at the baseline
+        timepoint, below k x background (low_bg(); 0 = never). A FLAG only - no
+        value is ever left out because of it."""
+        k = low_bg(k)
+        out = np.zeros(self.n_cells, bool)
+        if k <= 0:
+            return out
+        mult = self.bg_multiple(baseline_t)
+        for c in chans:
+            if 0 <= int(c) < self.n_channels:
+                v = mult[int(c)]
+                out |= np.isfinite(v) & (v < k)
+        return out
+
+    # ------------------------------ V3.0: the noise of an ROI's mean (information only)
     def mean_noise(self, c: int) -> Optional[np.ndarray]:
         """(T, N) the noise of each ROI's mean in channel c: the background region's
         pixel SD / sqrt(the ROI's pixels) at that timepoint. None when the pixel SD
@@ -112,7 +194,8 @@ class Measurements:
 
     def low_at_baseline(self, chans: Sequence[int], baseline_t: int, k=None) -> np.ndarray:
         """(N,) True for cells where any of these channels is, at the baseline
-        timepoint, below k x the noise of the ROI's mean above background."""
+        timepoint, below k x the noise of the ROI's mean above background
+        (information only since 4.1 - nothing is left out because of it)."""
         k = min_snr(k)
         out = np.zeros(self.n_cells, bool)
         if k <= 0:
@@ -137,27 +220,19 @@ class Measurements:
         lim = k * nz
         return np.isfinite(v) & np.isfinite(lim) & (v < lim)
 
-    def _blank(self, data: np.ndarray, low: np.ndarray) -> np.ndarray:
-        out = np.array(data, float, copy=True)
-        if low.any():
-            out[:, low] = np.nan
-        return out
-
     def ff0(self, c: int, baseline_t: int, k=None) -> np.ndarray:
-        """F/F0 of channel c; blank for cells too dim at baseline (V3.0)."""
-        return self._blank(self.fold_change(self.bg_subtracted()[:, c, :], baseline_t),
-                           self.low_at_baseline([c], baseline_t, k))
+        """F/F0 of channel c. 4.1: every cell keeps every value (a dim cell is only
+        flagged - low_vs_bg); k is accepted for older callers and ignored."""
+        return self.fold_change(self.bg_subtracted()[:, c, :], baseline_t)
 
     def ratio_checked(self, num: int, den: int, baseline_t: int, k=None) -> np.ndarray:
-        """ratio(num, den); blank for cells with either channel too dim at baseline,
-        and at the timepoints where the denominator is too dim (V3.0)."""
-        r = self._blank(self.ratio(num, den), self.low_at_baseline([num, den], baseline_t, k))
-        r[self.low_points(den, k)] = np.nan
-        return r
+        """ratio(num, den). 4.1: nothing is left out any more (V3.0 blanked dim
+        cells / timepoints here); baseline_t and k are accepted and ignored."""
+        return self.ratio(num, den)
 
     def rr0(self, num: int, den: int, baseline_t: int, k=None) -> np.ndarray:
-        """R/R0 of num/den from ratio_checked (V3.0)."""
-        return self.fold_change(self.ratio_checked(num, den, baseline_t, k), baseline_t)
+        """R/R0 of num/den (every value kept, 4.1)."""
+        return self.fold_change(self.ratio(num, den), baseline_t)
 
     def channel_pairs(self) -> List[Tuple[int, int]]:
         """Every ordered pair of channels, so both A/B and B/A are produced."""
@@ -228,3 +303,43 @@ class Measurements:
             background_sum=np.full((n_t, n_c), np.nan),
             background_npx=np.zeros(n_t, np.int64),
         )
+
+
+# --------------------------------------------------------------------------
+#  4.1: the low-vs-background flag of every exported cell
+# --------------------------------------------------------------------------
+def bg_flags(M: Measurements, cells: Sequence[int], baseline_t: int, k=None,
+             chans: Optional[Sequence[int]] = None) -> List[dict]:
+    """One dict per cell (in `cells` order): cell (0-based), mult ([C] ROI mean /
+    background mean at the baseline timepoint, per channel of M), low ([channel
+    names] below k x background among `chans` - default every channel). The
+    numbers the Excel Include sheet, the CSV and Prism files write."""
+    k = low_bg(k)
+    mult = M.bg_multiple(baseline_t)
+    use = list(range(M.n_channels)) if chans is None else [int(c) for c in chans]
+    out = []
+    for kk in cells:
+        kk = int(kk)
+        m = [float(mult[c, kk]) if kk < M.n_cells else float("nan")
+             for c in range(M.n_channels)]
+        low = [M.channels[c] for c in use if 0 <= c < M.n_channels and k > 0
+               and np.isfinite(m[c]) and m[c] < k]
+        out.append(dict(cell=kk, mult=m, low=low))
+    return out
+
+
+def fmt_x(v) -> str:
+    """'5.2x' (< 10: one decimal), '12x', '-' when unknown (as bgmultiple.fmt_multiple)."""
+    try:
+        f = float(v)
+    except (TypeError, ValueError):
+        return "-"
+    if not np.isfinite(f):
+        return "-"
+    return f"{f:.1f}x" if abs(f) < 9.95 else f"{f:.0f}x"
+
+
+def flag_words(k=None) -> str:
+    """'below 1.5x background at the baseline timepoint (flagged, still measured)'."""
+    return (f"below {low_bg(k):g}x background at the baseline timepoint (flagged, still "
+            f"measured)")

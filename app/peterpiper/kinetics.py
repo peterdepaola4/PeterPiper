@@ -311,7 +311,8 @@ def group_table(items: Sequence[Item], x_label: str, quantity: str, comp: str) -
 def methods(same_window: bool = True) -> str:
     return (
         "Kinetics (per dish, from the dish mean curve = mean of its included cells at every "
-        "timepoint, time from its own baseline; nothing smoothed or fitted): " +
+        "timepoint, time from its own baseline = timepoint × the dish's stated frame "
+        "interval, the recorded time stamps not used; nothing smoothed or fitted): " +
         ("every dish was measured over the same window, from time 0 to the end of the "
          "shortest dish shown; " if same_window else
          "each dish was measured from time 0 to its own last frame; ") +

@@ -485,7 +485,8 @@ def part_c():
        load_settings()[1].get("last_out") == exp.out_dir)
     for name, path, word in (("a missing pixel size", NO_UM, "pixel size"),
                              ("frame interval 0", NO_SPF, "frame interval"),
-                             ("uneven gaps", GAPS, "uneven"),
+                             # 4.1: a 1 h gap still asks for a look, in the calm words
+                             ("a 1 h gap in the time stamps", GAPS, "time stamps vary"),
                              ("several stage positions", MULTI, "stage positions"),
                              ("a channel name that cannot be a sheet name", BADCH, "Channel name")):
         n0 = len(OPENED)

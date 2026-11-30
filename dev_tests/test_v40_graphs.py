@@ -87,7 +87,8 @@ COMPS3 = ("nucleus", "cytoplasm", "cell")
 def synth_meas(seed=1, n=N, t=T, drift=0.0):
     """{comp: Measurements}: Cy5 rises after timepoint 11 (the baseline), GFP flat,
     mCherry per-cell level, DAPI per-cell DNA content; a few dim cells (GFP below the
-    noise at baseline -> blank F/F0, as the export does); drift: counts per frame."""
+    background at baseline: 4.1 - their F/F0 is kept, as the export does); drift:
+    counts per frame."""
     rng = np.random.default_rng(seed)
     tt = np.arange(t, dtype=float)
     resp = 1 + 0.5 * (1 - np.exp(-np.clip(tt - 10, 0, None) / 15.0))
@@ -139,8 +140,9 @@ def part_a():
     ok("A mean intensity = export BgSub_Cy5", same(G.values(run, Q("nucleus", "Cy5", "mean")),
                                                   pan["BgSub_Cy5"]))
     ff = G.values(run, Q("nucleus", "GFP", "ff0"))
-    ok("A F/F0 = export dFF_GFP (dim cells blank as in the export)",
-       same(ff, pan["dFF_GFP"]) and np.isnan(ff[:, :3]).all(), np.isnan(ff[:, :3]).all())
+    # 4.1 (changed on purpose): dim cells keep their values, as in the export
+    ok("A F/F0 = export dFF_GFP (4.1: the dim cells kept, as in the export)",
+       same(ff, pan["dFF_GFP"]) and np.isfinite(ff[:, :3]).all(), np.isfinite(ff[:, :3]).all())
     ok("A ratio = export R_Cy5_over_GFP", same(G.values(run, Q("nucleus", "Cy5/GFP", "ratio")),
                                               pan["R_Cy5_over_GFP"]))
     ok("A R/R0 = export dRR_Cy5_over_GFP", same(G.values(run, Q("nucleus", "Cy5/GFP", "rr0")),

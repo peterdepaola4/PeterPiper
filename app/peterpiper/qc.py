@@ -149,15 +149,14 @@ def response_size(M: Measurements, s: Settings) -> np.ndarray:
     b = int(np.clip(s.baseline_timepoint - 1, 0, T - 1))
     after = slice(b + 1, T) if T - b - 1 >= 2 else slice(0, T)
     traces = []
-    k = float(getattr(s, "ratio_min_snr", 5.0))       # V3.0: too dim at baseline = blank
-    for q in parse_quantities(s.resp_quantity, M.channels):
+    for q in parse_quantities(s.resp_quantity, M.channels):   # 4.1: every value kept
         if q.startswith("F/F0 - "):
-            traces.append(M.ff0(M.channels.index(q[7:]), b, k))
+            traces.append(M.ff0(M.channels.index(q[7:]), b))
         else:
             a, c = q[7:].split("/", 1)
-            traces.append(M.rr0(M.channels.index(a), M.channels.index(c), b, k))
+            traces.append(M.rr0(M.channels.index(a), M.channels.index(c), b))
     if not traces:                                           # "any channel"
-        traces = [M.ff0(c, b, k) for c in range(M.n_channels)]
+        traces = [M.ff0(c, b) for c in range(M.n_channels)]
     best = np.full(M.n_cells, -np.inf)
     for y in traces:
         d = _smooth3(y)[after] - 1.0

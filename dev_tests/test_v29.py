@@ -7,15 +7,15 @@ A) themes: both apply, their tick / arrow icons are drawn, switching changes the
    image background and is remembered; saving settings keeps the last folders.
 B) AUTO-DETECT: the built-in limits of every earlier version (old 'learned'
    settings ignored); 'Learn from my runs' is retired.
-C) the ratio check (a channel below k x the noise of the ROI's mean at baseline:
-   the cell's F/F0 / ratio / R/R0 left out; a ratio's points where the denominator
-   collapses left out; k = 0 off; old results without noise untouched) on numbers
-   with a known answer; mean ± SD the default, a saved SEM moved to SD once.
+C) 4.1 (changed on purpose): the old ratio check leaves NOTHING out any more -
+   every F/F0 / ratio / R/R0 value is the plain arithmetic, whatever k; old results
+   without noise untouched; mean ± SD the default, a saved SEM moved to SD once.
 D) the main window: no automatic background (the next-step box and TRACK lead you
    to place it); the step bar starts on Rules (1.1: one step page at a time), which
-   shows the active rule when folded; a channel with no signal has its F/F0 left out with the reason; Save
+   shows the active rule when folded; a channel with no signal keeps its F/F0 and its
+   cells are flagged low vs background (4.1); Save
    ROIs shows a fading note; an export with short names (workbook / methods keep
-   the movie name), SD in the CSV and workbook, Noise sheets and MinSNR; the
+   the movie name), SD in the CSV and workbook, Noise sheets and LowBgX; the
    methods text; the long-path estimate.
 E) smooth playback: the half-size display copy is the 2 x 2 block mean, shown
    while zoomed out and replaced by the full frame when zoomed in.
@@ -26,7 +26,7 @@ F) polish: loading bars (background work returns its result / error, the bar
    Compare list only the user's own runs, another user's run opened on purpose is
    marked); the Compare graph's dashed baseline line at time 0.
 H) the shipped synthetic movie with known answers (16 nuclei; sensor cells' GFP
-   F/F0 = 2.0; untransfected cells left out of F/F0 and R/R0); lab-only tests
+   F/F0 = 2.0; 4.1: untransfected cells kept, flagged low vs background); lab-only tests
    skipped without the lab's movies; a run with an automatic background flagged
    on load; portable profiles - export to a zip, import on 'another computer'
    (new user, then merged: settings kept, a differing template kept as
@@ -164,19 +164,20 @@ def part_c():
                      background_sd=np.full((T, Cn), 20.0))          # ROI-mean noise = 1
     ok("C noise of an ROI's mean = pixel SD / sqrt(pixels)",
        np.allclose(M.mean_noise(0), 1.0))
-    ok("C default k = 5", MS.MIN_BASELINE_SNR == 5.0 and Settings().ratio_min_snr == 5.0)
+    ok("C default k = 5 (still read; 4.1: it leaves nothing out)",
+       MS.MIN_BASELINE_SNR == 5.0 and Settings().ratio_min_snr == 5.0)
+    # 4.1 (changed on purpose): dim cells are flagged, never left out
     rr = M.rr0(0, 1, 0, 5)
     blank = [k + 1 for k in range(Nn) if not np.isfinite(rr[:, k]).any()]
-    ok("C R/R0: cells with a channel below 5 x noise at baseline are left out",
-       blank == [2, 3], str(blank))
+    ok("C R/R0: 4.1 - no cell left out (dim ones only flagged)", blank == [], str(blank))
     r = M.ratio_checked(0, 1, 0, 5)
-    ok("C ratio: single points left out where the denominator collapses",
-       list(np.where(~np.isfinite(r[:, 3]))[0] + 1) == [5, 6]
-       and np.isfinite(r[:4, 3]).all())
-    ok("C kept values are untouched", np.allclose(rr[:, 0], M.fold_change(M.ratio(0, 1), 0)[:, 0]))
-    ok("C F/F0 GFP: only the dim cell left out",
-       [k + 1 for k in range(Nn) if not np.isfinite(M.ff0(0, 0, 5)[:, k]).any()] == [2])
-    ok("C k = 0 switches it off", np.isfinite(M.rr0(0, 1, 0, 0)[:4]).all())
+    ok("C ratio: 4.1 - every point kept, also where the denominator collapses",
+       np.isfinite(r[:, 3]).all() and np.allclose(r, M.ratio(0, 1), equal_nan=True))
+    ok("C values are the plain arithmetic", np.allclose(rr, M.fold_change(M.ratio(0, 1), 0),
+                                                       equal_nan=True))
+    ok("C F/F0 GFP: 4.1 - every cell kept",
+       np.isfinite(M.ff0(0, 0, 5)).all())
+    ok("C k = 0 changes nothing", np.allclose(M.rr0(0, 1, 0, 0), rr, equal_nan=True))
     M2 = Measurements(mean=mean, background=np.full((T, Cn), 100.0),
                       area_px=np.full((T, Nn), 400.0), n_saturated=np.zeros((T, Cn, Nn)),
                       quality=np.ones((T, Nn)), channels=["GFP", "Cy5"])
@@ -202,7 +203,8 @@ def part_c():
 # ===================================================================== D
 class Synth(ImageSource):
     """3 timepoints, Cy5 nuclei (12 bright, 12 dim) and a GFP channel with no
-    signal (flat) - its F/F0 and ratios must be left out; 0.5 um/px."""
+    signal (flat) - 4.1: its F/F0 and ratios are kept, the cells flagged low vs
+    background; 0.5 um/px."""
 
     def __init__(self, T=3, H=480, W=480):
         self.channels, self.n_timepoints, self.height, self.width = ["Cy5", "GFP"], T, H, W
@@ -284,8 +286,10 @@ def part_d():
     w.traces.refresh()
     pump(0.2)
     head = w.traces.header.text()
-    ok("D GFP has no signal: its F/F0 is left out, and the panel says why",
-       "have no value here" in head and "24 included" in head, head[-160:])
+    # 4.1 (changed on purpose): flagged, still measured - nothing left out
+    ok("D GFP has no signal: its F/F0 is kept, the cells flagged low vs background",
+       "low vs background (flagged, still measured)" in head and "24 included" in head
+       and np.isfinite(w.traces._full).any(axis=0).all(), head[-160:])
     ok("D the Check cells band follows the error choice (SD)", "shaded = SD" in head, head[:160])
     n_box = len(BOXES)
     w._save_rois(silent=False)
@@ -314,12 +318,13 @@ def part_d():
        all(Path(f).name.startswith("myname_") for f in out2["files"]))
     import openpyxl
     wb = openpyxl.load_workbook(next(f for f in out["files"] if f.endswith(".xlsx")))
-    ok("D workbook: Noise sheets, MinSNR and an SD column",
-       "Noise_GFP" in wb.sheetnames and "MinSNR" in wb.defined_names
+    ok("D workbook: Noise sheets, LowBgX (4.1: was MinSNR) and an SD column",
+       "Noise_GFP" in wb.sheetnames and "LowBgX" in wb.defined_names
        and any(c.value == "SD (included)" for c in wb["dFF_Cy5"][1]))
     txt = methods_text(w.settings, exp, comps=["nucleus"])
-    ok("D methods: mean ± SD and the ratio check", "mean ± SD of the included" in txt
-       and "× the noise of the ROI's mean" in txt and "learned" not in txt)
+    ok("D methods: mean ± SD and the low-vs-background flag (4.1)",
+       "mean ± SD of the included" in txt and "were flagged, not removed" in txt
+       and "learned" not in txt)
     from peterpiper.export import longest_path
     deep = labdata.T("t21") + "x" * 150 + "/OUTPUT_movie/Peter"
     ok("D path estimate for the long-path warning",
@@ -649,15 +654,19 @@ def part_h():
     M, _i = w._measured("nucleus")
     g, cy = M.channels.index("GFP"), M.channels.index("Cy5")
     ff = M.ff0(g, 1, 5)
-    have = [k for k in range(M.n_cells) if np.isfinite(ff[:, k]).any()]
+    # 4.1 (changed on purpose): the untransfected cells keep their values and are
+    # flagged low vs background (GFP = background only, about 1.0x)
+    low = M.low_vs_bg([g], 1)
+    have = [k for k in range(M.n_cells) if not low[k]]
     later = np.nanmean(ff[5:, have], axis=0) if have else np.array([0.0])
-    ok("H known answer: 8 sensor cells have GFP F/F0, the 8 untransfected none",
-       len(have) == 8, str(len(have)))
+    ok("H known answer: 8 sensor cells above the flag, the 8 untransfected flagged low "
+       "(4.1: all 16 keep their GFP F/F0)", len(have) == 8 and int(low.sum()) == 8
+       and all(np.isfinite(ff[:, k]).any() for k in range(M.n_cells)), str(len(have)))
     ok("H known answer: GFP F/F0 = 2.0 after timepoint 4 (600 -> 1200 counts)",
        have and np.all(np.abs(later - 2.0) < 0.05), str(np.round(later, 3)))
     rr = M.rr0(g, cy, 1, 5)
-    ok("H R/R0 GFP/Cy5: the untransfected cells are left out",
-       sum(np.isfinite(rr[:, k]).any() for k in range(M.n_cells)) == 8)
+    ok("H R/R0 GFP/Cy5: 4.1 - the untransfected cells are kept (flagged, not left out)",
+       sum(np.isfinite(rr[:, k]).any() for k in range(M.n_cells)) == 16)
     path = w._save_rois(silent=True)
     pump(0.3)
     w._dirty = False

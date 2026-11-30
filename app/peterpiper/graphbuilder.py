@@ -18,7 +18,7 @@ Quantity  = compartment (or two: 'nucleus' / 'cytoplasm' = their ratio, per cell
                        area in px (= Compare's 'Sum intensity'; the Excel Sum_
                        sheet is the RAW pixel sum, before background)
               raw      raw ROI mean (no background subtracted)
-              ff0      F/F0 (the export's dFF_; dim-at-baseline cells blank)
+              ff0      F/F0 (the export's dFF_; 4.1: every cell kept, dim ones too)
               ratio    A/B of background-subtracted means (the export's R_)
               rr0      R/R0 (the export's dRR_)
               xbg      'x background' = raw ROI mean / background mean
@@ -71,7 +71,7 @@ from typing import Callable, Dict, Iterable, List, Optional, Sequence, Tuple
 
 import numpy as np
 
-from .measure import Measurements, min_snr
+from .measure import Measurements
 
 COMPS = ("nucleus", "cytoplasm", "cell", "mito")
 COMP_ADJ = {"nucleus": "nuclear", "cytoplasm": "cytoplasmic", "cell": "whole cell",
@@ -448,8 +448,7 @@ def _one_comp(run: RunData, comp: str, chan: str, measure: str) -> np.ndarray:
         raise QuantityError(f"This run has no {COMP_ADJ.get(comp, comp)} ROIs "
                             f"(it has {', '.join(COMP_ADJ.get(c, c) for c in run.comps)}).")
     M = run.meas[comp]
-    b0 = int(np.clip(run.b0, 0, M.n_timepoints - 1))
-    k = min_snr()
+    b0 = int(np.clip(run.b0, 0, M.n_timepoints - 1))     # 4.1: every value kept
     with np.errstate(divide="ignore", invalid="ignore"):
         if measure == "area":
             um = float(run.um_per_px or 0)
@@ -462,7 +461,7 @@ def _one_comp(run: RunData, comp: str, chan: str, measure: str) -> np.ndarray:
             a, b = _chan(M, chs[0], comp), _chan(M, chs[1], comp)
             if a == b:
                 raise QuantityError("A ratio needs two different channels.")
-            return M.ratio_checked(a, b, b0, k) if measure == "ratio" else M.rr0(a, b, b0, k)
+            return M.ratio(a, b) if measure == "ratio" else M.rr0(a, b, b0)
         if len(chs) != 1:
             raise QuantityError(f"{MEASURES.get(measure, (measure,))[0]} is of one channel "
                                 f"(not '{chan}').")
@@ -474,7 +473,7 @@ def _one_comp(run: RunData, comp: str, chan: str, measure: str) -> np.ndarray:
         if measure == "total":
             return M.bg_subtracted()[:, c, :] * np.asarray(M.area_px, float)
         if measure == "ff0":
-            return M.ff0(c, b0, k)
+            return M.ff0(c, b0)
         if measure == "xbg":
             r = np.asarray(M.mean[:, c, :], float) / np.asarray(M.background[:, c], float)[:, None]
             return np.where(np.isfinite(r), r, np.nan)

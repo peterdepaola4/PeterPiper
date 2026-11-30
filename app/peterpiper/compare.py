@@ -41,6 +41,12 @@ frame intervals or for different lengths keep only their common frame times; the
 window and the methods text say how many were left out. Dishes without included
 cells are left out of the group (and named).
 
+4.1: a run's time is ALWAYS (timepoint - baseline) x the interval the user set for
+it (Run.seconds_per_frame, saved in the run's state 'exp'); the .nd2 time stamps
+are never used. Saved runs of every earlier version store only that interval (no
+time axis), so nothing needs recomputing when they load. Every value is kept: a
+cell that is dim compared with the background is never left out of a line.
+
 same_nd2() (V2.5): which runs are analyses of the same .nd2 movie (same content
 fingerprint, else the same .nd2 path, else the same file name and size), so the
 window can warn before one dish is averaged as two.
@@ -197,9 +203,7 @@ def _panels_named(M: Measurements, baseline: int) -> List[Tuple[str, np.ndarray,
     """(name by channel NAMES, T x N data, y label) - plots._panels (the export's
     own arithmetic), named 'R/R0 GFP/Cy5', 'F/F0 GFP', 'Ratio GFP/Cy5', 'Intensity GFP'."""
     from .plots import _panels
-    from .measure import min_snr
-    s = Settings(baseline_timepoint=int(baseline), write_ratio_sheets=True,
-                 ratio_min_snr=min_snr())
+    s = Settings(baseline_timepoint=int(baseline), write_ratio_sheets=True)   # 4.1: all kept
     panels = _panels(M, s)
     ch = list(M.channels)
     names = [f"Intensity {c}" for c in ch] + [f"F/F0 {c}" for c in ch]

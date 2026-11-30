@@ -15,6 +15,8 @@ into its own tidy folder:
             Graphs/<quantity>.png             300 dpi, in your graph style (as the
                                               trace panel's 'As exported' view)
             CSV/<quantity>.csv                included cells + mean, SEM, n
+            CSV/Cells vs background.csv       4.1: each cell's x background at the
+                                              baseline + the low-vs-background flag
             ROI pictures/...png               full resolution, numbered as in Excel
         <file>_ROIs.npz                       the ROI file (Load saved ROIs...)
         <file>_methods.txt                    a ready-to-edit methods section with
@@ -187,6 +189,27 @@ def _drift_workbook(path: Path, exp: Experiment, M: Measurements, s: Settings, c
     return str(used)
 
 
+def _flags_csv(path: Path, M: Measurements, cells, include, b: int, s: Settings) -> str:
+    """4.1: every exported cell's 'x background' at the baseline (0-based b) per
+    channel and its low-vs-background flag - a flag only: every value of every
+    cell is in the other CSV tables."""
+    import io
+    from .measure import bg_flags
+    k = float(getattr(s, "low_bg_multiple", 1.5) or 0.0)
+    rows = [["Cell", "Included (1/0)"] + [f"{ch} x background (timepoint {b + 1})"
+                                          for ch in M.channels]
+            + [f"Low vs background (below {k:g}x; flagged, still measured)"]]
+    for r in bg_flags(M, cells, b, k):
+        rows.append([f"Cell_{r['cell'] + 1}", int(include.get(r["cell"], 1))]
+                    + [("" if not np.isfinite(v) else f"{v:.4g}") for v in r["mult"]]
+                    + [("low: " + " ".join(r["low"])) if r["low"] else ""])
+    buf = io.StringIO()
+    csv.writer(buf, lineterminator="\n").writerows(rows)
+    with new_output_file(path) as (used, st):
+        st.write(buf.getvalue().encode("utf-8"))
+    return str(used)
+
+
 def _graph(path: Path, x, xlabel, y, quantity, style, file, comp, names) -> str:
     """The 300 dpi PNG of one quantity, drawn in your graph style
     (Settings.graph_style - the same look as the trace panel's 'As exported'
@@ -330,6 +353,8 @@ def run_export(out_root: str, exp: Experiment, s: Settings, comps: Dict[str, dic
                     csv.writer(buf, lineterminator="\n").writerows(rows)
                     st.write(buf.getvalue().encode("utf-8"))
                 files.append(str(u))
+            files.append(_flags_csv(sub / f"{fpre}Cells vs background.csv", M, cells,
+                                    d["include"], b, s))
             tick(f"{d['label']}: CSV tables written")
         graphs = [k.split("|", 1)[1] for k in mine if k.startswith("graph|")]
         if graphs:

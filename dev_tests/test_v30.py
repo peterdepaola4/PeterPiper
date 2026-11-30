@@ -36,10 +36,10 @@ G) frame reading while you scrub: after dragging across 60 frames that are not
 H) the baseline-drift workbook of a 4-channel run (32 quantities, columns past Z):
    written, one slope column per quantity, each slope = the least-squares line.
 I) uneven gaps between timepoints (from every frame's time stamp): found on known
-   stamps (20% of the median), in words, in the Methods and the Settings sheet with
-   the recorded total; even spacing gives the same Methods text as before; the time
-   axis is unchanged (even); lab data: the start window warns on the movie whose
-   first frame came 3 h 17 min early, and not on an even one.
+   stamps (20% of the median), in words; 4.1: the Methods and the Settings sheet
+   give the total from YOUR interval and list the stamps as not used; the time
+   axis is unchanged (even); lab data: the start window notes the movie whose
+   first frame came 3 h 17 min early, and the even one's treatment gap.
 L) lab data only: trained on the lab's own hand-analysed biosensor runs (8 movies;
    each scored by a rule learned from the other 7) it beats plain AUTO-DETECT.
 """
@@ -594,22 +594,26 @@ def part_i():
        e.gaps_text())
     s = Settings(baseline_timepoint=2)
     m = PV.methods_text(s, e)
-    ok("I Methods: the recorded total and the uneven spacing, times approximate",
-       f"{(ts[-1] - ts[0]) / 60:.4g} min in total" in m and "The spacing was uneven (timepoints 1"
-       in m and "times next to these gaps are approximate" in m)
+    # 4.1 (changed on purpose): the total and every time come from YOUR interval; the
+    # stamps are only mentioned as not used
+    ok("I Methods: the total = (T - 1) x the interval; the stamps 'not used' (4.1)",
+       f"{12 * 32.0 / 60:.4g} min in total" in m
+       and "Time was taken as timepoint × the stated interval (32 s); the recorded time "
+           "stamps were not used (they varied: timepoints 1" in m
+       and "approximate" not in m)
     rows = {r[1]: r[2] for r in PV.parameter_table(s, e)}
-    ok("I Settings sheet: total from the stamps, the gaps listed",
-       rows.get("Total duration (min)") == round((ts[-1] - ts[0]) / 60, 2)
-       and "3 h 17 min" in str(rows.get("Uneven gaps")))
+    ok("I Settings sheet: total from the interval, the stamps listed as not used (4.1)",
+       rows.get("Total duration (min)") == round(12 * 32.0 / 60, 2)
+       and "3 h 17 min" in str(rows.get("Recorded time stamps (not used)")))
     x, _lab = e.time_axis(13, 1)
     ok("I the time axis stays even (32 s steps)", np.allclose(np.diff(x), 32.0 / 60))
     e2 = Experiment(nd2_path="even.nd2", channels=["GFP", "Cy5"], n_timepoints=13,
                     seconds_per_frame=30.0)
     e3 = Experiment(nd2_path="even.nd2", channels=["GFP", "Cy5"], n_timepoints=13,
                     seconds_per_frame=30.0, span_s=360.0)
-    ok("I even spacing: the Methods text as before (no gap sentence)",
-       PV.methods_text(s, e2) == PV.methods_text(s, e3) and "uneven" not in PV.methods_text(s, e2)
-       and "Uneven gaps" not in {r[1] for r in PV.parameter_table(s, e2)})
+    ok("I even spacing: no gap sentence; the stamps' total changes nothing (4.1)",
+       PV.methods_text(s, e2) == PV.methods_text(s, e3) and "varied" not in PV.methods_text(s, e2)
+       and "Recorded time stamps (not used)" not in {r[1] for r in PV.parameter_table(s, e2)})
     null = Path(labdata.T("t22"))
     even = Path(labdata.T("t23"))
     if not (null.exists() and even.exists()):
@@ -621,9 +625,14 @@ def part_i():
     d._load(str(null))
     pump(0.3)
     txt = d.lbl_gaps.text()
-    ok("I start window: the null movie's 3 h 17 min first gap is warned about, 261 min total",
-       d.lbl_gaps.isVisible() and "1 \u2192 2: 3 h 17 min" in txt and "261 min total"
-       in d.lbl_info.text(), txt[:90])
+
+    def total(dlg):              # 4.1: (T - 1) x your interval, never the stamps' span
+        mins = dlg.experiment.total_minutes(dlg.sp_int.value())
+        return f"{mins:.0f}" if mins >= 100 else f"{mins:.3g}"
+    ok("I start window: the null movie's 3 h 17 min first gap is noted (4.1: calm, your "
+       "interval used; the total from the interval)",
+       d.lbl_gaps.isVisible() and "1 \u2192 2: 3 h 17 min" in txt and "YOUR interval" in txt
+       and f"{total(d)} min total" in d.lbl_info.text(), txt[:90])
     d.grab().save(str(OUT / "i_start_window_gap.png"))
     d._load(str(even))
     pump(0.3)

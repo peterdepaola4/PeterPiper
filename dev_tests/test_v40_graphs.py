@@ -22,7 +22,7 @@ F) parser: the user's three sentences, 20+ variations, errors with suggestions,
    spec -> sentence -> spec round trip (many specs), autocomplete, highlighting.
 G) recipes (favourites, recent) in the user's folder; table export (CSV / Excel with the
    sentence on top, never overwriting).
-H) widget: rows <-> sentence, swap, chips, star / recent, hover / click -> cell_clicked,
+H) widget: rows <-> sentence, swap, condition rows (4.1), star / recent, hover / click -> cell_clicked,
    export PNG / SVG, auto-fit after changes and resizes, redraw time, screenshots of the
    user's three example graphs.
 I) Compare: the builder is the main page, gets the ticked runs, split by run / condition,
@@ -725,31 +725,32 @@ def part_h(app):
     limit = 400 if os.environ.get("CI") else 150      # shared CI machines are slower
     ok(f"H redraw under {limit} ms for 60 cells x 121 t x 4 ch x 3 comps {times}",
        max(times.values()) < limit, times)
-    # chips
+    # conditions (4.1, changed on purpose: the typed '+ condition' box and the chips became
+    # rows of dropdowns - gui CondRow; test_v41_cond.py tests them in full)
     w.set_sentence("F/F0 GFP vs time")
-    w.ed_cond.setText("summed nuclear DAPI at T=0 > 3e5")
-    w._add_condition_typed()
+    w.add_condition(G.Filter(q=Q("nucleus", "DAPI", "total", "at", 0.0), op=">", a=3e5))
     pump()
-    chips = [c.text() for c in w._chip_widgets]
-    ok("H '+ condition' adds a chip; the sentence gets 'where ...'",
-       len(w.spec().filters) == 1 and any("summed nuclear DAPI at T=0 > 300000" in c
-                                          for c in chips) and " where " in w.ed.text(), chips)
+    w.redraw()
+    rows = [r.filter() for r in w.cond_rows]
+    ok("H '+ condition' adds a row; the sentence gets 'where ...'",
+       len(w.spec().filters) == 1 and rows[0] == "included" and
+       rows[1] == w.spec().filters[0] and
+       "where summed nuclear DAPI at T=0 > 300000" in w.ed.text(), (rows, w.ed.text()))
     n_before = w.result().n_cells
-    w._chip_widgets[1].click()
+    w.cond_rows[1].btn_x.click()
     pump()
     w.redraw()
-    ok("H clicking a chip removes the condition", not w.spec().filters and
-       w.result().n_cells >= n_before)
-    w._chip_widgets[0].click()
+    ok("H the row's x removes the condition", not w.spec().filters and
+       w.result().n_cells >= n_before and len(w.cond_rows) == 1)
+    w.cond_rows[0].btn_x.click()
     pump()
     w.redraw()
-    ok("H the 'included cells only' chip switches to all cells",
+    ok("H x on the 'included cells' row switches to all cells",
        not w.spec().included_only and w.result().n_cells == 60 and
-       "all cells" in w._chip_widgets[0].text())
-    w.ed_cond.setText("DAPI is big")
-    w._add_condition_typed()
-    ok("H a condition that is not understood is refused (red), nothing added",
-       not w.spec().filters and "needs a comparison" in w.ed_cond.toolTip())
+       "all cells" in w.ed.text() and not w.cond_rows)
+    p = w.set_sentence("F/F0 GFP vs time where DAPI is big")
+    ok("H a typed condition that is not understood: an issue under the box, no row added",
+       not p.ok and not w.spec().filters and "needs a comparison" in w.lbl_issue.text())
     # star / recent
     w.set_sentence(EX1)
     w._remember_recent()

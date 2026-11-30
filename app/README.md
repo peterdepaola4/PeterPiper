@@ -1,12 +1,12 @@
-# PeterPiperV4.1
+# PeterPiperV4.2
 
 Click-to-draw (plus 'auto-select the obvious ones') ROI tracking for Nikon .nd2
-fluorescence time series. See `READ ME.txt` next to `PeterPiperV4.1.bat` for how to use it.
+fluorescence time series. See `READ ME.txt` next to `PeterPiperV4.2.bat` for how to use it.
 
-Install: `PeterPiperV4.1.bat` (Mac: `PeterPiperV4.1.command`) makes a private Python
-environment in `%USERPROFILE%\.PeterPiperV4.1\venv` from the exact versions in
+Install: `PeterPiperV4.2.bat` (Mac: `PeterPiperV4.2.command`) makes a private Python
+environment in `%USERPROFILE%\.PeterPiperV4.2\venv` from the exact versions in
 `requirements.txt` (fallback: `requirements-compatible.txt`), or reuses an earlier
-PeterPiper install made from a byte-identical list (4.0, then 1.2, 1.1, 1.0, then PD4nav's); what was really installed is
+PeterPiper install made from a byte-identical list (4.1, then 4.0, 1.2, 1.1, 1.0, then PD4nav's); what was really installed is
 written to `venv\installed_versions.txt`. While pip runs, `install_progress.py` (standard
 library only) adds a "still working" line whenever pip is quiet and checks the packages
 one by one. After that everything runs locally (see `SECURITY.md`).

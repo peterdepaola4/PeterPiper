@@ -211,6 +211,17 @@ _INDEX: List[Tuple[str, CellLine]] = sorted(
 _STRICT = {fold(a) for c in CELL_LINES if c.name in STRICT_NAMES for a in c.aliases}
 
 
+_RAW = [re.sub(r"[^0-9a-z]", "", a.lower()) for c in CELL_LINES for a in c.aliases]
+_ALL_DIGITS = {fold(r) for r in _RAW if r.isdigit()}          # '293'
+
+
+def _number_for_name(raw: str, alias_f: str) -> bool:
+    """4.2: a plain number in the text matched to a SHORT alias written with letters -
+    a dish number, not a cell line (the folding of 1 / l made 'dish 16' read as 'L6';
+    '1HH' still reads as IHH, '293' as HEK293)."""
+    return len(alias_f) < 4 and raw.isdigit() and alias_f not in _ALL_DIGITS
+
+
 def _kind(ch: str) -> str:
     return "d" if ch.isdigit() else ("a" if ch.isalpha() else "s")
 
@@ -256,7 +267,10 @@ def match(text: str) -> Optional[CellLine]:
         i = f.find(alias_f)
         while i >= 0:
             s, e = pos[i], pos[i + len(alias_f) - 1]
-            if (len(alias_f) >= 4 and alias_f not in _STRICT) or                     _token_ok(low, s, e, alias_f, alias_f in JOINED):
+            short_ok = not _number_for_name(
+                "".join(low[pos[j]] for j in range(i, i + len(alias_f))), alias_f)
+            if short_ok and ((len(alias_f) >= 4 and alias_f not in _STRICT) or
+                             _token_ok(low, s, e, alias_f, alias_f in JOINED)):
                 if best is None or len(alias_f) > len(best[0]) or \
                         (len(alias_f) == len(best[0]) and i < best[1]):
                     best = (alias_f, i, cl)

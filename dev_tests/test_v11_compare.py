@@ -32,6 +32,11 @@ F) colours: the fallback palette is Okabe-Ito without its pale yellow (every
    colour >= 2:1 on the white graph) and stays distinguishable for colour-blind
    eyes (deutan / protan / tritan simulation); pale colours get a darker symbol
    edge in the live graph; the famous cell lines' first colours stay apart.
+4.2 (changed on purpose, test_v42_compare.py has the rest): the Add runs / Groups /
+   List / Output files menus became one 'More ▾' plus the right-click menus of a
+   movie and an experiment; the list shows four fixed columns (the save kind, date,
+   user ... are the row's hover); 'Open in analysis' and 'Show in folder' are on the
+   right-click menu.
 Exit code 0 = every check passed.
 """
 from __future__ import annotations
@@ -187,7 +192,7 @@ def part_a(app):
         print(f"   top-level buttons: 1.0 = {BUTTONS_V10}, 1.1 = {len(bs)}: "
               f"{[b.text() for b in bs]}")
         ok(f"A fewer top-level buttons ({len(bs)} instead of {BUTTONS_V10})",
-           len(bs) <= 9 and len(bs) < BUTTONS_V10, [b.text() for b in bs])
+           len(bs) <= 7 and len(bs) < BUTTONS_V10, [b.text() for b in bs])
 
         def texts(menu):
             menu.aboutToShow.emit()
@@ -197,30 +202,38 @@ def part_a(app):
                 if a.menu() is not None:
                     out += texts(a.menu())
             return out
+        # 4.2 (changed on purpose): 'More ▾' + the right-click menus of a movie and an
+        # experiment hold what the Add runs / Groups / List / Output files menus held
+        p0 = add(cw, "menu dish", {}, checked=False)
+        cw.set_groups({p0: "Exp 1"}, ask=False)
         want = {
-            cw.menu_add: ["Add run file...", "Find my runs in a folder...", "My data is in..."],
-            cw.menu_groups: ["New group...", "Put selected runs in",
-                             "Take selected runs out of their group", "Group by cell line"],
-            cw.menu_list: ["Remove selected runs from the list", "Untick all",
-                           "Open all folders", "Close all folders", "Columns shown"],
-            cw.menu_results: ["Open results folder", "This run's output files...",
-                              "Every saved file..."],
+            cw.menu_more: ["Add a run file...", "Find my movies in a folder...",
+                           "My data is in...", "Untick all", "Open all experiments",
+                           "Close all experiments", "Every saved file..."],
+            cw.context_menu(cw._items[p0]): ["Use an older analysis", "Open in analysis",
+                                             "Show in folder", "Rename in the graph...",
+                                             "Colour...", "Move to experiment", "Exp 1",
+                                             "Not in an experiment", "New experiment...",
+                                             "Remove from the list"],
+            cw.context_menu(cw._gfolders["Exp 1"]): ["Rename 'Exp 1'...", "Colour...",
+                                                     "Delete 'Exp 1'", "New experiment..."],
             cw.menu_save: ["Save plot settings...", "Load plot settings...", "Batch save...",
                            "Prism style templates..."],
         }
         miss = {k.title() or str(i): [t for t in v if t not in texts(k)]
                 for i, (k, v) in enumerate(want.items())}
         miss = {k: v for k, v in miss.items() if v}
-        g = texts(cw.menu_groups)
-        ok("A every 1.0 action is in a menu (add, groups, list, outputs, save)",
-           not miss and any(t.startswith("Rename group") for t in g) and
-           any(t.startswith("Delete group") for t in g), miss)
+        ok("A every 1.0 action that still matters is in a menu (More, right-click, save)",
+           not miss, miss)
+        cw.remove_run(p0)
         ok("A Save... stays a button of its own (the main action)",
            cw.btn_save.text() == "Save..." and cw.btn_save in bs)
         used = ["_all_groups", "_ask_save_path", "_busy", "_cells", "_combos", "_copies",
                 "_delete_group", "_dups", "_gfolders", "_group_by_line", "_groups", "_hover",
                 "_hover_pts", "_insert_row", "_is_on", "_items", "_labels", "_mark_duplicates",
                 "_new_group", "_norm", "_paths", "_recompute", "_rename_group", "_runs",
+                "context_menu", "use_analysis", "current_analysis", "wait_loaded", "btn_new",
+                "btn_more", "menu_more", "rename_group", "delete_group",
                 "_save_clicked", "_save_opts", "_save_view_prefs", "_ungroup_selected", "_use",
                 "add_run_file", "cell_line_of", "chk_cells", "chk_fmt", "chk_kin",
                 "chk_own_base", "chk_xerr", "chk_yerr", "chosen", "chosen_colours", "cmb_comp",
@@ -230,7 +243,7 @@ def part_a(app):
                 "plot", "put_selected_in", "refresh", "row_x", "row_y", "row_y2", "save_to",
                 "set_checked", "set_graph", "set_group_colour", "set_groups", "set_label",
                 "set_mode", "sp_at", "sp_base", "spec", "style", "tree", "version_of", "vsplit",
-                "wid_points", "_restore_view", "graph", "btn_put", "btn_save", "_put_menu",
+                "wid_points", "_restore_view", "graph", "btn_save",
                 "_add_clicked", "_my_data_is_in", "_find_in_folder", "_remove_clicked",
                 "_saved_files", "_templates", "_save_plot_settings", "_load_plot_settings",
                 "_batch_save", "_rename_group", "lbl_missing", "lbl_warn", "btn_reset",
@@ -333,9 +346,11 @@ def part_c(app):
         hdr = cw.tree.header()
         shown = [CW.HEADERS[hdr.logicalIndex(v)] for v in range(hdr.count())
                  if not hdr.isSectionHidden(hdr.logicalIndex(v))]
-        ok("C clear columns first: movie, which save, date, cells, user, cell line",
-           shown[:8] == ["Use", "Colour", "Name in the graph", "Kind of save", "Saved", "Cells",
-                         "User", "Cell line"], shown)
+        # 4.2 (changed on purpose): four columns - the rest is the row's hover
+        ok("C four columns: tick, movie, cell line, cells (the rest is the row's hover)",
+           shown == ["Use", "Name in the graph", "Cell line", "Cells"] and
+           "Saved: final, after drift fix" in cw._cells[P["saved"]][CW.COL_LABEL].toolTip(),
+           shown)
         ok("C rarely needed columns hidden by default",
            all(hdr.isSectionHidden(CW.HEADERS.index(n)) for n in CW.DEFAULT_HIDDEN))
         ok("C plain column titles", cw.tree.headerItem().text(CW.COL_SAVED) == "Date saved" and
@@ -348,10 +363,10 @@ def part_c(app):
         cw.set_column_shown(CW.COL_BASE, True)
         cw.close()
         cw = make_window()
-        ok("C a column shown again is remembered",
-           not cw.tree.header().isSectionHidden(CW.COL_BASE) and
+        # 4.2 (changed on purpose): the columns are fixed
+        ok("C the columns are fixed (a column shown for a moment is not remembered)",
+           cw.tree.header().isSectionHidden(CW.COL_BASE) and
            cw.tree.header().isSectionHidden(CW.COL_INT))
-        cw.set_column_shown(CW.COL_BASE, False)
     finally:
         cw.close()
 
@@ -416,9 +431,12 @@ def part_d(app):
         cw.openRequested.connect(lambda d: got.append(d))
         cw.show()
         cw.tree.setCurrentItem(cw._items[P["A"]])
-        ok("D 'Open in analysis' enabled when one run is selected",
-           cw.btn_open.isEnabled() and cw.current_run() == a_run)
-        cw.btn_open.click()
+        # 4.2 (changed on purpose): 'Open in analysis' is on the movie's right-click menu
+        act = next((a for a in cw.context_menu(cw._items[P["A"]]).actions()
+                    if a.text() == "Open in analysis"), None)
+        ok("D 'Open in analysis' on the right-click menu of a movie",
+           act is not None and act.isEnabled() and cw.current_run() == a_run)
+        act.trigger()
         want = {"nd2": str(a_nd2), "run": a_run}
         ok("D 'Open in analysis': open_request = the run's movie and file",
            cw.open_request == want, cw.open_request)
@@ -497,8 +515,10 @@ def part_e(app):
            CW.results_folder(str(res / "PeterPiper_sessions" / "x_session_1.npz")) == res and
            CW.results_folder(str(res / "x_ROIs.npz")) == res)
         cw.tree.setCurrentItem(cw._items[p])
-        cw.act_open_folder.trigger()
-        ok("E 'Open results folder' opens the run's results folder",
+        # 4.2 (changed on purpose): right-click > Show in folder
+        next(a for a in cw.context_menu(cw._items[p]).actions()
+             if a.text() == "Show in folder").trigger()
+        ok("E 'Show in folder' opens the run's results folder",
            opened == [str(res)], opened)
         dlg = cw.show_output_files(p, exec_=False)
         items = [dlg.list.item(i).text() for i in range(dlg.list.count())]

@@ -50,12 +50,19 @@ cell that is dim compared with the background is never left out of a line.
 same_nd2() (V2.5): which runs are analyses of the same .nd2 movie (same content
 fingerprint, else the same .nd2 path, else the same file name and size), so the
 window can warn before one dish is averaged as two.
+
+4.2: load_run_cached() - a loaded run is remembered while its file is unchanged
+(same size and time stamp), so ticking a movie again, or opening Compare again,
+needs no reading; thread-safe (Compare loads runs in background threads).
 """
 from __future__ import annotations
 
 import csv
 import io
 import json
+import os
+import threading
+from collections import OrderedDict
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Dict, List, Optional, Sequence, Tuple
@@ -196,6 +203,53 @@ def load_run(path) -> Run:
                seconds_per_frame=float(exp.get("seconds_per_frame") or 0.0),
                n_timepoints=T, channels=list(state.get("channels") or []), meas=meas,
                included=included, saved=str(state.get("saved") or ""), um_per_px=um)
+
+
+# 4.2: runs already read, by file (normalised path) -> (size, mtime_ns, Run)
+RUN_CACHE_MAX = 80
+_RUN_CACHE: "OrderedDict[str, Tuple[int, int, Run]]" = OrderedDict()
+_RUN_LOCK = threading.Lock()
+
+
+def _run_key(path) -> str:
+    return os.path.normcase(os.path.abspath(str(path)))
+
+
+def load_run_cached(path) -> Run:
+    """4.2: load_run, remembered while the file is unchanged (same size and time
+    stamp): the same Run object comes back without reading the file. File I/O:
+    call it in a background job. ValueError as load_run."""
+    try:
+        st = os.stat(long_path(Path(path)))
+    except OSError:
+        return load_run(path)                   # its own plain ValueError
+    key = _run_key(path)
+    with _RUN_LOCK:
+        hit = _RUN_CACHE.get(key)
+        if hit is not None and hit[0] == st.st_size and hit[1] == st.st_mtime_ns:
+            _RUN_CACHE.move_to_end(key)
+            return hit[2]
+    run = load_run(path)
+    with _RUN_LOCK:
+        _RUN_CACHE[key] = (st.st_size, st.st_mtime_ns, run)
+        _RUN_CACHE.move_to_end(key)
+        while len(_RUN_CACHE) > RUN_CACHE_MAX:
+            _RUN_CACHE.popitem(last=False)
+    return run
+
+
+def peek_run(path) -> Optional[Run]:
+    """4.2: the run remembered for this file, without touching the file (so it may
+    be out of date - load_run_cached checks); None = not read yet."""
+    with _RUN_LOCK:
+        hit = _RUN_CACHE.get(_run_key(path))
+    return hit[2] if hit is not None else None
+
+
+def forget_runs() -> None:
+    """4.2: drop every remembered run (tests)."""
+    with _RUN_LOCK:
+        _RUN_CACHE.clear()
 
 
 # --------------------------------------------------------------- quantities

@@ -85,6 +85,26 @@ PeterPiper 4.0:
     only on that page. The window remembers the page and the builder's graph.
   * Kinetics graphs are an add-on: none is saved unless ticked (kinetics.DEFAULT_SAVE).
   * Close sits under both pages; a click on a cell in the builder selects its run.
+PeterPiper 4.2 - 'Your experiments' (the left side, made simple):
+  * An EXPERIMENT is what groups were: the user's folder of movies from one day /
+    run (same saved data - 'groups' in compare_window.json - new words). 'New
+    experiment', rename, drag movies into one, delete an empty one; movies in
+    none sit under 'Not in an experiment'. Tick a whole experiment or single movies.
+  * Each MOVIE (every analysis of one .nd2 - compare.same_nd2) is ONE row, using its
+    best analysis (history.best_analysis: newest SAVE > newest export > newest
+    autosave). Right-click: 'Use an older analysis ▸' (date, note, kind - the choice
+    is remembered until a newer analysis is saved), 'Open in analysis', 'Show in
+    folder', rename, colour, move to an experiment, remove from the list.
+  * A row: tick, movie name, cell line dropdown, number of cells ('loading…' while it
+    loads); the rest (date, kind of save, note, user, version, files) is its hover.
+    The other columns are hidden for good; a single 'More ▾' holds adding runs,
+    'My data is in...', untick all, open / close all, every saved file.
+  * Loading in the background: ticking starts a background job (never the UI
+    thread; compare.load_run_cached remembers loaded runs by file + time stamp);
+    the graph panel gets set_runs() as each run arrives and set_loading(n) with
+    the number still loading. The window opens with what is on disk.
+  * 'One line per' (graph panel): movie / experiment / cell line / all pooled -
+    RunData.name = the movie, .group = its experiment, .condition = its cell line.
 """
 from __future__ import annotations
 
@@ -92,12 +112,14 @@ import html
 import json
 import os
 import re
+import time
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Dict, List, Optional, Sequence, Tuple
 
 import numpy as np
 import pyqtgraph as pg
-from PySide6.QtCore import QSize, QStringListModel, Qt, QTimer, Signal
+from PySide6.QtCore import QObject, QSize, QStringListModel, Qt, QTimer, Signal
 from PySide6.QtGui import QBrush, QColor, QKeySequence, QPalette, QShortcut
 from PySide6.QtWidgets import (QAbstractItemView, QCheckBox, QColorDialog, QComboBox, QDialog,
                                QFileDialog, QGridLayout, QGroupBox, QHeaderView, QInputDialog,
@@ -115,6 +137,7 @@ from ..safety import error_text, plain_path
 from . import widgets as W
 from .graphbuilder import GraphBuilder
 from .measurerow import MeasureRow
+from .tips import tip, tip_html
 
 PX = GS.PX_PER_PT
 (COL_USE, COL_COLOUR, COL_LABEL, COL_VER, COL_SAVED, COL_GROUP, COL_LINE, COL_FILE, COL_SAME,
@@ -124,11 +147,15 @@ PX = GS.PX_PER_PT
 HEADERS = ["Use", "Colour", "Name in the graph", "Version", "Saved", "Group (replicate dishes)",
            "Cell line", ".nd2 file", "Movie folder", "Cells", "Baseline", "Frame interval",
            "Kind of save", "User"]
-TITLES = {"Use": "Use", "Colour": "", "Name in the graph": "Movie (name in the graph)",
-          "Saved": "Date saved", "Group (replicate dishes)": "Group", "Kind of save": "Save"}
+TITLES = {"Use": "", "Colour": "", "Name in the graph": "Movie",
+          "Saved": "Date saved", "Group (replicate dishes)": "Experiment", "Kind of save": "Save"}
 HEADER_TIPS = {
-    "Name in the graph": "The movie's name as the graph's legend shows it - double-click to "
-                         "rename it.",
+    "Use": "Tick a movie (or a whole experiment) to plot it.",
+    "Name in the graph": "Each movie once, with its best analysis (your newest SAVE, else the "
+                         "newest export, else the newest autosave). Hover a movie for its "
+                         "details; right-click it for an older analysis and more.",
+    "Cells": "How many cells of the movie are included (all compartments: the largest). "
+             "'loading…' while it is being read.",
     "Saved": "When this analysis was saved.",
     "Kind of save": "Saved = you pressed SAVE (with your note, if you wrote one); Autosave = "
                     "saved by itself while you worked; Export = the ROI file of an export.",
@@ -146,9 +173,14 @@ DEFAULT_ORDER = ["Use", "Colour", "Name in the graph", "Kind of save", "Saved", 
 DEFAULT_HIDDEN = ("Group (replicate dishes)", "Movie folder", "Baseline", "Frame interval")
 KIND_TEXT = {"saved": "Saved", "session": "Autosave", "export": "Export"}
 COL_DIR = COL_SAME            # V2.8: the .nd2's folder (the tree shows which runs are one movie)
-FOLDER_ROLE = int(Qt.UserRole) + 3        # a movie folder row: its key
-GROUP_ROLE = int(Qt.UserRole) + 4         # a group folder row: the group name ('' = none)
-NO_GROUP = "No group"
+FOLDER_ROLE = int(Qt.UserRole) + 3        # a movie folder row: its key (4.2: none made)
+GROUP_ROLE = int(Qt.UserRole) + 4         # an experiment row: its name ('' = none)
+NO_GROUP = "Not in an experiment"
+# 4.2: the only columns shown (in this order); the others stay hidden for good
+SHOWN = (COL_USE, COL_LABEL, COL_LINE, COL_CELLS)
+LOADING = "loading…"
+# 4.2: the graph panel's 'One line per' choices in Compare (RunData.name / group / condition)
+LINE_OPTIONS = ["movie", "experiment", "cell line", "all pooled"]
 PATH_ROLE = int(Qt.UserRole) + 1          # every item of a row knows its run (path)
 SORT_ROLE = int(Qt.UserRole) + 2          # number / ISO date to sort by (else the text)
 UNKNOWN = "Unknown"
@@ -160,19 +192,20 @@ GRAPH_TIME = "time"
 FORMATS = (("prism", "Prism (.prism)", True), ("png", "PNG (300 dpi)", True),
            ("jpeg", "JPEG", False), ("svg", "SVG", True), ("tiff", "TIFF", False),
            ("pdf", "PDF", False), ("csv", "CSV", True), ("xlsx", "Excel (.xlsx)", True))
-MODES = (("runs", "Each run - mean of its cells (n = cells)"),
-         ("dishes", "Groups - mean of dish means (n = dishes)"),
-         ("pooled", "Groups - all cells pooled (n = cells)"))
-# V2.8: hover explanations (for anyone new to the analysis)
+MODES = (("runs", "Each movie - mean of its cells (n = cells)"),
+         ("dishes", "Experiments - mean of movie means (n = movies)"),
+         ("pooled", "Experiments - all cells pooled (n = cells)"))
+# V2.8: hover explanations (for anyone new to the analysis); 4.2: experiments
 MODE_TIPS = {
-    "runs": "One line per dish (run): the mean of its own cells, error across its cells "
+    "runs": "One line per movie (dish): the mean of its own cells, error across its cells "
             "(n = cells). Use it to look at each dish and spot an odd one before averaging.",
-    "dishes": "One line per GROUP of replicate dishes: each dish is first averaged over its "
-              "cells, then the dishes are averaged (n = dishes). This is the number to report: "
-              "dishes are the independent replicates, cells of one dish are not.",
-    "pooled": "One line per group with every cell of all its dishes thrown together (n = cells). "
-              "For a look only - the error bars are too small, because cells of one dish are "
-              "not independent replicates.",
+    "dishes": "One line per EXPERIMENT: each movie (dish) is first averaged over its cells, "
+              "then the movies are averaged (n = movies). This is the number to report: "
+              "dishes are the independent replicates, cells of one dish are not. A movie in "
+              "no experiment is a line of its own.",
+    "pooled": "One line per experiment with every cell of all its movies thrown together "
+              "(n = cells). For a look only - the error bars are too small, because cells of "
+              "one dish are not independent replicates.",
 }
 ERROR_TIPS = {
     "SEM": "Standard error of the mean = SD / √n: how precisely the mean is known. The usual "
@@ -432,10 +465,16 @@ class _Cell:
         return self.col
 
 
+class _Loaded(QObject):
+    """4.2: carries a background load's result (path, (Run, RunData) or the
+    exception) to the UI thread (a queued signal)."""
+    done = Signal(str, object)
+
+
 class _RunTree(QTreeWidget):
-    """V2.8: the run list - a folder per group, the group's movies in it (a movie
-    analysed more than once: a sub-folder of its analyses). Drag runs onto a
-    group folder (or any row in it) to move them into that group."""
+    """V2.8: the run list - a folder per group, the group's movies in it.
+    4.2: 'Your experiments' - an experiment row each, its movies in it (one row per
+    movie). Drag movies onto an experiment (or any row in it) to move them there."""
 
     def __init__(self, owner) -> None:
         super().__init__()
@@ -513,6 +552,9 @@ class CompareWindow(QDialog):
         self.open_request: Optional[dict] = None   # 1.1: set by 'Open in analysis'
         self._kind: Dict[str, str] = {}             # run path -> 'saved' / 'session' / 'export'
         self._note: Dict[str, str] = {}             # run path -> the note saved with it
+        self._who: Dict[str, str] = {}              # run path -> who made it ('' = not known)
+        self._nd2_path: Dict[str, str] = {}         # run path -> the .nd2's path as saved
+        self._n_summary: Dict[str, Optional[int]] = {}   # run path -> cells (summary)
         self.style = GS.coerce(style)
         self.out_dir = out_dir
         self._cells: Dict[str, Dict[int, _Cell]] = {}      # run path -> its cells
@@ -520,8 +562,27 @@ class CompareWindow(QDialog):
         self._app_ver: Dict[str, str] = {}                 # run path -> 'PD4navV2.7' / 'PeterPiperV1.0' ...
         self._folders: Dict[str, _RunItem] = {}            # movie key -> its folder row
         self._gfolders: Dict[str, _RunItem] = {}           # group name -> its folder row
-        self._group_names: List[str] = [str(g) for g in (load_prefs().get("group_names") or [])
-                                        if str(g).strip()]
+        gn = load_prefs().get("group_names")
+        self._group_names: List[str] = [str(g) for g in (gn if isinstance(gn, list) else [])
+                                        if isinstance(g, str) and g.strip()]
+        # 4.2: one row per movie - every analysis of one .nd2 is a set; the row shows
+        # the set's current analysis (best, or one chosen with 'Use an older analysis')
+        self._set_of: Dict[str, List[str]] = {}            # run path -> its movie's analyses
+        self._shown: List[str] = []                        # the analyses shown (one per movie)
+        pins = load_prefs().get("analysis_pins")
+        self._pins: Dict[str, dict] = {str(k): dict(v) for k, v in pins.items()
+                                       if isinstance(v, dict)} if isinstance(pins, dict) else {}
+        # 4.2: background loading (never on the UI thread)
+        self._pool = ThreadPoolExecutor(max_workers=2, thread_name_prefix="compare-load")
+        self._pending: Dict[str, object] = {}              # run path -> its Future
+        self._checking: Dict[str, object] = {}             # shown from memory, file checked
+        self._load_errors: Dict[str, str] = {}             # run path -> why it could not load
+        self._loaded_sig = _Loaded()
+        self._loaded_sig.done.connect(self._on_loaded)
+        self._light = False                                # refresh: graph panel only
+        self._avg_dirty = False
+        self._closing = False
+        self._t_open = time.perf_counter()
         self._hover_pts: list = []                         # (name, x, y, err text) per line
         self._combos: Dict[str, QComboBox] = {}     # run path -> its Cell line dropdown
         self._runs: Dict[str, C.Run] = {}           # loaded runs (by path)
@@ -537,15 +598,19 @@ class CompareWindow(QDialog):
         self._remembered = load_remembered()
         prefs = load_prefs()
         cl = prefs.get("cell_lines")
-        self._saved_lines: Dict[str, str] = dict(cl) if isinstance(cl, dict) else {}
+        self._saved_lines: Dict[str, str] = {str(k): str(v) for k, v in cl.items()} \
+            if isinstance(cl, dict) else {}
         tb = prefs.get("table")
         self._table_prefs: dict = dict(tb) if isinstance(tb, dict) else {}
         gp = prefs.get("groups")
-        self._saved_groups: Dict[str, str] = dict(gp) if isinstance(gp, dict) else {}
+        self._saved_groups: Dict[str, str] = {str(k): str(v) for k, v in gp.items()
+                                              if isinstance(v, str)} \
+            if isinstance(gp, dict) else {}
         self._preloaded: Dict[str, object] = {}   # V2.9: runs read in the background
         self._bulk, self._bulk_dirty = 0, False
         lb = prefs.get("labels")
-        self._saved_labels: Dict[str, str] = dict(lb) if isinstance(lb, dict) else {}
+        self._saved_labels: Dict[str, str] = {str(k): str(v) for k, v in lb.items()} \
+            if isinstance(lb, dict) else {}
         vw = prefs.get("view")
         self._view_prefs: dict = dict(vw) if isinstance(vw, dict) else {}
         self._sort_v25b = bool(prefs.get("sort_v25b"))
@@ -565,22 +630,11 @@ class CompareWindow(QDialog):
         lay = QVBoxLayout(self)
         lay.setContentsMargins(10, 6, 10, 8)
         lay.setSpacing(4)
-        # 1.1: one short line of help (the details are in the tooltips)
-        self.lbl_help = W.wrapped_label(
-            "Tick the runs to plot (ticked = bold). Folders are groups of replicate dishes - "
-            "drag runs onto a folder. Double-click a run to open it in the analysis window; "
-            "right-click for more. Hover anything for help.", muted=True)
-        lay.addWidget(self.lbl_help)
         self.lbl_dup = QLabel("")
         self.lbl_dup.setWordWrap(True)
         self.lbl_dup.setStyleSheet("QLabel { color: #FFFFFF; background: #B00020; "
                                    "font-weight: bold; padding: 6px; border-radius: 3px; }")
         self.lbl_dup.setVisible(False)            # 1.1: shown over the graph (right)
-        self.lbl_missing = QLabel("")             # V3.0: runs not on this computer
-        self.lbl_missing.setWordWrap(True)
-        self.lbl_missing.setProperty("role", "warn")
-        self.lbl_missing.setVisible(False)
-        lay.addWidget(self.lbl_missing)
         split = QSplitter(Qt.Horizontal)
         split.setChildrenCollapsible(False)
         self.hsplit = split
@@ -598,7 +652,29 @@ class CompareWindow(QDialog):
         bot_w = QWidget()
         bl = QVBoxLayout(bot_w)
         bl.setContentsMargins(0, 0, 0, 0)
-        # V2.8: the runs as a tree - a movie folder per .nd2 analysed more than once
+        # 4.2: 'Your experiments' - an experiment row each, one row per movie in it
+        self.lbl_title = QLabel("Your experiments")
+        f = self.lbl_title.font()
+        f.setBold(True)
+        f.setPointSizeF(f.pointSizeF() * 1.15)
+        self.lbl_title.setFont(f)
+        tip(self.lbl_title, "An experiment is your folder of movies from one day or run. Tick "
+            "movies (or a whole experiment) to plot them; drag movies into an experiment to "
+            "sort them. Each movie is listed once, with its best analysis - right-click it for "
+            "an older analysis, to open it in the analysis window or to show its folder.",
+            title="Your experiments")
+        self.lbl_help = W.wrapped_label("Tick movies to plot them. Drag movies into an "
+                                        "experiment. Right-click a movie for more.", muted=True)
+        self.lbl_missing = QLabel("")             # V3.0: runs not on this computer
+        self.lbl_missing.setWordWrap(True)
+        self.lbl_missing.setProperty("role", "warn")
+        self.lbl_missing.setTextFormat(Qt.RichText)
+        self.lbl_missing.linkActivated.connect(lambda _l: self._my_data_is_in())
+        self.lbl_missing.setVisible(False)
+        tip(self.lbl_missing, "Movies in your list whose files are not where they were saved "
+            "(another computer, or a moved data folder). 'Find them…' asks for the folder that "
+            "holds them now; each is matched exactly and the new place is remembered.",
+            title="Not on this computer")
         self.tree = _RunTree(self)
         self.tree.setColumnCount(len(HEADERS))
         self.tree.setHeaderLabels([TITLES.get(h, h) for h in HEADERS])
@@ -611,23 +687,28 @@ class CompareWindow(QDialog):
         self.tree.setRootIsDecorated(True)
         self.tree.setAlternatingRowColors(True)
         self.tree.setItemDelegate(_RowDelegate(self.tree))             # 1.1: taller rows
-        self.tree.setToolTip("Tick the runs to plot (ticked = bold = plotted). Each folder is a "
-                             "group of replicate dishes; drag runs onto another group's folder "
-                             "to move them. A ▸ sub-folder is one .nd2 analysed more than once - "
-                             "tick one analysis. Double-click a run to open it in the analysis "
-                             "window, its name to rename it, a colour to change it, a group's "
-                             "name to rename the group. Right-click for more.")
+        self.tree.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        tip(self.tree, "Tick the movies to plot (ticked = bold). Each experiment is your folder "
+            "of movies from one day or run: tick it to plot all its movies, drag movies onto it "
+            "to move them there. Hover a movie for its details (date, which save, note, user); "
+            "right-click it for an older analysis, 'Open in analysis' and 'Show in folder'. "
+            "Double-click a name to rename it.", title="Your experiments")
         hdr = self.tree.header()
-        hdr.setSectionResizeMode(QHeaderView.Interactive)
-        hdr.setSectionsMovable(True)
-        hdr.setSectionsClickable(True)
-        hdr.setSortIndicatorShown(True)
-        hdr.setSortIndicator(-1, Qt.AscendingOrder)                # list order until clicked
-        hdr.setToolTip("Click a title to sort by it (again: the other way round); drag a "
-                       "title to move the column; right-click to show or hide columns. "
-                       "Remembered for next time.")
-        hdr.setContextMenuPolicy(Qt.CustomContextMenu)
-        hdr.customContextMenuRequested.connect(self._header_menu)
+        hdr.setSectionsMovable(False)
+        hdr.setSectionsClickable(False)
+        hdr.setSortIndicatorShown(False)
+        hdr.setStretchLastSection(False)
+        for c in range(len(HEADERS)):
+            hdr.setSectionHidden(c, c not in SHOWN)
+        for vis, c in enumerate(SHOWN):
+            hdr.moveSection(hdr.visualIndex(c), vis)
+        hdr.setSectionResizeMode(QHeaderView.Fixed)
+        hdr.setSectionResizeMode(COL_LABEL, QHeaderView.Stretch)
+        hdr.setSectionResizeMode(COL_LINE, QHeaderView.Interactive)
+        self.tree.setColumnWidth(COL_USE, 64)
+        self.tree.setColumnWidth(COL_LINE, 132)
+        fm = self.tree.fontMetrics()
+        self.tree.setColumnWidth(COL_CELLS, max(56, fm.horizontalAdvance(LOADING) + 16))
         # tick boxes that can be seen on a dark list (a delegate, not a style sheet:
         # a style sheet on the table would also restyle the Cell line dropdowns)
         self.tree.setItemDelegateForColumn(COL_USE, _TickDelegate(self.tree))
@@ -643,64 +724,27 @@ class CompareWindow(QDialog):
             QShortcut(QKeySequence(Qt.Key_Backspace), self.tree, self._remove_clicked,
                       context=Qt.WidgetShortcut)
 
-        # 1.1: a few grouped buttons instead of thirteen - every action is in a menu
-        self.menu_add = QMenu(self)
-        self.menu_add.addAction("Add run file...", self._add_clicked).setToolTip(
-            "A PeterPiper ROI or session file (.npz) saved with tracking.")
-        self.menu_add.addAction("Find my runs in a folder...", self._find_in_folder).setToolTip(
-            "Look through a folder (and its subfolders, e.g. the lab's shared drive) for your "
-            "tracked runs - also ones made on another computer - and add them to your list.")
-        self.menu_add.addAction("My data is in...", self._my_data_is_in).setToolTip(
-            "Your runs that are not where they were saved (e.g. a profile brought from another "
-            "computer, or a moved data folder): point to the folder that holds them now - each "
-            "is matched exactly (same movie, file name and save time) and the new place is "
-            "remembered.")
-        self.menu_add.setToolTipsVisible(True)
-        self.btn_add = QPushButton("Add runs ▾")
-        self.btn_add.setMenu(self.menu_add)
-        self.btn_add.setToolTip("Add runs to the list: a run file, every run of yours in a "
-                                "folder, or runs that moved ('My data is in...').")
-        self.menu_groups = QMenu(self)
-        self.menu_groups.setToolTipsVisible(True)
-        self.menu_groups.aboutToShow.connect(lambda: self._fill_group_menu(self.menu_groups))
-        self.btn_groups = QPushButton("Groups ▾")
-        self.btn_groups.setMenu(self.menu_groups)
-        self.btn_groups.setToolTip("Groups of replicate dishes: make one, put the selected runs "
-                                   "in it (or drag them onto its folder), rename, delete, or "
-                                   "group by cell line.")
-        self.btn_put = self.btn_groups            # V2.8 name ('Put selected runs in ▾')
-        self.btn_open = W.button("Open in analysis", lambda: self.open_in_analysis(),
-                                 "Close this window and open the selected run's movie in the "
-                                 "analysis window with this run loaded - to change or check "
-                                 "it. (Or double-click the run.)")
-        self.menu_results = QMenu(self)
-        self.menu_results.setToolTipsVisible(True)
-        self.act_open_folder = self.menu_results.addAction(
-            "Open results folder", lambda: self.open_results_folder())
-        self.act_open_folder.setToolTip("The folder with the selected run's files: its exports "
-                                        "(Export_...), autosaves and saved runs.")
-        self.act_outputs = self.menu_results.addAction(
-            "This run's output files...", lambda: self.show_output_files())
-        self.act_outputs.setToolTip("A short list of the selected run's exports and folders - "
-                                    "click one to open it.")
-        self.menu_results.addSeparator()
-        self.menu_results.addAction("Every saved file...", self._saved_files).setToolTip(
-            "Every file PeterPiper saved (exports, comparisons, batch runs), newest first - "
-            "click to open it or its folder.")
-        self.btn_results = QPushButton("Output files ▾")
-        self.btn_results.setMenu(self.menu_results)
-        self.btn_results.setToolTip("Open the selected run's results folder or see its output "
-                                    "files (exports); every file PeterPiper saved.")
-        self.menu_list = QMenu(self)
-        self.menu_list.aboutToShow.connect(lambda: self._fill_list_menu(self.menu_list))
-        self.btn_list = QPushButton("List ▾")
-        self.btn_list.setMenu(self.menu_list)
-        self.btn_list.setToolTip("More: remove the selected runs from the list (Delete key), "
-                                 "untick all, open / close all folders, show or hide columns.")
-        bar = W.row(self.btn_add, self.btn_groups, self.btn_open, self.btn_results)
-        bar.layout().addStretch(1)
-        bar.layout().addWidget(self.btn_list)
-        ll.addWidget(bar)
+        # 4.2: two buttons - 'New experiment' and one 'More ▾' for everything else
+        self.btn_new = W.button("New experiment", lambda: self._new_group(), "")
+        tip(self.btn_new, "Make a new experiment (your folder of movies from one day or run), "
+            "then drag movies into it.",
+            title="New experiment")
+        self.menu_more = QMenu(self)
+        self.menu_more.setToolTipsVisible(True)
+        self.menu_more.aboutToShow.connect(lambda: self._fill_more_menu(self.menu_more))
+        self.btn_more = QPushButton("More ▾")
+        self.btn_more.setMenu(self.menu_more)
+        tip(self.btn_more, "Add a run file, find your movies in a folder, 'My data is in...', "
+            "untick all, open or close every experiment, and every file PeterPiper saved.",
+            title="More")
+        self._fill_more_menu(self.menu_more)
+        head = W.row(self.lbl_title)
+        head.layout().addStretch(1)
+        head.layout().addWidget(self.btn_new)
+        head.layout().addWidget(self.btn_more)
+        ll.addWidget(head)
+        ll.addWidget(self.lbl_help)
+        ll.addWidget(self.lbl_missing)
         ll.addWidget(self.tree, 1)
         self._line_model = QStringListModel(self)
         known = CL.names()
@@ -862,8 +906,8 @@ class CompareWindow(QDialog):
         self._save_opts.setWindowTitle("Save")
         sl = QVBoxLayout(self._save_opts)
         sl.addWidget(W.wrapped_label("Save what is shown as these files (nothing is "
-                                     "overwritten; a log of every save: 'Output files ▾ > "
-                                     "Every saved file...')."))
+                                     "overwritten; a log of every save: 'More ▾ > Every saved "
+                                     "file...' on the left)."))
         self.chk_fmt: Dict[str, QCheckBox] = {}
         fr = QWidget()
         fl = QGridLayout(fr)
@@ -998,11 +1042,12 @@ class CompareWindow(QDialog):
         self.tabs.setDocumentMode(True)
         self.tabs.addTab(self.builder, "Graphs across runs")
         self.tabs.addTab(right, "Averages && kinetics")
-        self.tabs.setTabToolTip(0, "Any per-cell quantity of the ticked runs against another (and a "
-                                   "third): type it as a sentence or pick it in the rows. Pool the "
-                                   "runs or colour them by run, condition or group (Options).")
-        self.tabs.setTabToolTip(1, "The time course of each run's or group's mean (replicate "
-                                   "dishes), kinetics, and saving as Prism / Excel / pictures.")
+        self.tabs.setTabToolTip(0, "Any per-cell measure of the ticked movies, against time or "
+                                   "another measure - one line per movie, experiment or cell "
+                                   "line, or all pooled.")
+        self.tabs.setTabToolTip(1, "The time course of each movie's or experiment's mean "
+                                   "(replicate dishes), kinetics, and saving as Prism / Excel / "
+                                   "pictures.")
         self.tabs.currentChanged.connect(self._page_changed)
         rwrap = QWidget()
         rwl = QVBoxLayout(rwrap)
@@ -1035,127 +1080,121 @@ class CompareWindow(QDialog):
         self._width_timer.setSingleShot(True)
         self._width_timer.setInterval(400)
         self._width_timer.timeout.connect(self._save_table_state)
+        # 4.2: background results are put in the list / graph a moment after they
+        # arrive (several arriving together: one update)
+        self._apply_timer = QTimer(self)
+        self._apply_timer.setSingleShot(True)
+        self._apply_timer.setInterval(30)
+        self._apply_timer.timeout.connect(self._apply_loaded)
         self._restore_table_layout()
         self._fill_default_list(nd2_path, out_dir, image_shape, n_timepoints)
         self._missing_note()
-        self._fit_columns()
-        self._restore_sort()
         self._restore_view()
         sp_ = self._table_prefs.get("splits11")    # 1.1 layout: earlier sizes do not fit it
-        if isinstance(sp_, list) and len(sp_) == 2:
-            for w, sz in ((self.hsplit, sp_[0]), (self.vsplit, sp_[1])):
+        if isinstance(sp_, list) and len(sp_) == 2:          # 4.2: the left / right split
+            sz = sp_[1]                                       # is per page (_apply_split)
+            try:
                 if isinstance(sz, list) and len(sz) == 2 and all(int(v) > 100 for v in sz):
-                    w.setSizes([int(v) for v in sz])
+                    self.vsplit.setSizes([int(v) for v in sz])
+            except (TypeError, ValueError):
+                pass
         for w in (self.hsplit, self.vsplit):
             w.splitterMoved.connect(lambda *_a: self._width_timer.start())
-        hdr.sectionMoved.connect(lambda *_a: self._save_table_state())
-        hdr.sortIndicatorChanged.connect(lambda *_a: self._save_table_state())
         hdr.sectionResized.connect(self._section_resized)
+        if hasattr(self.builder, "set_line_options"):     # 4.2 graph panel: 'One line per'
+            self.builder.set_line_options(list(LINE_OPTIONS))
         self._restore_builder()
+        self._fit_settings()
+        self._last_page = self.page()
+        self._apply_split(self.page())
         self.refresh()
+        self.open_ms = (time.perf_counter() - self._t_open) * 1000.0   # 4.2: measured
 
     # ------------------------------------------------------ list layout
     def _restore_table_layout(self) -> None:
-        """Column order and widths from last time (by column title)."""
-        hdr = self.tree.header()
-        st = self._table_prefs
-        self._restoring = True
+        """4.2: the list shows four columns (tick, movie, cell line, cells); only the
+        Cell line column's width is remembered. Older remembered layouts (order,
+        sort, hidden columns) are kept in the file but not used."""
+        w = (self._table_prefs.get("widths") or {}) if isinstance(
+            self._table_prefs.get("widths"), dict) else {}
         try:
-            order = [HEADERS.index(n) for n in (st.get("order") or []) if n in HEADERS]
-            if not order:                       # 1.1: first time - the clear default order
-                order = [HEADERS.index(n) for n in DEFAULT_ORDER]
-                if not self._order_v26:
-                    self._order_v26 = True
-                    update_prefs(order_v26=True)
-            if not self._order_v26:
-                # V2.6 (once): Version and Saved right after the name, where they are seen
-                order = [c for c in order if c not in (COL_VER, COL_SAVED)]
-                at = order.index(COL_LABEL) + 1 if COL_LABEL in order else len(order)
-                order[at:at] = [COL_VER, COL_SAVED]
-                self._order_v26 = True
-                update_prefs(order_v26=True)
-            # 1.1: the new columns where they are seen: which save after the date saved,
-            # the user after the cells; anything else missing at the end
-            for col, after in ((COL_KIND, COL_SAVED), (COL_USER, COL_CELLS)):
-                if col not in order:
-                    order.insert(order.index(after) + 1 if after in order else len(order), col)
-            order += [c for c in range(len(HEADERS)) if c not in order]
-            for vis, logical in enumerate(order):
-                hdr.moveSection(hdr.visualIndex(logical), vis)
-            hidden = st.get("hidden")
-            if not isinstance(hidden, list):    # 1.1: rarely needed columns start hidden
-                hidden = list(DEFAULT_HIDDEN)
-            for c, n in enumerate(HEADERS):
-                hdr.setSectionHidden(c, n in hidden)
-            for n, w in (st.get("widths") or {}).items():
-                try:
-                    if n in HEADERS and int(w) >= 16:
-                        self.tree.setColumnWidth(HEADERS.index(n), int(w))
-                except (TypeError, ValueError):
-                    pass
-        finally:
-            self._restoring = False
+            v = int(w.get("Cell line") or 0)
+        except (TypeError, ValueError):
+            v = 0
+        if 100 <= v <= 320:
+            self._restoring = True
+            try:
+                self.tree.setColumnWidth(COL_LINE, v)
+            finally:
+                self._restoring = False
 
     def _fit_columns(self) -> None:
-        """Columns without a remembered width: fitted to their contents."""
-        saved = {n for n in (self._table_prefs.get("widths") or {}) if n in HEADERS}
-        self._restoring = True
-        try:
-            for c, n in enumerate(HEADERS):
-                if n in saved:
-                    continue
-                self.tree.resizeColumnToContents(c)
-                w = self.tree.columnWidth(c)
-                lo, hi = {COL_LINE: (150, 220), COL_LABEL: (170, 300), COL_FILE: (120, 280),
-                          COL_SAME: (110, 240), COL_GROUP: (150, 240), COL_KIND: (110, 260),
-                          COL_USER: (60, 160), COL_SAVED: (140, 200),
-                          COL_CELLS: (50, 260)}.get(c, (30, 260))
-                self.tree.setColumnWidth(c, max(lo, min(hi, w)))
-        finally:
-            self._restoring = False
+        """4.2: nothing to fit (the movie name stretches); kept for older callers."""
 
     def _restore_sort(self) -> None:
-        """Sort as last time (or keep the list order), then sort on every click."""
-        hdr = self.tree.header()
-        sort = self._table_prefs.get("sort")
-        self._restoring = True
-        try:
-            if not self._sort_v25b or not (isinstance(sort, (list, tuple)) and len(sort) == 2
-                                           and sort[0] in HEADERS):
-                sort = ["Version", "desc"]          # newest analyses on top (V2.6 default)
-                self._sort_v25b = True
-                update_prefs(sort_v25b=True)
-            if isinstance(sort, (list, tuple)) and len(sort) == 2 and sort[0] in HEADERS:
-                hdr.setSortIndicator(HEADERS.index(sort[0]), Qt.DescendingOrder
-                                     if sort[1] == "desc" else Qt.AscendingOrder)
-            self.tree.setSortingEnabled(True)
-        finally:
-            self._restoring = False
+        """4.2: no sorting by column - movies are in name order inside each experiment
+        (natural order: dish 2 before dish 10). Kept for older callers."""
 
     def _section_resized(self, logical: int, _old: int, new: int) -> None:
-        if self._restoring or self._busy or new <= 0 or                 self.tree.header().isSectionHidden(logical):
-            return                              # hiding a column is not a width
+        if self._restoring or self._busy or new <= 0 or logical != COL_LINE:
+            return
         self._widths_touched.add(logical)
         self._width_timer.start()
 
     def _save_table_state(self) -> None:
-        """Column order, sort and the widths the user set -> compare_window.json."""
+        """The Cell line column's width (if changed) and the dividers ->
+        compare_window.json (the rest of 'table' is left as it was)."""
         if self._restoring:
             return
-        hdr = self.tree.header()
-        order = [HEADERS[hdr.logicalIndex(v)] for v in range(hdr.count())]
-        sec = hdr.sortIndicatorSection()
-        sort = [HEADERS[sec], "desc" if hdr.sortIndicatorOrder() == Qt.DescendingOrder
-                else "asc"] if 0 <= sec < len(HEADERS) else None
-        widths = dict(self._table_prefs.get("widths") or {})
+        w = self._table_prefs.get("widths")
+        widths = dict(w) if isinstance(w, dict) else {}
         for c in self._widths_touched:
-            if not hdr.isSectionHidden(c) and self.tree.columnWidth(c) > 0:
+            if self.tree.columnWidth(c) > 0:
                 widths[HEADERS[c]] = int(self.tree.columnWidth(c))
-        hidden = [HEADERS[c] for c in range(len(HEADERS)) if hdr.isSectionHidden(c)]
-        self._table_prefs = dict(self._table_prefs, order=order, sort=sort, widths=widths,
-                                 hidden=hidden, splits11=[list(self.hsplit.sizes()),
-                                                          list(self.vsplit.sizes())])
+        sp = self._table_prefs.get("splits42")
+        sp = dict(sp) if isinstance(sp, dict) else {}
+        if getattr(self, "tabs", None) is not None and self.isVisible() and \
+                all(v > 0 for v in self.hsplit.sizes()):
+            sp[self.page()] = list(self.hsplit.sizes())       # (sizes of a shown window only)
+        self._table_prefs = dict(self._table_prefs, widths=widths, splits42=sp)
+        if self.isVisible():
+            self._table_prefs["splits11"] = [list(self.hsplit.sizes()),
+                                             list(self.vsplit.sizes())]
         update_prefs(table=self._table_prefs)
+
+    def _apply_split(self, page: str) -> None:
+        """4.2: the left side's width on this page - as the user left it there; else
+        narrow on the graph page (the list needs little room) and, on the averages
+        page, as 4.1 left it (its settings box needs more)."""
+        sp = self._table_prefs.get("splits42")
+        sz = (sp or {}).get(page) if isinstance(sp, dict) else None
+        if page == "average" and sz is None:
+            old = self._table_prefs.get("splits11")
+            sz = old[0] if isinstance(old, list) and len(old) == 2 else None
+        total = sum(self.hsplit.sizes())
+        if total < 600:                       # not laid out yet: the window's width
+            total = max(900, self.width() - 20)
+        try:
+            if isinstance(sz, list) and len(sz) == 2 and all(int(v) > 100 for v in sz):
+                left = int(sz[0])             # the width the user left (in pixels)
+            elif page == "graphs":
+                left = min(520, max(440, total // 3))
+            else:
+                return
+        except (TypeError, ValueError):
+            return
+        left = max(self.vsplit.minimumWidth(), min(left, total - 380))
+        was, self._restoring = self._restoring, True
+        try:
+            self.hsplit.setSizes([left, max(1, total - left)])
+        finally:
+            self._restoring = was
+
+    def showEvent(self, e) -> None:                                # noqa: N802
+        super().showEvent(e)
+        if not getattr(self, "_shown_once", False):    # 4.2: sizes once laid out
+            self._shown_once = True
+            QTimer.singleShot(0, lambda: self._apply_split(self.page()))
 
     def done(self, r: int) -> None:                                # noqa: D401
         self._flush_state()
@@ -1170,6 +1209,16 @@ class CompareWindow(QDialog):
             self._width_timer.stop()
         self._save_table_state()
         self._save_view_prefs()
+        self._closing = True              # 4.2: loads still running finish unseen
+        for fu in list(self._pending.values()):
+            try:
+                fu.cancel()
+            except Exception:                                      # noqa: BLE001
+                pass
+        try:
+            self._pool.shutdown(wait=False, cancel_futures=True)
+        except TypeError:                                          # very old Python
+            self._pool.shutdown(wait=False)
 
     # ------------------------------------------- remembered choices (V2.6)
     def _group_keys(self, path: str) -> List[str]:
@@ -1237,10 +1286,34 @@ class CompareWindow(QDialog):
             self.cmb_graph.setCurrentIndex(max(0, i))
             i = self.cmb_mode.findData(v.get("mode") or "runs")
             self.cmb_mode.setCurrentIndex(max(0, i))
-            want = set(v.get("ticked") or [])
-            for p in self._paths:
+            tk = v.get("ticked")
+            want = {str(k) for k in tk} if isinstance(tk, list) else set()
+            # 4.2: a remembered analysis ticks its MOVIE (the movie's current analysis);
+            # the runs load in the background
+            on = []
+            for p in list(self._cells):
                 if any(f"path:{self._norm(q)}" in want for q in [p] + self._copies.get(p, [])):
-                    self._use(p).setCheckState(Qt.Checked)          # loads the run
+                    on.append(self.current_analysis(p))
+            with self._ticking(on):
+                for p in dict.fromkeys(on):
+                    if p in self._cells and not self._is_on(p):
+                        self._use(p).setCheckState(Qt.Checked)      # starts loading it
+            self._view_wanted = dict(comp=v.get("comp"), quantity=v.get("quantity"),
+                                     spec=v.get("spec"))
+            self._apply_wanted_view()
+        finally:
+            self._restoring = False
+
+    def _apply_wanted_view(self) -> None:
+        """The averages page's measure as last time - once its ticked runs are
+        loaded (4.2: they load in the background)."""
+        v = getattr(self, "_view_wanted", None)
+        if not v or self._loading_count():
+            return
+        self._view_wanted = None
+        was = self._restoring
+        self._restoring = True
+        try:
             i = self.cmb_comp.findData(v.get("comp"))
             if i >= 0:
                 self.cmb_comp.setCurrentIndex(i)
@@ -1248,17 +1321,19 @@ class CompareWindow(QDialog):
             if i >= 0:
                 self.cmb_q.setCurrentIndex(i)
             self._sync_y_row()
-            sp = XP.Spec.from_dict(v.get("spec"))
+            sp = XP.Spec.from_dict(v.get("spec")) if isinstance(v.get("spec"), dict) else None
             if sp is not None:
                 self.set_spec(sp)
+        except Exception:                                          # noqa: BLE001
+            pass                              # an odd remembered view: the defaults
         finally:
-            self._restoring = False
+            self._restoring = was
 
     # ------------------------------------------------------------ the list
     @property
     def _paths(self) -> List[str]:
-        """The runs in the list, in the order shown (top to bottom, through the
-        group folders and movie sub-folders)."""
+        """The movies in the list (4.2: each movie's current analysis - one row per
+        movie), in the order shown (top to bottom, through the experiments)."""
         out = []
 
         def walk(it):
@@ -1305,28 +1380,42 @@ class CompareWindow(QDialog):
                 read_summary(p)
             return paths
         paths = W.run_with_progress(self.parent(), "Reading your saved runs", read_all)
-        for p in paths:
-            self.add_run_file(p, quiet=True, check=False)
+        self._defer_tree = True               # 4.2: the list is made once, at the end
+        try:
+            for p in paths:
+                self.add_run_file(p, quiet=True, check=False)
+        finally:
+            self._defer_tree = False
+        self._mark_duplicates()
 
     def _norm(self, p: str) -> str:
         """A path as a key: case and slash direction ignored on every system
         (Windows and Mac disks both ignore case; a run saved on Windows may be
-        compared on a Mac, where its 'E:\\...' path is kept as written)."""
+        compared on a Mac, where its 'E:\...' path is kept as written)."""
         s = plain_path(str(p)).replace("\\", "/")
         if not re.match(r"^[A-Za-z]:/|^//", s):         # this computer's own kind of path
             s = os.path.abspath(s).replace("\\", "/")
         return s.casefold()
 
-    def add_run_file(self, path: str, quiet: bool = False, check: bool = True) -> bool:
-        """Add a run to the list (ticked when check). False + a plain message
-        (unless quiet) when it is not a tracked PeterPiper run."""
-        from ..roifile import read_summary
+    def _row_of(self, path: str) -> Optional[str]:
+        """The analysis (row key) a file belongs to - itself or a row it is an
+        identical copy of; None = not in the list."""
         key = self._norm(path)
         for p in self._cells:
             if key in [self._norm(q) for q in [p] + self._copies.get(p, [])]:
-                if check:
-                    self._use(p).setCheckState(Qt.Checked)
-                return True
+                return p
+        return None
+
+    def add_run_file(self, path: str, quiet: bool = False, check: bool = True) -> bool:
+        """Add a run to the list (ticked when check: 4.2 its movie shows this analysis
+        and loads it in the background). False + a plain message (unless quiet) when
+        it is not a tracked PeterPiper run."""
+        from ..roifile import read_summary
+        have = self._row_of(path)
+        if have is not None:
+            if check:
+                self._tick_analysis(have)
+            return True
         s = read_summary(path)
         if s is None or not s.get("tracked"):
             if not quiet:
@@ -1344,15 +1433,26 @@ class CompareWindow(QDialog):
             self._copies.setdefault(same, []).append(path)
             self._show_files(same)
             if check:
-                self._use(same).setCheckState(Qt.Checked)
+                self._tick_analysis(same)
             return True
         self._ckey[path] = ck
         self._insert_row(path, s)
         self._show_files(path)
+        if getattr(self, "_defer_tree", False):
+            return True
         self._mark_duplicates()
         if check:
-            self._use(path).setCheckState(Qt.Checked)               # loads + refreshes
+            self._tick_analysis(path)                                # loads + refreshes
         return True
+
+    def _tick_analysis(self, path: str) -> None:
+        """4.2: tick this analysis: its movie shows it (for this session) and it loads."""
+        if path not in self._cells:
+            return
+        if self.current_analysis(path) != path:
+            self.use_analysis(path, remember=False)
+        if not self._is_on(path):
+            self._use(path).setCheckState(Qt.Checked)
 
     # ...................................................... one row
     def _index_info(self) -> Dict[str, Tuple[str, int]]:
@@ -1420,6 +1520,10 @@ class CompareWindow(QDialog):
         self._app_ver[path] = f"{app}V{'.'.join(av.split('.')[:2])}" if av else ""
         self._kind[path] = str(s.get("kind") or "")
         self._note[path] = note_of(path, s)
+        self._who[path] = who or ""
+        self._nd2_path[path] = str(s.get("nd2_path") or "")
+        n0 = s.get("n_cells")
+        self._n_summary[path] = int(n0) if isinstance(n0, (int, float)) else None
         ov = self._saved_lines.get(self.run_key(path))
         if ov:
             self._line_override[path] = str(ov)
@@ -1473,16 +1577,18 @@ class CompareWindow(QDialog):
                 items[COL_SAVED].setData(SORT_ROLE, saved)          # ISO: sorts by date
             self._cells[path] = items
             self._items[path] = row
-            gf = getattr(self, "_gfolders", {}).get(self._groups[path].strip() or "")
-            if gf is not None:
-                gf.addChild(row)
-            else:
-                self.tree.addTopLevelItem(row)
-            self._attach_combo(path)
+            if not getattr(self, "_defer_tree", False):   # 4.2: else placed by _rebuild_tree
+                gf = getattr(self, "_gfolders", {}).get(self._groups[path].strip() or "")
+                if gf is not None:
+                    gf.addChild(row)
+                else:
+                    self.tree.addTopLevelItem(row)
+                self._attach_combo(path)
         finally:
             self._busy = False
             self.tree.setSortingEnabled(was)
         self._show_line(path)
+        self._show_cells(path)
 
     def _attach_combo(self, path: str) -> None:
         """The Cell line dropdown of a row (made again when the row moves into or
@@ -1510,6 +1616,77 @@ class CompareWindow(QDialog):
                     "measurements and settings - listed once):\n" +
                     "\n".join(plain_path(q) for q in cp))
         self._cells[path][COL_FILE].setToolTip(tip)
+        self._show_cells(path)
+
+    # ............................................. 4.2: a movie row's text and hover
+    def _show_cells(self, path: str) -> None:
+        """The Cells column ('loading…' while the run loads, then the number of
+        included cells) and the row's hover text (everything else about it)."""
+        if path not in self._cells:
+            return
+        run = self._runs.get(path)
+        err = self._load_errors.get(path)
+        detail = ""
+        if err:
+            text = "can't read"
+        elif run is not None:
+            counts = [len(run.included.get(c) or []) for c in run.comps()]
+            text = str(max(counts)) if counts else "0"
+            detail = ", ".join(f"{C.COMP_LABELS.get(c, c)} {len(run.included[c])} included"
+                               for c in run.comps())
+        elif path in self._pending and self._is_on(path):
+            text = LOADING
+        else:
+            n = self._n_summary.get(path)
+            text = str(n) if n is not None else ""
+        was, self._busy = self._busy, True
+        try:
+            it = self._cells[path][COL_CELLS]
+            it.setText(text)
+            it.setData(SORT_ROLE, _first_number(text))
+            if run is not None:
+                self._cells[path][COL_INT].setText(run.interval_text())
+                self._cells[path][COL_BASE].setText(f"T{run.baseline}")
+            tip_ = self._row_tip(path, detail)
+            for c in (COL_USE, COL_LABEL, COL_CELLS, COL_COLOUR):
+                self._cells[path][c].setToolTip(tip_)
+            if err:
+                it.setToolTip(html.escape(err))
+        finally:
+            self._busy = was
+
+    def _row_tip(self, path: str, cells: str = "") -> str:
+        """The hover text of a movie row: its movie, which analysis is used (kind,
+        note, date, who, version), the cells, its other analyses, its file."""
+        from .historydlg import when_text
+        from .tips import tip_html
+        e = html.escape
+        lines = []
+        nd2 = self._nd2.get(path, "")
+        folder = Path(self._nd2_path.get(path, "")).parent.name if self._nd2_path.get(path) \
+            else ""
+        lines.append(f"Movie: {e(nd2)}" + (f" (folder {e(folder)})" if folder else ""))
+        exp = self._groups.get(path, "").strip()
+        lines.append(f"Experiment: {e(exp) if exp else e(NO_GROUP)}")
+        saved = self._saved_at.get(path, "")
+        used = [self.kind_text(path) or "Analysis", f"saved {when_text(saved)}" if saved else "",
+                f"by {self._who.get(path)}" if self._who.get(path) else "",
+                self._app_ver.get(path, "")]
+        lines.append("Analysis used: " + e(" · ".join(t for t in used if t)))
+        if cells:
+            lines.append("Cells: " + e(cells))
+        run = self._runs.get(path)
+        if run is not None:
+            lines.append(f"Baseline T{run.baseline} · {e(run.interval_text())}")
+        others = [q for q in self._set_of.get(path, [path]) if q != path]
+        if others:
+            lines.append(f"This movie has {len(others) + 1} analyses - right-click > Use an "
+                         "older analysis to pick another.")
+        lines.append(f"File: {e(plain_path(path))}")
+        if self._copies.get(path):
+            lines.append("Also saved as: " + e(", ".join(Path(q).name
+                                                          for q in self._copies[path])))
+        return tip_html("<br>".join(lines), title=self._labels.get(path, Path(path).stem))
 
     def _add_clicked(self) -> None:
         paths = self._paths
@@ -1565,11 +1742,13 @@ class CompareWindow(QDialog):
     def _missing_note(self) -> None:
         """V3.0: how many of your runs are not on this computer (a profile from
         another computer) - with what to do."""
-        n = len(history.missing_runs())
+        miss = history.missing_runs()
+        # 4.2: counted in movies (every analysis of one movie is one)
+        n = len({(r.get("key") or r.get("path") or "") for r in miss})
         if hasattr(self, "lbl_missing"):
-            self.lbl_missing.setText(f"{n} of your runs are not on this computer (saved "
-                                     f"elsewhere, or moved) - 'My data is in...' finds them."
-                                     if n else "")
+            self.lbl_missing.setText(
+                (f"{n} movie{' is' if n == 1 else 's are'} not on this computer - "
+                 f"<a href='find'>Find them…</a>") if n else "")
             self.lbl_missing.setVisible(bool(n))
 
     def _find_in_folder(self) -> None:
@@ -1605,7 +1784,12 @@ class CompareWindow(QDialog):
         QMessageBox.information(self, "Find my runs in a folder", msg)
 
     def _remove_clicked(self) -> None:
+        """Take the selected movies off the list (4.2: every analysis of each; the
+        files are not touched - they come back next time from your list of runs)."""
+        todo = []
         for p in self._selected_paths():
+            todo += self._set_of.get(p, [p])
+        for p in dict.fromkeys(todo):
             self.remove_run(p)
         self._mark_duplicates()
         self._recompute()
@@ -1616,19 +1800,25 @@ class CompareWindow(QDialog):
             return
         it = self._items[path]
         par = it.parent()
-        if par is not None:
-            par.removeChild(it)
-        else:
-            self.tree.takeTopLevelItem(self.tree.indexOfTopLevelItem(it))
-        if hasattr(self, "_gfolders"):
-            self._items.pop(path, None)
-            self._rebuild_tree()
+        was, self._busy = self._busy, True
+        try:
+            if par is not None:
+                par.removeChild(it)
+            elif self.tree.indexOfTopLevelItem(it) >= 0:
+                self.tree.takeTopLevelItem(self.tree.indexOfTopLevelItem(it))
+        finally:
+            self._busy = was
         for d in (self._cells, self._combos, self._runs, self._ident, self._saved_at,
-                  self._ckey, self._copies, self._items, self._kind, self._note):
+                  self._ckey, self._copies, self._items, self._kind, self._note, self._who,
+                  self._nd2_path, self._n_summary, self._load_errors, self._pending):
             d.pop(path, None)
+        self._set_of = {p: [q for q in ps if q != path] for p, ps in self._set_of.items()
+                        if p != path}
+        if hasattr(self, "_gfolders"):
+            self._rebuild_tree()
 
     def _selected_paths(self) -> List[str]:
-        """The selected runs (a selected group or movie folder: every run in it)."""
+        """The selected movies (a selected experiment: every movie in it)."""
         out = []
 
         def walk(it):
@@ -1653,107 +1843,138 @@ class CompareWindow(QDialog):
         update_prefs(group_names=self._group_names)
 
     def _new_group(self) -> Optional[str]:
-        name, ok = QInputDialog.getText(self, "New group", "Name of the group (e.g. "
-                                        "'U2OS NLS-met'):")
+        """4.2 'New experiment': an empty experiment - drag movies into it."""
+        name, ok = QInputDialog.getText(self, "New experiment", "Name of the experiment (e.g. "
+                                        "the day or run - '30 Nov run 1'):")
         name = name.strip() if ok else ""
         if not name:
             return None
-        if name not in self._group_names:
+        if name not in self._all_groups():
             self._group_names.append(name)
             self._save_group_names()
         self._rebuild_tree()
+        gf = self._gfolders.get(name)
+        if gf is not None:
+            self.tree.scrollToItem(gf)
         return name
 
     def _rename_group(self) -> None:
         g = self._panel_group()
         if not g:
-            QMessageBox.information(self, "Groups", "Click a group in the Groups panel first.")
+            QMessageBox.information(self, "Rename experiment", "Click an experiment first.")
             return
-        name, ok = QInputDialog.getText(self, "Rename group", "New name:", text=g)
+        name, ok = QInputDialog.getText(self, "Rename experiment", "New name:", text=g)
         name = name.strip() if ok else ""
         if not name or name == g:
             return
-        self._group_names = [name if x == g else x for x in self._group_names]
-        self.set_groups({p: name for p in self._paths if self._groups.get(p) == g}, ask=False)
+        self.rename_group(g, name)
+
+    def rename_group(self, old: str, new: str) -> None:
+        """4.2: rename an experiment (every analysis in it follows; remembered). A
+        name already used: the two experiments become one."""
+        new = new.strip()
+        if not old or not new or new == old:
+            return
+        if new in self._group_names:
+            self._group_names = [x for x in self._group_names if x != old]
+        else:
+            self._group_names = [new if x == old else x for x in self._group_names]
+        self.set_groups({p: new for p in list(self._cells) if self._groups.get(p) == old},
+                        ask=False)
+        if old in self._group_colours:
+            self._group_colours.setdefault(new, self._group_colours.pop(old))
         self._save_group_names()
         self._rebuild_tree()
         self.refresh()
+
+    def group_members(self, g: str) -> List[str]:
+        """4.2: the movies shown in experiment g ('' = not in an experiment)."""
+        return [q for q in self._paths if (self._groups.get(q, "").strip() or "") == g]
 
     def _delete_group(self) -> None:
+        """4.2: delete an EMPTY experiment (its movies are moved out first)."""
         g = self._panel_group()
         if not g:
-            QMessageBox.information(self, "Groups", "Click a group in the Groups panel first.")
+            QMessageBox.information(self, "Delete experiment", "Click an experiment first.")
             return
+        self.delete_group(g)
+
+    def delete_group(self, g: str) -> bool:
+        """Delete experiment g if it holds no movie; False (and a note) if it does."""
+        if self.group_members(g):
+            QMessageBox.information(self, "Delete experiment",
+                                    f"'{g}' still holds movies - drag them into another "
+                                    f"experiment (or onto '{NO_GROUP}') first.")
+            return False
         self._group_names = [x for x in self._group_names if x != g]
-        self.set_groups({p: "" for p in self._paths if self._groups.get(p) == g}, ask=False)
+        self.set_groups({p: "" for p in list(self._cells) if self._groups.get(p) == g},
+                        ask=False)               # older analyses of no listed movie
         self._save_group_names()
         self._rebuild_tree()
         self.refresh()
+        return True
 
     def _panel_group(self) -> str:
-        """The group of the selected row (its folder), '' for none."""
+        """The experiment of the selected row, '' for none."""
         it = self.tree.currentItem()
         while it is not None and it.data(0, GROUP_ROLE) is None:
             it = it.parent()
         return str(it.data(0, GROUP_ROLE) or "") if it is not None else ""
 
-    def _put_menu(self) -> None:
-        m = QMenu(self)
-        self._fill_put_menu(m)
-        m.exec(self.btn_put.mapToGlobal(self.btn_put.rect().bottomLeft()))
-
     def put_selected_in(self, group: str) -> None:
-        """The selected runs go into this group (and are ticked: grouping them
-        means you want to plot them)."""
+        """The selected movies go into this experiment ('' = none) - with every
+        analysis of each (4.2: sorting them changes nothing that is plotted)."""
         paths = self._selected_paths()
         if not paths:
-            QMessageBox.information(self, "Groups", "Select runs in the list first (click; "
-                                    "Ctrl / Shift-click for more), then pick the group.")
+            QMessageBox.information(self, "Move to an experiment", "Select movies in the list "
+                                    "first (click; Ctrl / Shift-click for more), then drag them "
+                                    "onto the experiment.")
             return
-        ticked = list(paths)
-        for ps in getattr(self, "_dup_sets_all", []):     # a movie's analyses move together
-            if any(q in ps for q in paths):
-                paths = list(dict.fromkeys(paths + ps))
-        self.set_groups({q: group for q in paths}, ask=False)
-        for q in ticked:
-            if not self._is_on(q):
-                self._use(q).setCheckState(Qt.Checked)
+        allp = []
+        for q in paths:                          # a movie's analyses move together
+            allp += self._set_of.get(q, [q])
+        self.set_groups({q: group for q in dict.fromkeys(allp)}, ask=False)
         self._save_group_names()
         self._ask_unknown()
-        if self.mode() == "runs":
-            self.set_mode("dishes")
         self.refresh()
 
     def _ungroup_selected(self) -> None:
-        self.set_groups({q: "" for q in self._selected_paths()}, ask=False)
+        allp = []
+        for q in self._selected_paths():
+            allp += self._set_of.get(q, [q])
+        self.set_groups({q: "" for q in dict.fromkeys(allp)}, ask=False)
         self.refresh()
 
     def _group_double(self, g: str, col: int) -> None:
-        """Double-click on a group folder: its colour (Colour column) or its name."""
+        """Double-click on an experiment: its colour (Colour column) or its name."""
         if col == COL_COLOUR:
-            cur = self._current_colour_map().get(g, "#000000") if self.mode() != "runs" else \
-                "#000000"
-            c = QColorDialog.getColor(QColor(cur), self, f"Colour of group {g}")
-            if c.isValid():
-                self.set_group_colour(g, c.name().upper())
+            self._group_colour_dialog(g)
         else:
             self._rename_group()
 
+    def _group_colour_dialog(self, g: str) -> None:
+        cur = self._current_colour_map().get(g, "#000000") if self.mode() != "runs" else \
+            self._group_colours.get(g, "#000000")
+        c = QColorDialog.getColor(QColor(cur), self, f"Colour of experiment {g}")
+        if c.isValid():
+            self.set_group_colour(g, c.name().upper())
+
     def _refresh_groups_panel(self) -> None:
-        """The group folders' own rows: how many of their dishes are plotted, their
-        colour, their tick (all / some / none plotted)."""
+        """The experiments' own rows: how many movies they hold, their tick (all /
+        some / none plotted)."""
         cmap = self._current_colour_map() if self.mode() != "runs" else {}
-        self._busy = True
+        from . import theme as TH
+        dim = QBrush(QColor(TH.current().muted))
+        was, self._busy = self._busy, True
         try:
             for g, it in self._gfolders.items():
-                ms = [q for q in self._paths if (self._groups.get(q, "").strip() or "") == g]
+                ms = self.group_members(g)
                 on = [q for q in ms if self._is_on(q)]
-                # dishes: a movie with several analyses is one dish
-                dish = {id(self.folder_of(q)) if self.folder_of(q) is not None else q for q in ms}
-                dish_on = {id(self.folder_of(q)) if self.folder_of(q) is not None else q
-                           for q in on}
-                it.setText(COL_VER, f"{len(dish_on)} of {len(dish)} dishes plotted")
-                it.setCheckState(COL_USE, Qt.Checked if on and len(dish_on) == len(dish)
+                it.setText(COL_VER, f"{len(on)} of {len(ms)} movies plotted")
+                it.setText(COL_LINE, f"{len(ms)} movie{'' if len(ms) == 1 else 's'}"
+                           + (f", {len(on)} ticked" if on else ""))
+                it.setForeground(COL_LINE, dim)
+                it.setCheckState(COL_USE, Qt.Checked if on and len(on) == len(ms)
                                  else Qt.PartiallyChecked if on else Qt.Unchecked)
                 c = cmap.get(g) if on else None
                 it.setBackground(COL_COLOUR, QBrush(QColor(c)) if c else QBrush())
@@ -1761,9 +1982,11 @@ class CompareWindow(QDialog):
                 f.setBold(True)
                 it.setFont(COL_LABEL, f)
         finally:
-            self._busy = False
+            self._busy = was
 
     def _group_by_line(self) -> None:
+        """Every ticked movie in no experiment goes into one named after its cell
+        line (kept for older callers: 'One line per: cell line' does it in the graph)."""
         todo = []
         for p in self._paths:
             if self._is_on(p) and not self._groups.get(p):
@@ -1776,9 +1999,9 @@ class CompareWindow(QDialog):
         self.refresh()
 
     def set_groups(self, by_path: Dict[str, str], ask: bool = True) -> None:
-        """Put these runs (by path) into these groups ('' = no group); the list's
-        group folders follow."""
-        self._busy = True
+        """Put these runs (by path) into these experiments ('' = none); the list
+        follows."""
+        was, self._busy = self._busy, True
         try:
             for p, name in by_path.items():
                 if p in self._cells:
@@ -1786,7 +2009,7 @@ class CompareWindow(QDialog):
                     self._cells[p][COL_GROUP].setText(name.strip())
                     self._remember_group(p)
         finally:
-            self._busy = False
+            self._busy = was
         if hasattr(self, "_gfolders"):
             self._rebuild_tree()
         if ask:
@@ -1844,6 +2067,10 @@ class CompareWindow(QDialog):
         return tip
 
     def _rename_current(self) -> None:
+        it = self.tree.currentItem()
+        if it is not None and it.data(0, GROUP_ROLE):      # 4.2: an experiment
+            self._rename_group()
+            return
         p = self.current_run()
         if p is not None:
             self.tree.editItem(self._items[p], COL_LABEL)
@@ -1861,14 +2088,12 @@ class CompareWindow(QDialog):
         return sel[0] if len(sel) == 1 else None
 
     def _selection_changed(self) -> None:
-        one = self.current_run() is not None
-        for w in (self.btn_open, self.act_open_folder, self.act_outputs):
-            w.setEnabled(one)
+        """4.2: nothing to enable - the movie actions are on its right-click menu."""
 
     def _pick_run(self, path: Optional[str], what: str) -> Optional[str]:
         p = path or self.current_run()
         if not p or p not in self._cells:
-            QMessageBox.information(self, what, "Click a run in the list first.")
+            QMessageBox.information(self, what, "Click a movie in the list first.")
             return None
         return p
 
@@ -2009,80 +2234,73 @@ class CompareWindow(QDialog):
             dlg.exec()
         return dlg
 
-    # ----------------------------------------------------------- 1.1 menus
+    # ----------------------------------------------------------- 4.2 menus
+    def _fill_more_menu(self, m: QMenu) -> None:
+        """The single 'More ▾' menu: adding runs, finding moved ones, list
+        housekeeping, every saved file."""
+        m.clear()
+        m.addAction("Add a run file...", self._add_clicked).setToolTip(
+            "A PeterPiper ROI or session file (.npz) saved with tracking.")
+        m.addAction("Find my movies in a folder...", self._find_in_folder).setToolTip(
+            "Look through a folder (and its subfolders, e.g. the lab's shared drive) for your "
+            "tracked movies - also ones made on another computer - and add them to your list.")
+        m.addAction("My data is in...", self._my_data_is_in).setToolTip(
+            "Movies in your list that are not where they were saved (another computer, or a "
+            "moved data folder): point to the folder that holds them now - each is matched "
+            "exactly and the new place is remembered.")
+        m.addSeparator()
+        m.addAction("Untick all", lambda: self.set_checked([], wait=False))
+        m.addAction("Open all experiments", self.tree.expandAll)
+        m.addAction("Close all experiments", self.tree.collapseAll)
+        m.addSeparator()
+        m.addAction("Every saved file...", self._saved_files).setToolTip(
+            "Every file PeterPiper saved (exports, comparisons, batch runs), newest first - "
+            "click to open it or its folder.")
+
     def _fill_put_menu(self, m: QMenu) -> None:
+        """'Move to experiment ▸': every experiment, 'Not in an experiment', a new one."""
         m.clear()
         for g in self._all_groups():
             m.addAction(g, lambda g=g: self.put_selected_in(g))
-        if m.actions():
-            m.addSeparator()
-        m.addAction("New group...", lambda: (lambda n: n and self.put_selected_in(n))(
+        m.addAction(NO_GROUP, lambda: self.put_selected_in(""))
+        m.addSeparator()
+        m.addAction("New experiment...", lambda: (lambda n: n and self.put_selected_in(n))(
             self._new_group()))
 
-    def _fill_group_menu(self, m: QMenu) -> None:
-        """The Groups ▾ menu (made when it opens: the groups change)."""
-        m.clear()
-        m.addAction("New group...", self._new_group).setToolTip(
-            "Make an empty group folder, then drag runs into it.")
-        put = m.addMenu("Put selected runs in")
-        put.setToolTipsVisible(True)
-        self._fill_put_menu(put)
-        put.setEnabled(bool(self._selected_paths()))
-        a = m.addAction("Take selected runs out of their group", self._ungroup_selected)
-        a.setEnabled(bool(self._selected_paths()))
-        m.addSeparator()
-        g = self._panel_group()
-        a = m.addAction(f"Rename group '{g}'..." if g else "Rename group...", self._rename_group)
-        a.setEnabled(bool(g))
-        a.setToolTip("Click a group's folder first.")
-        a = m.addAction(f"Delete group '{g}'" if g else "Delete group", self._delete_group)
-        a.setEnabled(bool(g))
-        a.setToolTip("Its runs stay, in 'No group'.")
-        m.addSeparator()
-        m.addAction("Group by cell line", self._group_by_line).setToolTip(
-            "Every ticked run without a group goes into the group of its cell line (the Cell "
-            "line column: read from the name or chosen by you).")
+    def analyses_of(self, path: str) -> List[str]:
+        """4.2: every analysis of this run's movie, newest first."""
+        ps = [q for q in self._set_of.get(path, [path]) if q in self._cells]
+        return sorted(ps, key=lambda q: history.analysis_key(
+            dict(path=q, kind="", saved=self._saved_at.get(q, ""))), reverse=True)
 
-    def _fill_list_menu(self, m: QMenu) -> None:
-        """The List ▾ menu: list housekeeping and the columns shown."""
-        m.clear()
-        a = m.addAction("Remove selected runs from the list", self._remove_clicked)
-        a.setShortcuts(_delete_keys())
-        a.setEnabled(bool(self._selected_paths()))
-        m.addAction("Untick all", lambda: self.set_checked([]))
-        m.addSeparator()
-        m.addAction("Open all folders", self.tree.expandAll)
-        m.addAction("Close all folders", self.tree.collapseAll)
-        m.addSeparator()
-        self._fill_columns_menu(m.addMenu("Columns shown"))
+    def analysis_text(self, path: str) -> str:
+        """'1 Nov 2026 10:00 - Saved: my note' - one analysis in the menu."""
+        from .historydlg import when_text
+        saved = self._saved_at.get(path, "")
+        return " - ".join(t for t in ((when_text(saved) if saved else ""),
+                                      self.kind_text(path) or "Analysis") if t)
 
-    def _fill_columns_menu(self, m: QMenu) -> None:
-        hdr = self.tree.header()
-        for c, n in enumerate(HEADERS):
-            if c == COL_USE:
-                continue
-            a = m.addAction(TITLES.get(n) or n)
+    def _fill_older_menu(self, m: QMenu, path: str) -> None:
+        """'Use an older analysis ▸': this movie's analyses (date, kind, note), the
+        one used now ticked, the best one marked."""
+        m.clear()
+        m.setToolTipsVisible(True)
+        ps = self.analyses_of(path)
+        cur = self.current_analysis(path)
+        best = self.best_of(path)
+        for q in ps:
+            a = m.addAction(self.analysis_text(q) + ("   (best)" if q == best else ""),
+                            lambda q=q: self.use_analysis(q))
             a.setCheckable(True)
-            a.setChecked(not hdr.isSectionHidden(c))
-            a.toggled.connect(lambda on, c=c: self.set_column_shown(c, on))
+            a.setChecked(q == cur)
+            a.setToolTip(f"{plain_path(q)}" + (f"\nBy {self._who[q]}" if self._who.get(q)
+                                                 else ""))
+        m.setEnabled(len(ps) > 1)
 
-    def _header_menu(self, pos) -> None:
-        m = QMenu(self)
-        m.addSection("Columns shown")
-        self._fill_columns_menu(m)
-        m.exec(self.tree.header().mapToGlobal(pos))
-
-    def set_column_shown(self, col: int, on: bool) -> None:
-        """Show / hide a column of the list (remembered)."""
-        hdr = self.tree.header()
-        hdr.setSectionHidden(col, not on)
-        if on and self.tree.columnWidth(col) < 24:
-            self.tree.resizeColumnToContents(col)
-        self._save_table_state()
-
-    def _tree_menu(self, pos) -> None:
-        """Right-click on the list: what can be done with that run / group."""
-        it = self.tree.itemAt(pos)
+    def context_menu(self, it) -> QMenu:
+        """The right-click menu for this row (None: empty space). 4.2: a movie -
+        'Use an older analysis ▸', 'Open in analysis', 'Show in folder', rename,
+        colour, move, remove; an experiment - rename, colour, delete (empty only)."""
         m = QMenu(self)
         m.setToolTipsVisible(True)
         if it is not None and it.data(0, GROUP_ROLE) is None and it.data(0, FOLDER_ROLE) is None:
@@ -2092,29 +2310,63 @@ class CompareWindow(QDialog):
                     self.tree.clearSelection()
                     it.setSelected(True)
                 self.tree.setCurrentItem(it)
-                m.addAction("Open in analysis", lambda: self.open_in_analysis(p))
-                m.addAction("Open results folder", lambda: self.open_results_folder(p))
-                m.addAction("This run's output files...", lambda: self.show_output_files(p))
+                older = m.addMenu("Use an older analysis")
+                self._fill_older_menu(older, p)
+                older.menuAction().setToolTip(
+                    "This movie's other analyses (date, which save, your note). Nothing is "
+                    "ever deleted; the one you pick is used until you save a newer one."
+                    if len(self.analyses_of(p)) > 1 else
+                    "This movie has only one analysis.")
+                m.addAction("Open in analysis", lambda: self.open_in_analysis(p)).setToolTip(
+                    "Close this window and open the movie in the analysis window with this "
+                    "analysis loaded.")
+                m.addAction("Show in folder", lambda: self.open_results_folder(p)).setToolTip(
+                    "Open the folder with this movie's results (its exports, autosaves and "
+                    "saved runs).")
                 m.addSeparator()
-                m.addAction("Rename in the graph...", lambda: self.tree.editItem(it, COL_LABEL))
-                m.addAction("Colour...", lambda: self._cell_double(it, COL_COLOUR))
-        elif it is not None and it.data(0, GROUP_ROLE):
+                m.addAction("Rename in the graph...",
+                            lambda: self.tree.editItem(it, COL_LABEL))
+                m.addAction("Colour...", lambda: self._run_colour_dialog(p))
+                self._fill_put_menu(m.addMenu("Move to experiment"))
+                a = m.addAction("Remove from the list", self._remove_clicked)
+                a.setShortcuts(_delete_keys())
+                a.setToolTip("Only from this list - no file is deleted.")
+        elif it is not None and it.data(0, GROUP_ROLE) is not None:
             g = str(it.data(0, GROUP_ROLE))
             self.tree.setCurrentItem(it)
-            m.addAction(f"Rename group '{g}'...", self._rename_group)
-            m.addAction(f"Delete group '{g}'", self._delete_group)
-            m.addAction("Colour...", lambda: self._group_double(g, COL_COLOUR))
-        if self._selected_paths():
-            m.addSeparator()
-            self._fill_put_menu(m.addMenu("Put selected runs in"))
-            m.addAction("Take out of group", self._ungroup_selected)
-            a = m.addAction("Remove from list", self._remove_clicked)
-            a.setShortcuts(_delete_keys())
-        m.addSeparator()
-        m.addAction("Untick all", lambda: self.set_checked([]))
-        m.addAction("Open all folders", self.tree.expandAll)
-        m.addAction("Close all folders", self.tree.collapseAll)
-        m.exec(self.tree.viewport().mapToGlobal(pos))
+            if g:
+                m.addAction(f"Rename '{g}'...", self._rename_group)
+                m.addAction("Colour...", lambda: self._group_colour_dialog(g))
+                a = m.addAction(f"Delete '{g}'", self._delete_group)
+                empty = not self.group_members(g)
+                a.setEnabled(empty)
+                a.setToolTip("Deletes the empty experiment." if empty else
+                              "Move its movies out first (drag them onto another experiment).")
+            m.addAction("New experiment...", self._new_group)
+        else:
+            m.addAction("New experiment...", self._new_group)
+            m.addAction("Untick all", lambda: self.set_checked([], wait=False))
+        return m
+
+    def _tree_menu(self, pos) -> None:
+        """Right-click on the list."""
+        self.context_menu(self.tree.itemAt(pos)).exec(self.tree.viewport().mapToGlobal(pos))
+
+    def _run_colour_dialog(self, p: str) -> None:
+        key = self._group_of(p) if self.mode() != "runs" else None
+        cur = self._current_colour_map().get(key or p, "#000000")
+        c = QColorDialog.getColor(QColor(cur), self,
+                                  f"Colour of {'experiment ' + key if key else 'this movie'}")
+        if c.isValid():
+            if key:
+                self.set_group_colour(key, c.name().upper())
+            else:
+                self.set_colour(p, c.name().upper())
+
+    def set_column_shown(self, col: int, on: bool) -> None:
+        """Show / hide a column of the list (4.2: developer use only - not remembered)."""
+        self.tree.header().setSectionHidden(col, not on)
+
 
     def _cap_combos(self) -> None:
         """1.1: a long entry (a long channel name ...) never makes the settings wider
@@ -2139,7 +2391,9 @@ class CompareWindow(QDialog):
         if sc is None:
             return
         w = sc.widget()
-        mw = max(420, w.minimumSizeHint().width() + 4)
+        # 4.2: only the averages page needs the left side as wide as its settings box
+        avg = getattr(self, "tabs", None) is None or self.tabs.currentIndex() == 1
+        mw = max(420, w.minimumSizeHint().width() + 4) if avg else 420
         if self.vsplit.minimumWidth() != mw:
             self.vsplit.setMinimumWidth(mw)
         width = max(sc.viewport().width(), mw - 4)
@@ -2173,11 +2427,11 @@ class CompareWindow(QDialog):
     def _item_changed(self, item, col: int) -> None:
         if self._busy:
             return
-        if item.data(0, GROUP_ROLE) is not None:      # a group folder: all its dishes
+        if item.data(0, GROUP_ROLE) is not None:      # an experiment: all its movies
             if col == COL_USE:
                 self._group_ticked(item)
             return
-        if item.data(0, FOLDER_ROLE):                 # a movie folder: tick its analysis
+        if item.data(0, FOLDER_ROLE):                 # (4.2: no movie folders are made)
             if col == COL_USE:
                 self._folder_ticked(item)
             return
@@ -2193,107 +2447,171 @@ class CompareWindow(QDialog):
             self._mark_duplicates()
             self.refresh()
         elif col == COL_USE:
-            if item.checkState(COL_USE) == Qt.Checked:
-                self._one_per_movie(p)
             if item.checkState(COL_USE) == Qt.Checked and p not in self._runs:
-                try:
-                    run = self._preloaded.pop(p, None)      # V2.9: read in the background
-                    if isinstance(run, Exception):
-                        raise run
-                    if run is None:
-                        run = C.load_run(p)
-                except ValueError as e:
-                    QMessageBox.warning(self, "Compare runs", str(e))
-                    self._busy = True
-                    item.setCheckState(COL_USE, Qt.Unchecked)
-                    self._busy = False
-                    return
-                run.label = self._labels[p]
-                self._runs[p] = run
-                its = self._cells[p]                  # items, not rows: rows may re-sort
-                self._busy = True
-                try:
-                    its[COL_INT].setText(run.interval_text())
-                    its[COL_INT].setData(SORT_ROLE, float(run.seconds_per_frame)
-                                         if run.seconds_per_frame > 0 else None)
-                    its[COL_BASE].setText(f"T{run.baseline}")
-                    its[COL_BASE].setData(SORT_ROLE, float(run.baseline))
-                    its[COL_CELLS].setText(
-                        ", ".join(f"{C.COMP_LABELS.get(c, c)} {len(run.included[c])} included"
-                                  for c in run.comps()))
-                    its[COL_CELLS].setData(SORT_ROLE, float(max(
-                        [len(run.included[c]) for c in run.comps()] or [0])))
-                finally:
-                    self._busy = False
+                self._start_load(p)                   # 4.2: in the background
+            self._show_cells(p)
             if self._bulk:                            # V2.9: once, when all are ticked
                 self._bulk_dirty = True
                 return
+            self._after_ticks()
+
+    def _after_ticks(self) -> None:
+        """The ticks changed: the graph panel and the averages follow (what is loaded)."""
+        self._light = True
+        try:
             self._recompute()
-            self._save_view_prefs()
+        finally:
+            self._light = False
+        self._set_loading()
+        self._save_view_prefs()
+
+    # ............................................ 4.2: loading in the background
+    def _start_load(self, p: str) -> None:
+        """Read run p in a background job (never on the UI thread). A run read
+        before (this window, or compare.load_run_cached's memory) is used at once;
+        the job then only checks its file is unchanged."""
+        if p in self._runs or p in self._pending or p not in self._cells:
+            return
+        run = self._preloaded.pop(p, None)            # V2.9: read already (Add run file)
+        if isinstance(run, Exception):
+            self._load_failed(p, run)
+            return
+        check = False
+        if run is None:
+            run = C.peek_run(p)                       # 4.2: in memory - no file touched
+            check = run is not None                   # (its file is checked in the background)
+        if run is not None:                           # (the caller redraws)
+            self._use_run(p, run, getattr(run, "_rd42", None), apply=False)
+            if not check:
+                return
+        self._load_errors.pop(p, None)
+        if self._closing:                             # shown again after closing
+            self._pool = ThreadPoolExecutor(max_workers=2, thread_name_prefix="compare-load")
+            self._closing = False
+        sig = self._loaded_sig
+
+        def job(path=p):
+            try:
+                r = C.load_run_cached(path)
+                rd = getattr(r, "_rd42", None)
+                if rd is None or rd.meas is not r.meas:
+                    from .. import graphbuilder as GB
+                    rd = GB.RunData.from_run(r)
+                    rd.meas = r.meas
+                    r._rd42 = rd                       # made once per loaded run
+                res = (r, rd)
+            except Exception as e:                     # noqa: BLE001 (shown on its row)
+                res = e
+            try:
+                sig.done.emit(path, res)
+            except RuntimeError:                       # the window is gone
+                pass
+        fu = self._pool.submit(job)
+        (self._checking if check else self._pending)[p] = fu
+
+    def _on_loaded(self, p: str, res) -> None:
+        """A background load finished (UI thread): keep it; the list and the graph
+        are updated a moment later (several finishing together: once). A check of
+        a run shown from memory: replaced only if its file changed."""
+        checked = self._checking.pop(p, None) is not None and p not in self._pending
+        self._pending.pop(p, None)
+        if p not in self._cells:
+            return
+        if isinstance(res, Exception):
+            if not checked:
+                self._load_failed(p, res)
+        else:
+            run, rd = res
+            if self._runs.get(p) is run:
+                if checked:
+                    return                             # unchanged: nothing to do
+            else:
+                self._use_run(p, run, rd, apply=False)
+        self._apply_timer.start()
+
+    def _use_run(self, p: str, run, rd=None, apply: bool = True) -> None:
+        run.label = self._labels.get(p, run.label)
+        self._runs[p] = run
+        self._load_errors.pop(p, None)
+        if rd is not None and rd.meas is run.meas:
+            self._rd[p] = rd
+        self._show_cells(p)
+        if apply and not self._bulk:
+            self._after_ticks()
+        elif apply:
+            self._bulk_dirty = True
+
+    def _load_failed(self, p: str, e: Exception) -> None:
+        """A run that cannot be read: unticked, 'can't read' on its row (the reason
+        in its hover) - never a box popping up from a background job."""
+        self._load_errors[p] = error_text(e) if not isinstance(e, ValueError) else str(e)
+        was, self._busy = self._busy, True
+        try:
+            if p in self._cells:
+                self._use(p).setCheckState(Qt.Unchecked)
+        finally:
+            self._busy = was
+        self._show_cells(p)
+
+    def _apply_loaded(self) -> None:
+        """Put the runs loaded so far into the graph panel and the averages."""
+        if self._bulk:
+            self._bulk_dirty = True
+            return
+        self._after_ticks()
+        if not self._loading_count():
+            self._apply_wanted_view()
+
+    def _loading_count(self) -> int:
+        """Ticked movies still loading."""
+        return sum(1 for p in self._pending if self._is_on(p))
+
+    def _set_loading(self) -> None:
+        n = self._loading_count()
+        b = getattr(self, "builder", None)
+        if b is not None and hasattr(b, "set_loading"):
+            b.set_loading(n)
+        for p in list(self._pending):
+            self._show_cells(p)
+
+    def loading(self) -> List[str]:
+        """4.2: the ticked runs still loading."""
+        return [p for p in self._pending if self._is_on(p)]
+
+    def wait_loaded(self, timeout: float = 120.0) -> bool:
+        """4.2: wait (the window keeps working) until every ticked run is loaded
+        and shown; False on timeout. For scripts and tests - the window itself
+        never waits."""
+        from PySide6.QtWidgets import QApplication
+        t0 = time.perf_counter()
+        while self._pending and time.perf_counter() - t0 < timeout:
+            QApplication.processEvents()
+            time.sleep(0.003)
+        QApplication.processEvents()
+        if self._apply_timer.isActive():
+            self._apply_timer.stop()
+            self._apply_loaded()
+        return not self._pending
 
     def _one_per_movie(self, p: str) -> None:
-        """Groups modes: ticking an analysis of a movie unticks the movie's other
-        analyses (one dish must not be counted twice). 'Each run' may show
-        several analyses of one movie side by side (to compare the analyses;
-        the red note says so)."""
-        par = self.folder_of(p)
-        if par is None:
-            return
-        self._busy = True
-        try:
-            if self.mode() == "runs":
-                par.setCheckState(COL_USE, Qt.Checked)
-                return
-            for j in range(par.childCount()):
-                q = str(par.child(j).data(0, PATH_ROLE) or "")
-                if q and q != p and self._is_on(q):
-                    self._use(q).setCheckState(Qt.Unchecked)
-            par.setCheckState(COL_USE, Qt.Checked)
-        finally:
-            self._busy = False
+        """4.2: one row per movie - nothing to untick (kept for older callers)."""
 
     def _group_ticked(self, gf) -> None:
-        """A group folder's tick: on = every dish of the group (the newest analysis
-        of a movie with several), off = none."""
+        """An experiment's tick: on = every movie in it, off = none (they load in the
+        background)."""
         on = gf.checkState(COL_USE) != Qt.Unchecked
-        kids = []
-        for j in range(gf.childCount()):
-            it = gf.child(j)
-            if it.data(0, FOLDER_ROLE) is not None:
-                kids += [str(it.child(k).data(0, PATH_ROLE)) for k in range(it.childCount())]
-            else:
-                kids.append(str(it.data(0, PATH_ROLE)))
+        kids = [str(gf.child(j).data(0, PATH_ROLE)) for j in range(gf.childCount())
+                if gf.child(j).data(0, PATH_ROLE)]
         with self._ticking(kids if on else []):
-            for j in range(gf.childCount()):
-                it = gf.child(j)
-                if it.data(0, FOLDER_ROLE) is not None:
-                    it.setCheckState(COL_USE, Qt.Checked if on else Qt.Unchecked)
-                else:
-                    self._use(str(it.data(0, PATH_ROLE))).setCheckState(
-                        Qt.Checked if on else Qt.Unchecked)
+            for q in kids:
+                if q in self._cells:
+                    self._use(q).setCheckState(Qt.Checked if on else Qt.Unchecked)
 
     def _ticking(self, load: Sequence[str]):
-        """V2.9: tick many runs at once - the ones not read yet are read in the
-        background first (a bar), and the lists / graph are redone once at the end
-        instead of after every run."""
+        """V2.9: tick many runs at once - the lists / graph are redone once at the end
+        instead of after every run. 4.2: the runs load in the background (nothing
+        waits here)."""
         from contextlib import contextmanager
-        need = [p for p in load if p in self._cells and p not in self._runs
-                and p not in self._preloaded]
-
-        def read(progress):
-            got = {}
-            for i, p in enumerate(need):
-                progress(i / max(1, len(need)), f"Reading {self._labels.get(p, Path(p).stem)}",
-                         detail=W.count_detail(i + 1, len(need), "run", p))
-                try:
-                    got[p] = C.load_run(p)
-                except ValueError as e:
-                    got[p] = e
-            return got
-        if need:
-            self._preloaded.update(W.run_with_progress(self, f"Loading {len(need)} run"
-                                                             f"{'' if len(need) == 1 else 's'}",
-                                                       read))
 
         @contextmanager
         def bulk():
@@ -2304,13 +2622,12 @@ class CompareWindow(QDialog):
                 self._bulk -= 1
                 if not self._bulk and self._bulk_dirty:
                     self._bulk_dirty = False
-                    self._recompute()
-                    self._save_view_prefs()
+                    self._after_ticks()
         return bulk()
 
     def _folder_ticked(self, folder) -> None:
-        """A movie folder's tick: on = its newest analysis (or the one already
-        ticked), off = none of its analyses."""
+        """(before 4.2) A movie folder's tick: on = its newest analysis (or the one
+        already ticked), off = none of its analyses."""
         kids = [str(folder.child(j).data(0, PATH_ROLE)) for j in range(folder.childCount())]
         if folder.checkState(COL_USE) == Qt.Checked:
             if not any(self._is_on(q) for q in kids) and kids:
@@ -2321,13 +2638,84 @@ class CompareWindow(QDialog):
                 if self._is_on(q):
                     self._use(q).setCheckState(Qt.Unchecked)
 
-    def set_checked(self, paths: Sequence[str]) -> None:
-        """Tick exactly these runs (tests and 'open with these')."""
-        want = {self._norm(p) for p in paths}
-        with self._ticking([p for p in self._paths if self._norm(p) in want]):
-            for p in self._paths:
-                self._use(p).setCheckState(Qt.Checked if self._norm(p) in want
-                                           else Qt.Unchecked)
+    def set_checked(self, paths: Sequence[str], wait: bool = True) -> None:
+        """Tick exactly these runs (tests and 'open with these'): a run that is an
+        older analysis of a movie becomes the analysis its movie shows (this
+        session). wait: until they are loaded (the window keeps working)."""
+        want = set()
+        for p in paths:
+            row = self._row_of(p)
+            if row is not None:
+                want.add(row)
+        for p in want:
+            if self.current_analysis(p) != p:
+                self.use_analysis(p, remember=False)
+        shown = self._paths
+        with self._ticking([p for p in shown if p in want]):
+            for p in shown:
+                self._use(p).setCheckState(Qt.Checked if p in want else Qt.Unchecked)
+        if wait:
+            self.wait_loaded()
+
+    # ............................................. 4.2: one row per movie
+    def best_of(self, path: str) -> str:
+        """The best analysis of this run's movie (history.best_analysis)."""
+        ps = [q for q in self._set_of.get(path, [path]) if q in self._cells] or [path]
+        return history.best_analysis([dict(path=q, kind=self._kind.get(q, ""),
+                                           saved=self._saved_at.get(q, "")) for q in ps]) or path
+
+    def _pin_key(self, path: str) -> str:
+        return f"path:{self._norm(path)}"
+
+    def current_analysis(self, path: str) -> str:
+        """The analysis this run's movie shows: one picked with 'Use an older
+        analysis' (until a newer analysis of the movie is saved), else the best."""
+        ps = [q for q in self._set_of.get(path, [path]) if q in self._cells] or [path]
+        newest = max((self._saved_at.get(q, "") for q in ps), default="")
+        for q in ps:
+            pin = self._pins.get(self._pin_key(q))
+            if pin is not None and str(pin.get("newest") or "") >= newest:
+                return q
+        return self.best_of(path)
+
+    def use_analysis(self, path: str, remember: bool = True) -> None:
+        """4.2 'Use an older analysis': the movie shows (and plots, if ticked) this
+        analysis; remembered (remember=True) until a newer analysis is saved."""
+        if path not in self._cells:
+            return
+        ps = [q for q in self._set_of.get(path, [path]) if q in self._cells] or [path]
+        cur = self.current_analysis(path)
+        for q in ps:
+            self._pins.pop(self._pin_key(q), None)
+        if path != self.best_of(path):
+            self._pins[self._pin_key(path)] = dict(
+                newest=max((self._saved_at.get(q, "") for q in ps), default=""),
+                remember=bool(remember))
+        update_prefs(analysis_pins={k: v for k, v in self._pins.items()
+                                    if v.get("remember", True)})
+        if cur == path:
+            return
+        was_on = self._is_on(cur)
+        was, self._busy = self._busy, True
+        try:
+            for q in ps:
+                if q != path and self._is_on(q):
+                    self._use(q).setCheckState(Qt.Unchecked)
+            if was_on:
+                self._use(path).setCheckState(Qt.Checked)
+        finally:
+            self._busy = was
+        sel = cur in self._selected_paths()
+        self._rebuild_tree()
+        if sel and path in self._items:
+            self.tree.setCurrentItem(self._items[path])
+        if was_on and path not in self._runs:
+            self._start_load(path)
+        self._show_cells(path)
+        if self._bulk:
+            self._bulk_dirty = True
+        else:
+            self._after_ticks()
 
     def chosen(self) -> List[C.Run]:
         return [self._runs[p] for p in self._paths if self._is_on(p) and p in self._runs]
@@ -2442,9 +2830,14 @@ class CompareWindow(QDialog):
 
     def set_cell_line(self, path: str, name: str) -> None:
         """This run's cell line (as if chosen in the dropdown): wins over the
-        name match, re-colours the run, remembered for its .nd2."""
+        name match, re-colours the run, remembered for its .nd2. 4.2: a property of
+        the MOVIE - every analysis of it gets it."""
         if path not in self._cells:
             return
+        for q in self._set_of.get(path, [path]):
+            if q in self._cells:
+                self._line_override[q] = name
+                self._saved_lines[self.run_key(q)] = name
         self._line_override[path] = name
         self._saved_lines[self.run_key(path)] = name
         update_prefs(cell_lines=self._merged_lines())
@@ -2463,13 +2856,15 @@ class CompareWindow(QDialog):
 
     # ------------------------------------------------------ same .nd2
     def _mark_duplicates(self) -> None:
-        """'Same .nd2 as' column + orange cells for runs made from one .nd2."""
-        self._dups = C.same_nd2([self._ident[p] for p in self._paths if p in self._ident])
+        """Which runs are analyses of one .nd2 (compare.same_nd2) - 4.2: each such set
+        is ONE movie row (self._set_of); the hidden 'Version' column says which."""
+        self._dups = C.same_nd2([self._ident[p] for p in self._cells if p in self._ident])
         sets = self._sets_of(list(self._cells))
         # newest analysis first inside a set; sets ordered by their newest analysis
         for ps in sets:
             ps.sort(key=lambda q: self._saved_at.get(q, ""), reverse=True)
         sets.sort(key=lambda ps: self._saved_at.get(ps[0], ""), reverse=True)
+        self._set_of = {q: list(ps) for ps in sets for q in ps}    # 4.2: a movie's analyses
         self._dup_sets = [ps for ps in sets if len(ps) > 1]
         colour_of, ver_of, key_of = {}, {}, {}
         for k, ps in enumerate(self._dup_sets):
@@ -2481,8 +2876,7 @@ class CompareWindow(QDialog):
         for ps in sets:
             for q in ps:
                 key_of[q] = f"{self._saved_at.get(ps[0], '')}|{self._saved_at.get(q, '')}"
-        self._make_folders(self._dup_sets)
-        self._busy = True
+        was, self._busy = self._busy, True
         try:
             for p in list(self._cells):
                 its = self._cells[p]
@@ -2492,29 +2886,40 @@ class CompareWindow(QDialog):
                     f" of {len(next(ps for ps in self._dup_sets if p in ps))}" if v else ""))
                     if t) or "")
                 its[COL_VER].setData(SORT_ROLE, key_of.get(p, ""))
-                f = its[COL_LABEL].font()
-                f.setItalic(p in ver_of and not ver_of[p].startswith("newest"))
-                its[COL_LABEL].setFont(f)
                 twins = self._dups.get(p, [])
                 its[COL_VER].setToolTip(
-                    ("Another analysis of the same .nd2 movie (one dish) - in its folder: " +
+                    ("Another analysis of the same .nd2 movie (one dish): " +
                      "; ".join(f"{self._twin_text(q)} ({C.SAME_REASONS[w]})" for q, w in twins) +
-                     ". Tick one analysis per movie.") if twins else
+                     ". The movie is listed once.") if twins else
                     "The only analysis of this .nd2 in the list.")
                 col = colour_of.get(p)
                 for c in (COL_FILE, COL_VER):
                     its[c].setBackground(QBrush(QColor(col)) if col else QBrush())
                     its[c].setForeground(QBrush(QColor("#000000")) if col else QBrush())
         finally:
-            self._busy = False
+            self._busy = was
+        self._make_folders(self._dup_sets)
 
     def _make_folders(self, sets: List[List[str]]) -> None:
-        """V2.8: the list as folders - one per group (in the order the groups were
-        made; 'No group' last), its runs in it; a .nd2 with more than one analysis
-        in the list is a movie sub-folder of its analyses (newest first). Rows keep
-        their tick, name and group; their Cell line dropdowns are made again."""
+        """V2.8: the list as folders - one per group. 4.2: one per experiment (in the
+        order they were made; 'Not in an experiment' last), ONE row per movie in it
+        (its current analysis; the others are reached by right-click). Rows keep
+        their tick, name and experiment; their Cell line dropdowns are made again."""
         self._dup_sets_all = [ps for ps in sets if len(ps) > 1]
         self._rebuild_tree()
+
+    def _movies(self) -> List[List[str]]:
+        """Every movie as the list of its analyses (in the list)."""
+        out, seen = [], set()
+        for p in self._items:
+            if p in seen:
+                continue
+            ps = [q for q in self._set_of.get(p, [p]) if q in self._items] or [p]
+            if p not in ps:
+                ps = [p]
+            seen.update(ps)
+            out.append(ps)
+        return out
 
     def _rebuild_tree(self) -> None:
         if not hasattr(self, "_gfolders"):
@@ -2522,7 +2927,8 @@ class CompareWindow(QDialog):
         was_open = {g: it.isExpanded() for g, it in self._gfolders.items()}
         was = self.tree.isSortingEnabled()
         self.tree.setSortingEnabled(False)
-        self._busy = True
+        busy0, self._busy = self._busy, True
+        load = []
         try:
             for i in reversed(range(self.tree.topLevelItemCount())):    # take everything out
                 top = self.tree.takeTopLevelItem(i)
@@ -2532,14 +2938,28 @@ class CompareWindow(QDialog):
                     for j in reversed(range(it.childCount())):
                         stack.append(it.takeChild(j))
             self._folders, self._gfolders = {}, {}
-            order = [g for g in self._all_groups()] + [""]
-            set_of = {}
-            for ps in getattr(self, "_dup_sets_all", []):
+            self._combos = {}                     # Qt deleted the dropdowns with their rows
+            # 4.2: one row per movie - its current analysis; a tick on another analysis
+            # of the movie moves to it (one dish is never plotted twice)
+            shown = []
+            for ps in self._movies():
+                cur = self.current_analysis(ps[0])
+                if cur not in ps:
+                    cur = ps[0]
+                ticked = any(self._is_on(q) for q in ps)
                 for q in ps:
-                    set_of[q] = ps
+                    if q != cur and self._is_on(q):
+                        self._use(q).setCheckState(Qt.Unchecked)
+                if ticked and not self._is_on(cur):
+                    self._use(cur).setCheckState(Qt.Checked)
+                if ticked and cur not in self._runs:
+                    load.append(cur)
+                shown.append(cur)
+            self._shown = shown
+            order = [g for g in self._all_groups()] + [""]
             for gi, g in enumerate(order):
-                runs = [q for q in self._items if (self._groups.get(q, "").strip() or "") == g]
-                if not runs and not g:
+                movies = [q for q in shown if (self._groups.get(q, "").strip() or "") == g]
+                if not movies and not g:
                     continue
                 gf = _RunItem()
                 gf.setData(0, GROUP_ROLE, g)
@@ -2548,56 +2968,27 @@ class CompareWindow(QDialog):
                             Qt.ItemIsDropEnabled)
                 gf.setCheckState(COL_USE, Qt.Unchecked)
                 gf.setText(COL_LABEL, (g or NO_GROUP))
-                gf.setToolTip(COL_LABEL, "A group of replicate dishes (one condition). Tick it to "
-                              "plot all its dishes; drag runs here to add them; double-click to "
-                              "rename it." if g else "Runs not in a group yet - drag them onto "
-                              "a group, or select them and use 'Put selected runs in'.")
-                gf.setToolTip(COL_COLOUR, "The group's colour - double-click to change it.")
+                gf.setToolTip(COL_LABEL, tip_html(
+                    "Your movies from one day or run. Tick it to plot all its movies; drag "
+                    "movies here to add them; double-click to rename it; right-click for more."
+                    if g else "Movies not in an experiment yet - drag them onto an experiment "
+                    "(or make one with 'New experiment').", title=g or NO_GROUP))
+                gf.setToolTip(COL_USE, "Tick to plot every movie of this experiment.")
                 self.tree.addTopLevelItem(gf)
                 self._gfolders[g] = gf
-                done = set()
-                for q in sorted(runs, key=lambda x: self._labels.get(x, "").lower()):
-                    if q in done:
-                        continue
-                    ps = [x for x in set_of.get(q, [q]) if x in runs]
-                    if len(ps) > 1:
-                        ps.sort(key=lambda x: self._saved_at.get(x, ""), reverse=True)
-                        key = ps[-1]
-                        fo = _RunItem()
-                        fo.setData(0, FOLDER_ROLE, key)
-                        fo.setFlags(Qt.ItemIsEnabled | Qt.ItemIsSelectable |
-                                    Qt.ItemIsUserCheckable | Qt.ItemIsDragEnabled)
-                        f = fo.font(COL_LABEL)
-                        f.setBold(True)
-                        fo.setFont(COL_LABEL, f)
-                        nd2 = self._nd2.get(ps[0], "")
-                        fo.setText(COL_LABEL, f"▸ {Path(nd2).stem or nd2} - {len(ps)} analyses")
-                        fo.setText(COL_VER, f"{len(ps)} analyses")
-                        fo.setText(COL_FILE, nd2)
-                        fo.setText(COL_SAVED, self._cells[ps[0]][COL_SAVED].text())
-                        fo.setData(COL_SAVED, SORT_ROLE, self._saved_at.get(ps[0], ""))
-                        fo.setToolTip(COL_LABEL, "One .nd2 movie (one dish) analysed more than "
-                                      "once. Tick the analysis to plot - one per movie in the "
-                                      "Groups modes.")
-                        fo.setCheckState(COL_USE, Qt.Checked if any(self._is_on(x) for x in ps)
-                                         else Qt.Unchecked)
-                        for x in ps:
-                            fo.addChild(self._items[x])
-                            done.add(x)
-                        gf.addChild(fo)
-                        fo.setExpanded(True)
-                        self._folders[key] = fo
-                    else:
-                        gf.addChild(self._items[q])
-                        done.add(q)
+                for q in sorted(movies, key=lambda x: _natural(self._labels.get(x, ""))):
+                    gf.addChild(self._items[q])
                 gf.setExpanded(was_open.get(g, True))
         finally:
-            self._busy = False
+            self._busy = busy0
             self.tree.setSortingEnabled(was)
-        for q in list(self._items):
+        for q in self._shown:
             self._attach_combo(q)
             self._show_line(q)
+            self._show_cells(q)                   # its hover: the analyses, the experiment
         self._refresh_groups_panel()
+        for q in load:                            # ticks moved onto a movie's analysis
+            self._start_load(q)
 
     def duplicate_sets(self) -> List[List[str]]:
         """Ticked runs that are analyses of one .nd2: [[path, path, ...], ...]."""
@@ -3220,6 +3611,13 @@ class CompareWindow(QDialog):
     def refresh(self) -> None:
         if getattr(self, "tabs", None) is not None and self.tabs.currentIndex() == 0:
             self._update_builder()
+            if self._light:
+                # 4.2: runs arriving while the graph panel is shown - the averages page
+                # is drawn when it is opened (not after every run)
+                self._paint_rows()
+                self._avg_dirty = True
+                return
+        self._avg_dirty = False
         self.plot.clear()
         self.legend.clear()
         self._clear_right()
@@ -3324,7 +3722,16 @@ class CompareWindow(QDialog):
         return "average" if self.tabs.currentIndex() == 1 else "graphs"
 
     def _page_changed(self, i: int) -> None:
+        last = getattr(self, "_last_page", None)
+        if last and self.isVisible():           # 4.2: the page left keeps its left width
+            sp = self._table_prefs.get("splits42")
+            sp = dict(sp) if isinstance(sp, dict) else {}
+            sp[last] = list(self.hsplit.sizes())
+            self._table_prefs["splits42"] = sp
+        self._last_page = "average" if i == 1 else "graphs"
         self._settings_scroll.setVisible(i == 1)
+        self._fit_settings()
+        self._apply_split(self.page())        # 4.2: each page its own left width
         if i == 0:
             self._update_builder()
         else:
@@ -3334,14 +3741,19 @@ class CompareWindow(QDialog):
 
     def builder_runs(self) -> list:
         """The ticked runs as graphbuilder.RunData (cached by path; names, conditions
-        (cell line) and groups as the list shows them now)."""
+        (cell line) and groups as the list shows them now). 4.2: for 'One line per':
+        name = the movie, group = its experiment (a movie in none: itself, as on the
+        averages page), condition = its cell line ('' = not known). Made in the
+        background job when the run loads."""
         from .. import graphbuilder as GB
         out = []
         for r in self.chosen():
             rd = self._rd.get(r.path)
             if rd is None or rd.meas is not r.meas:
-                rd = GB.RunData.from_run(r)
-                rd.meas = r.meas
+                rd = getattr(r, "_rd42", None)
+                if rd is None or rd.meas is not r.meas:
+                    rd = GB.RunData.from_run(r)
+                    rd.meas = r.meas
                 self._rd[r.path] = rd
             rd.name = self._labels.get(r.path) or r.label
             line = self.cell_line_of(r.path)[0]
@@ -3374,6 +3786,8 @@ class CompareWindow(QDialog):
             return
         rds = self.builder_runs()
         self.builder.set_run_colours(self._builder_colours(rds))
+        if hasattr(self.builder, "set_loading"):          # 4.2 graph panel
+            self.builder.set_loading(self._loading_count())
         self.builder.set_runs(rds)
 
     def _builder_cell(self, key: str, k: int) -> None:
@@ -3389,9 +3803,12 @@ class CompareWindow(QDialog):
     def _restore_builder(self) -> None:
         from .. import graphbuilder as GB
         prefs = load_prefs()
-        sp = GB.GraphSpec.from_dict(prefs.get("builder_spec"))
-        if sp is not None:
-            self.builder.set_spec(sp, record=False)
+        try:                                       # 4.2: an odd remembered graph: the default
+            sp = GB.GraphSpec.from_dict(prefs.get("builder_spec"))
+            if sp is not None:
+                self.builder.set_spec(sp, record=False)
+        except Exception:                                          # noqa: BLE001
+            pass
         self.builder.spec_changed.connect(
             lambda s: update_prefs(builder_spec=s.to_dict()) if not self._restoring else None)
         self._restoring = True

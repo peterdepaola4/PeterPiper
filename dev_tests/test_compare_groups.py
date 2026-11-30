@@ -26,12 +26,13 @@ F) V2.5 Cell line dropdown: 'Unknown' + every known line; a chosen line wins
    over the file name and re-colours the run; a typed new name: colour asked
    once, its runs get shades of it; 'Group by cell line' uses the choice; a new
    window remembers it (by .nd2 fingerprint, else run file path).
-G) Sorting by a column title (numbers, natural names, dates), moving / resizing
-   columns: rows keep their run (tick, group, colour, dropdown); order, sort and
-   widths come back in a new window.
+G) 4.2: no sorting / moving of columns - movies in natural name order inside each
+   experiment; rows keep their run (tick, group, colour, dropdown); an old remembered
+   layout (order, sort, widths) loads without errors.
 H) The same .nd2 twice (fingerprint / path / name + size; different fingerprints
-   never): 'Same .nd2 as' + orange, the red warning for ticked twins, Save...
-   asks first ('No' saves nothing, 'Yes' saves, no twins: not asked).
+   never). 4.2: such analyses are ONE row (the others behind 'Use an older
+   analysis'); picking another replaces it - two are never ticked, so no warning and
+   Save never has to ask.
 Exit code 0 = every check passed.
 """
 from __future__ import annotations
@@ -423,17 +424,21 @@ def part_f():
         q3 = add(cw, "mystery dish3", {})
         q5 = add(cw, "U2OS dish2 again", dict(fingerprint=dict(quick="f2", size=2000)))
         ready(cw)
+        # 4.2: q2 and q5 are one movie (one row - the dropdown of the analysis shown)
         ok("F new window: chosen cell lines remembered (also for another analysis of that "
            ".nd2)", [cw.cell_line_of(p)[0] for p in (q1, q2, q3, q5)] ==
-           ["U2OS", "IHH", "MyLine", "IHH"] and cw._combos[q2].currentText() == "IHH" and
+           ["U2OS", "IHH", "MyLine", "IHH"] and
+           cw._combos[cw.current_analysis(q2)].currentText() == "IHH" and
            cw._combos[q3].currentText() == "MyLine" and cw.cell_line_of(q2)[2],
            [cw.cell_line_of(p)[0] for p in (q1, q2, q3, q5)])
         ok("F ... and the typed name is in every dropdown",
            cw._combos[q1].findText("MyLine") >= 0)
-        cw._combos[q2].setCurrentIndex(0)
-        cw._combos[q2].textActivated.emit("Unknown")
-        ok("F 'Unknown' chosen on purpose: no cell line, remembered",
+        cw._combos[cw.current_analysis(q2)].setCurrentIndex(0)
+        cw._combos[cw.current_analysis(q2)].textActivated.emit("Unknown")
+        ok("F 'Unknown' chosen on purpose: no cell line, remembered (4.2: for the movie - "
+           "every analysis of it)",
            cw.cell_line_of(q2) == ("Unknown", None, True) and
+           cw.cell_line_of(q5) == ("Unknown", None, True) and
            comparewin.load_prefs()["cell_lines"]["fp:f2"] == "Unknown")
     finally:
         QColorDialog.getColor = orig_get
@@ -442,11 +447,12 @@ def part_f():
 
 
 def part_g():
-    """Sort by a column, move / resize columns: remembered; rows keep their state."""
+    """4.2 (changed on purpose): no sorting / moving of columns any more - the movies
+    are in natural name order inside each experiment; rows keep their run; an old
+    remembered table layout (order, sort, widths) loads without errors."""
     from PySide6.QtCore import Qt
     from peterpiper.gui import comparewin
-    from peterpiper.gui.comparewin import (COL_CELLS, COL_FILE, COL_GROUP, COL_LABEL, COL_LINE,
-                                       COL_SAVED, COL_USE, HEADERS, PATH_ROLE)
+    from peterpiper.gui.comparewin import COL_GROUP, COL_LINE, HEADERS, PATH_ROLE
     rows = [("dish 10", dict(n_cells=2, saved="2026-01-05T10:00:00")),
             ("dish 2", dict(n_cells=10, saved="2025-12-30T09:00:00")),
             ("dish 1", dict(n_cells=1, saved="2026-03-01T08:00:00"))]
@@ -460,7 +466,6 @@ def part_g():
         return [cw._labels[p] for p in cw._paths]
 
     def rows_whole(cw):
-        # V2.8: the list is a tree; every row's cells and dropdown belong to its run
         for p in cw._paths:
             it = cw._items[p]
             ps = {it.data(c, PATH_ROLE) for c in range(len(HEADERS))}
@@ -470,48 +475,33 @@ def part_g():
     cw = fake_window()
     try:
         ps = fill(cw)
-        cw.set_mode("runs")        # V2.8: sorted inside each group folder - sort before grouping
-        cw.tree.sortByColumn(COL_CELLS, Qt.AscendingOrder)
-        ok("G sort by Cells: numbers as numbers (1, 2, 10)",
-           labels(cw) == ["dish 1", "dish 10", "dish 2"], labels(cw))
-        cw.tree.sortByColumn(COL_LABEL, Qt.AscendingOrder)
-        ok("G sort by name: natural order (dish 1, dish 2, dish 10)",
+        ok("G movies in natural name order (dish 1, dish 2, dish 10)",
            labels(cw) == ["dish 1", "dish 2", "dish 10"], labels(cw))
-        cw.tree.sortByColumn(COL_SAVED, Qt.DescendingOrder)
-        ok("G sort by Saved (newest first): by date, not by text",
-           labels(cw) == ["dish 1", "dish 10", "dish 2"], labels(cw))
         cw.set_groups({ps["dish 2"]: "G2"}, ask=False)
-        r2 = cw._paths.index(ps["dish 2"])
-        ok("G rows keep their run: every cell, dropdown, group, tick and colour",
-           rows_whole(cw) and cw._cells[cw._paths[r2]][COL_GROUP].text() == "G2" and
+        ok("G rows keep their run: every cell, dropdown, experiment, tick and colour",
+           rows_whole(cw) and cw._cells[ps["dish 2"]][COL_GROUP].text() == "G2" and
            [r.path for r in cw.chosen()] == [ps["dish 10"]] and
            cw._use(ps["dish 10"]).checkState() == Qt.Checked
            and cw._cells[ps["dish 10"]][1].text() == " " and
            cw._cells[ps["dish 2"]][1].text() == "")
+        ok("G the experiment's movies first, then the movies in none",
+           labels(cw) == ["dish 2", "dish 1", "dish 10"], labels(cw))
         tick(cw, ps["dish 2"])
-        ok("G ticking after a sort ticks that run", {r.path for r in cw.chosen()} ==
+        ok("G ticking ticks that run", {r.path for r in cw.chosen()} ==
            {ps["dish 10"], ps["dish 2"]})
         hdr = cw.tree.header()
-        ok("G columns can be dragged", hdr.sectionsMovable() and cw.tree.isSortingEnabled())
-        hdr.moveSection(hdr.visualIndex(COL_SAVED), 0)
-        cw.tree.setColumnWidth(COL_FILE, 333)
+        ok("G the columns are fixed: not movable, no sorting by a title",
+           not hdr.sectionsMovable() and not cw.tree.isSortingEnabled())
         cw.close()
-        st = comparewin.load_prefs().get("table", {})
-        ok("G remembered: column order, sort, widths (by column title)",
-           st.get("order", [None])[0] == "Saved" and st.get("sort") == ["Saved", "desc"] and
-           st.get("widths", {}).get(".nd2 file") == 333, st)
+        comparewin.update_prefs(table={"order": ["Saved"] + [h for h in HEADERS if h != "Saved"],
+                                       "sort": ["Saved", "desc"],
+                                       "widths": {".nd2 file": 333, "Cell line": 170}})
         cw = fake_window()
         ps = fill(cw)
-        hdr = cw.tree.header()
-        ok("G new window: column order, width and sort come back",
-           hdr.visualIndex(COL_SAVED) == 0 and cw.tree.columnWidth(COL_FILE) == 333 and
-           hdr.sortIndicatorSection() == COL_SAVED and
-           hdr.sortIndicatorOrder() == Qt.DescendingOrder and
-           labels(cw) == ["dish 2", "dish 1", "dish 10"] and rows_whole(cw),   # G2's folder first
-           (hdr.visualIndex(COL_SAVED), cw.tree.columnWidth(COL_FILE), labels(cw)))
-        # back to the plain list order for the next part
-        hdr.moveSection(hdr.visualIndex(COL_SAVED), len(HEADERS) - 1)
-        hdr.setSortIndicator(-1, Qt.AscendingOrder)
+        ok("G an old remembered layout (order, sort, widths) loads; the list keeps its order; "
+           "the Cell line width comes back",
+           labels(cw) == ["dish 2", "dish 1", "dish 10"] and rows_whole(cw) and
+           cw.tree.columnWidth(COL_LINE) == 170, (labels(cw), cw.tree.columnWidth(COL_LINE)))
     finally:
         cw.close()
 
@@ -544,25 +534,29 @@ def part_h():
         ok("H same file name + size found", d.get(E, {}).get(F) == "name_size")
         ok("H different fingerprints are never the same .nd2 (same name and size)",
            G not in d.get(E, {}) and H not in d)
-        ok("H V2.8: one movie folder per .nd2 (with its colour); a single run has none",
-           cw.folder_of(A) is not None and cw.folder_of(A) is cw.folder_of(B) and
+        # 4.2 (changed on purpose): one ROW per movie - its other analyses are reached by
+        # right-click > Use an older analysis; two analyses of one movie are never ticked
+        ok("H 4.2: one row per .nd2 (its analyses behind it); a single run is its own row",
+           ((A in cw._paths) != (B in cw._paths)) and sorted(cw.analyses_of(A)) ==
+           sorted([A, B]) and H in cw._paths and cw.analyses_of(H) == [H] and
            cw._cells[A][COL_FILE].background().color().name().upper() == DUP_BG and
-           cw.folder_of(H) is None and
            cw._cells[H][COL_FILE].background().style() == Qt.NoBrush,
            cw._cells[A][comparewin.COL_VER].toolTip())
-        tick(cw, A)
-        tick(cw, H)
+        shown = cw.current_analysis(A)
+        other = B if shown == A else A
+        cw._use(shown).setCheckState(Qt.Checked)
+        cw._use(H).setCheckState(Qt.Checked)
+        cw.wait_loaded()
         ready(cw)
-        ok("H one run of the .nd2 ticked: no warning",
+        ok("H one analysis of the .nd2 ticked: no warning",
            cw.duplicate_warning() == "" and cw.lbl_dup.isHidden())
-        tick(cw, B)
-        cw.set_groups({A: "grp 1", B: "grp 2"}, ask=False)
+        cw.use_analysis(other)
         cw.set_mode("dishes")
-        w = cw.duplicate_warning()
-        ok("H two ticked runs of one .nd2: prominent warning",
-           "Runs 'movieA' and 'movieA_renamed' are analyses of the same .nd2 file" in w and
-           "count one dish twice" in w and "different groups" in w and
-           not cw.lbl_dup.isHidden() and "movieA_renamed" in cw.lbl_dup.text(), w)
+        ready(cw)                          # (fake runs: their measure is put in by hand)
+        ok("H the other analysis picked: it replaces the first (never both) - no warning",
+           cw._is_on(other) and not cw._is_on(shown) and cw.duplicate_warning() == "" and
+           cw.lbl_dup.isHidden() and len([r for r in cw.chosen()
+                                          if r.path in (A, B)]) == 1)
         asked, paths = [], []
         cw._ask_save_path = lambda folder, name: paths.append(name) or \
             str(OUT / "dup" / "dupsave.prism")
@@ -573,20 +567,12 @@ def part_h():
         orig_q = QMessageBox.question
         try:
             QMessageBox.question = staticmethod(lambda *a, **k: asked.append(a[2]) or
-                                                QMessageBox.No)
-            cw._save_clicked()
-            ok("H Save...: asks first; 'No' saves nothing",
-               len(asked) == 1 and "same .nd2 file" in asked[0] and not paths and
-               not (OUT / "dup").exists(), asked)
-            QMessageBox.question = staticmethod(lambda *a, **k: asked.append(a[2]) or
                                                 QMessageBox.Yes)
             (OUT / "dup").mkdir()
             cw._save_clicked()
-            ok("H ... 'Yes' saves", len(asked) == 2 and paths and
-               (OUT / "dup" / "dupsave.csv").exists())
-            tick(cw, B, False)
-            cw._save_clicked()
-            ok("H no twin ticked: saved without asking", len(asked) == 2 and len(paths) == 2)
+            ok("H no twin can be ticked: saved without asking",
+               not asked and len(paths) == 1 and (OUT / "dup" / "dupsave.csv").exists(),
+               asked)
         finally:
             QMessageBox.question = orig_q
     finally:

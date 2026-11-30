@@ -129,9 +129,12 @@ def metadata_problems(src, exp: Experiment) -> List[str]:
                    "stand-in) - every size and area depends on it.")
     if int(exp.n_timepoints or 0) > 1 and float(exp.seconds_per_frame or 0) <= 0:
         out.append("The frame interval was not found in the file - every time depends on it.")
-    gaps = exp.gaps_text()
-    if gaps:
-        out.append(f"The gaps between timepoints are uneven ({gaps}).")
+    # 4.1: time stamps a few seconds late (a drug added between timepoints) need no
+    # look - your interval is used everywhere; only a gap of more than twice the
+    # interval (e.g. an acquisition paused for an hour) asks you to check it
+    spf = float(exp.seconds_per_frame or 0)
+    if any(spf > 0 and float(s) > 2 * spf for _t, s in (exp.frame_gaps or [])):
+        out.append(exp.stamps_note())
     n_pos = int(getattr(src, "n_positions", 1) or 1)
     if n_pos > 1:
         out.append(f"The file holds {n_pos} stage positions - choose which one to analyse.")
@@ -590,8 +593,11 @@ class SetupDialog(QDialog):
         mp.addWidget(self.lbl_where)
         self.lbl_info = W.wrapped_label("-")
         mp.addWidget(self.lbl_info)
-        self.lbl_gaps = W.wrapped_label("")               # V3.0: uneven gaps
-        self.lbl_gaps.setProperty("role", "warn")
+        self.lbl_gaps = W.wrapped_label("")               # 4.1: time stamps vary: calm note
+        self.lbl_gaps.setProperty("muted", True)
+        from ..config import STAMPS_TIP
+        from .tips import tip as _tip
+        _tip(self.lbl_gaps, STAMPS_TIP, "Your interval is used")
         self.lbl_gaps.setVisible(False)
         mp.addWidget(self.lbl_gaps)
 
@@ -601,8 +607,11 @@ class SetupDialog(QDialog):
                                  "Read from the file. Every size and distance depends on it, "
                                  "so check it.")
         self.sp_int = self._dspin(0.0, 0.0, 100000.0, 2, 1.0,
-                                  "Seconds between timepoints (sets the Time_min column). "
+                                  "Seconds between timepoints, as you planned them (proposed "
+                                  "from the file). Every time in every graph and file is "
+                                  "timepoint x this - the file's own time stamps are not used. "
                                   "0 means unknown.")
+        self.sp_int.valueChanged.connect(lambda _v: self._show_gaps())   # 4.1
         self.cmb_pos = QComboBox()
         self.cmb_pos.addItem("1")
         self.cmb_pos.setToolTip("Multi-position files only: which position to analyse.")
@@ -1125,19 +1134,19 @@ class SetupDialog(QDialog):
         self._show_history()
 
     def _show_gaps(self) -> None:
-        """V3.0: say when the gaps between timepoints were not even (the results
-        still space the timepoints evenly, at the frame interval below)."""
+        """4.1: a calm note when the file's own time stamps vary (e.g. a drug added
+        a little late): every number uses YOUR interval (the spin box below), never
+        the stamps. Also keeps the 'min total' of the movie line in step with it."""
         e = self.experiment
-        txt = e.gaps_text() if e is not None else ""
-        if txt:
-            from ..config import duration_text
-            spf = float(e.seconds_per_frame or 0)
-            txt = (f"Uneven gaps between timepoints: {txt} (the others "
-                   f"{duration_text(spf)}). Graphs and results space the timepoints "
-                   f"evenly at the frame interval, so times next to these gaps are "
-                   f"not the real ones; the Methods say so.")
+        spf = float(self.sp_int.value()) if hasattr(self, "sp_int") else 0.0
+        txt = e.stamps_note(spf) if e is not None else ""
         self.lbl_gaps.setText(txt)
         self.lbl_gaps.setVisible(bool(txt))
+        head = getattr(self, "_info_head", None)
+        if e is not None and head is not None:
+            mins = e.total_minutes(spf)
+            shown = f"{mins:.0f}" if mins >= 100 else f"{mins:.3g}"
+            self.lbl_info.setText(head[0] + (f", {shown} min total" if mins else "") + head[1])
 
     # ------------------------------------------------------------ loading
     def _close_source(self) -> None:
@@ -1174,16 +1183,16 @@ class SetupDialog(QDialog):
             "The movie's drive is read-only here, so the results go to your "
             f"{users.RESULTS_DIR_NAME} folder; the movie is only read." if moved else "")
         self.lbl_out_note.setVisible(moved)
-        mins = self.experiment.recorded_minutes()       # V3.0: as recorded
-        self._show_gaps()
-        self.lbl_info.setText(
-            f"{src.n_timepoints} timepoints x {len(src.channels)} channels "
-            f"({', '.join(src.channels)}), {src.width} x {src.height} px, "
-            f"{src.bit_depth}-bit, {size_gb:.2f} GB"
-            + (f", {mins:.0f} min total" if mins else "")
-            + (f". Objective: {src.objective}" if src.objective else ""))
+        # 4.1: 'min total' = (timepoints - 1) x your interval (_show_gaps keeps it in step)
+        self._info_head = (f"{src.n_timepoints} timepoints x {len(src.channels)} channels "
+                           f"({', '.join(src.channels)}), {src.width} x {src.height} px, "
+                           f"{src.bit_depth}-bit, {size_gb:.2f} GB",
+                           f". Objective: {src.objective}" if src.objective else "")
         self.sp_um.setValue(src.um_per_px)
+        self.sp_int.blockSignals(True)
         self.sp_int.setValue(self.experiment.seconds_per_frame)
+        self.sp_int.blockSignals(False)
+        self._show_gaps()
 
         n_pos = max(1, int(getattr(src, "n_positions", 1) or 1))
         self.cmb_pos.clear()

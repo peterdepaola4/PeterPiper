@@ -567,20 +567,18 @@ def parameter_table(settings, exp, track_params: Optional[Mapping] = None,
     add(sec, "Pixel size (µm/px)", float(getattr(exp, "um_per_px", 1.0) or 1.0),
         "From the file's calibration, checked at start-up.")
     add(sec, "Frame interval (s)", spf if spf > 0 else "unknown",
-        "Median spacing of the frames' time stamps, checked at start-up." if spf > 0 else
-        "Not known: time is given in timepoints.")
-    span = float(getattr(exp, "span_s", 0.0) or 0.0)
+        "The interval set at start-up (proposed from the file). Every time in the results "
+        "is (timepoint - baseline) x this; the file's time stamps are not used." if spf > 0
+        else "Not known: time is given in timepoints.")
     gaps = exp.gaps_text(limit=20) if hasattr(exp, "gaps_text") else ""
-    if span > 0:
-        add(sec, "Total duration (min)", round(span / 60.0, 2),
-            "First to last frame, from the frames' time stamps.")
-    elif spf > 0 and T:
-        add(sec, "Total duration (min)", round((T - 1) * spf / 60.0, 2), "")
+    if spf > 0 and T:                       # 4.1: from the interval, never the time stamps
+        add(sec, "Total duration (min)", round((T - 1) * spf / 60.0, 2),
+            "(Timepoints - 1) x the frame interval.")
     if gaps:
-        add(sec, "Uneven gaps", gaps,
-            "Gaps between timepoints more than 20% off the frame interval (time stamps). "
-            "Results space the timepoints evenly at the frame interval, so times next to "
-            "these gaps are not the real ones.")
+        add(sec, "Recorded time stamps (not used)", gaps,
+            "Gaps between timepoints more than 20% off the usual spacing in the file's own "
+            "time stamps (e.g. a drug added a little late). Not used for any number: every "
+            "time is timepoint x the frame interval.")
     add(sec, "Bit depth", int(getattr(exp, "bit_depth", 16) or 16),
         f"Pixels at {_sat_level(exp)} counts are counted as saturated.")
     add(sec, "Objective", str(getattr(exp, "objective", "") or "not recorded"), "From the file.")
@@ -745,7 +743,13 @@ def parameter_table(settings, exp, track_params: Optional[Mapping] = None,
         add(sec, "R/R0", "(F of channel A / F of channel B) / that ratio at the baseline",
             "Made for every ordered pair of channels.")
     add(sec, "Time axis", "minutes from the baseline" if spf > 0 else "timepoints from the baseline",
-        "0 = baseline; earlier timepoints are negative.")
+        "0 = baseline; earlier timepoints are negative."
+        + (" Time = (timepoint - baseline) x the frame interval; the file's time stamps are "
+           "not used." if spf > 0 else ""))
+    add(sec, "Low vs background flag (× background)", _low_bg(s),
+        "Cells whose ROI mean is below this many times the background region's mean (same "
+        "channel, baseline timepoint) are flagged (Include sheet) - never left out: every "
+        "value is kept. 0 = no flag.")
     sec = "Statistics"
     add(sec, "Mean and SEM", "of the included cells at each timepoint",
         "SEM = SD / √n; SD with n − 1 in the denominator; n = included cells with a value at "
@@ -808,9 +812,20 @@ def parameter_table(settings, exp, track_params: Optional[Mapping] = None,
 def _interval_text(spf: float) -> str:
     if spf <= 0:
         return "at an unknown interval"
-    if spf >= 120:
-        return f"every {spf / 60:g} min"
-    return f"every {spf:g} s"
+    return f"every {_dur(spf)}"
+
+
+def _low_bg(s) -> float:
+    """4.1: the 'flag cells below N x background' threshold of these settings."""
+    try:
+        return max(0.0, float(getattr(s, "low_bg_multiple", 1.5)))
+    except (TypeError, ValueError):
+        return 1.5
+
+
+def _dur(spf: float) -> str:
+    """4.1: '30 s' / '2 min' (the stated interval)."""
+    return f"{spf / 60:g} min" if spf >= 120 else f"{spf:g} s"
 
 
 def _draw_sentences(comps: Sequence[str], mito_k: float) -> List[str]:
@@ -1052,11 +1067,8 @@ def methods_text(settings, exp, track_params: Optional[Mapping] = None,
         return f" {x}" if x else ""
 
     # ---- image data -------------------------------------------------------------
-    span = float(getattr(exp, "span_s", 0.0) or 0.0)       # V3.0: as recorded
-    if span > 0 and T > 1:
-        dur = f", {span / 60:.4g} min in total"
-    else:
-        dur = f", {(T - 1) * spf / 60:.4g} min in total" if spf > 0 and T > 1 else ""
+    # 4.1: every time (and the total) = timepoint x the stated interval, never the stamps
+    dur = f", {(T - 1) * spf / 60:.4g} min in total" if spf > 0 and T > 1 else ""
     gaps = exp.gaps_text(limit=20) if hasattr(exp, "gaps_text") else ""
     obj = str(getattr(exp, "objective", "") or "")
     paras.append(
@@ -1067,12 +1079,12 @@ def methods_text(settings, exp, track_params: Optional[Mapping] = None,
         f"({', '.join(ch)}) and {T} timepoints acquired {_interval_text(spf)}{dur}, "
         f"{getattr(exp, 'width', 0)} × {getattr(exp, 'height', 0)} pixels at {um:g} µm per "
         f"pixel, {int(getattr(exp, 'bit_depth', 16) or 16)}-bit"
-        + (f", objective {obj}" if obj else "") + ". Pixel size and frame interval were "
-        "taken from the file's metadata (frame interval = median spacing of the frame time "
-        "stamps) and checked before analysis. "
-        + (f"The spacing was uneven ({gaps}); time in the results assumes an even spacing "
-           f"at the frame interval, so times next to these gaps are approximate. "
-           if gaps else "")
+        + (f", objective {obj}" if obj else "") + ". The pixel size was taken from the "
+        "file's metadata and checked before analysis. "
+        + (f"Time was taken as timepoint × the stated interval ({_dur(spf)}); the recorded "
+           f"time stamps were not used"
+           + (f" (they varied: {gaps})" if gaps else "") + ". " if spf > 0 else
+           "The frame interval was not known, so time is given in timepoints. ")
         + "All intensities were measured on the raw pixel "
         "values of each frame (the maximum-intensity projection if the file held a Z-stack); "
         "smoothing was used only to find outlines, never for the measured values.")
@@ -1229,11 +1241,10 @@ def methods_text(settings, exp, track_params: Optional[Mapping] = None,
            "for every ordered pair of channels and normalised in the same way (R/R0)."
            if ratios and len(ch) > 1 else "")
         + " A missing or zero baseline value gives no value for that cell."
-        + (f" A cell's F/F0, ratio and R/R0 were left out when a channel they use was, at the "
-           f"baseline timepoint, less than {_g(getattr(s, 'ratio_min_snr', 5.0))} × the noise "
-           f"of the ROI's mean above background (the background region's pixel SD / √(ROI "
-           f"pixels)), and single ratio values where the denominator fell below that level."
-           if float(getattr(s, "ratio_min_snr", 5.0)) > 0 else "")
+        + (f" No value was left out for low signal: cells below "
+           f"{_g(_low_bg(s))}× background (ROI mean / background-region mean of the same "
+           f"channel at the baseline timepoint) were flagged, not removed."
+           if _low_bg(s) > 0 else " No value was left out for low signal.")
         + " Time is given in "
         + ("minutes" if spf > 0 else "timepoints") + " from the baseline.")
     err_txt = graphs_text(s)

@@ -211,8 +211,12 @@ def test_csv_files_vs_v22() -> None:
     time.sleep(1.1)                                        # a different Export_<time> folder
     r_new = run_export_csv(new, OUT / "v23", M)
     a = sorted(f for f in r_old["files"] if f.endswith(".csv"))
-    b = sorted(f for f in r_new["files"] if f.endswith(".csv"))
-    ok("CSV: same number of CSV files as V2.2", len(a) == len(b) and len(a) > 0, f"{len(a)}")
+    b = sorted(f for f in r_new["files"] if f.endswith(".csv")
+               and not f.endswith("Cells vs background.csv"))    # 4.1: the flag table
+    ok("4.1: one more CSV, 'Cells vs background' (x background + the low flag)",
+       sum(f.endswith("Cells vs background.csv") for f in r_new["files"]) == 1)
+    ok("CSV: same number of quantity CSV files as V2.2", len(a) == len(b) and len(a) > 0,
+       f"{len(a)}")
     def no_sd(path):                # V3.0 adds an SD column at the end of every row
         rows_ = Path(path).read_bytes().decode("utf-8").split(chr(10))
         return chr(10).join(r.rsplit(",", 1)[0] if r else r for r in rows_).encode("utf-8")

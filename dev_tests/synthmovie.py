@@ -7,8 +7,9 @@ synthetic_movie.npz), so anyone can run the tests without the lab's own .nd2 fil
     drifting slowly, and an empty strip on the right (x 200 - 250) for the
     background region. Cells 1, 3, 5, ... (odd numbers) carry the GFP sensor: GFP
     rises from 600 to 1200 counts above background after timepoint 4; the even
-    ones are untransfected (GFP = background only) - their F/F0 and ratios are
-    what the ratio check leaves out. Background 200 counts, Gaussian noise SD 8.
+    ones are untransfected (GFP = background only) - 4.1: they keep their F/F0
+    and ratios and are flagged low vs background (about 1.0x). Background 200
+    counts, Gaussian noise SD 8.
 
 make() builds it from a fixed seed (the file is exactly make(), checked by the
 tests); load() returns (SyntheticMovie, Experiment) ready for the main window.

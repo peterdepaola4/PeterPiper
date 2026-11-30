@@ -206,8 +206,8 @@ def check_workbook(tag: str, path: str, s: Settings, T: int, prov, versions, ref
             good = isinstance(c.value, str) and c.value.startswith("=(B4-1)*")
         elif col == "E" and 2 <= row <= T + 1:
             good = c.value == row - 1
-        elif (col, row) == ("D", 4):              # V3.0: MinSNR (the ratio check)
-            good = c.data_type == "n" and c.value == float(getattr(s, "ratio_min_snr", 5.0))
+        elif (col, row) == ("D", 4):              # 4.1: LowBgX (V3.0: MinSNR)
+            good = c.data_type == "n" and c.value == float(getattr(s, "low_bg_multiple", 1.5))
         else:
             good = False
         if not good:
@@ -215,7 +215,7 @@ def check_workbook(tag: str, path: str, s: Settings, T: int, prov, versions, ref
             bad.append(f"{col}{row}={c.value!r}")
     ok = ok and names.get("BaselineTP") == "Settings!$B$4" \
         and names.get("BaselineRow") == "Settings!$B$5" and ("B", 4) in refs \
-        and names.get("MinSNR") == "Settings!$D$4"
+        and names.get("LowBgX") == "Settings!$D$4"
     check(f"{tag}: {n} references to Settings point at the right cells "
           f"({len(refs)} cells: B4 baseline={b}, B5, B6, E2:E{T + 1})", ok, "; ".join(bad[:5]))
     check(f"{tag}: Settings labels for the dropdown cells unchanged",
@@ -303,11 +303,17 @@ def check_workbook(tag: str, path: str, s: Settings, T: int, prov, versions, ref
                     if ws.title == "Settings" and r >= 7 and cidx <= 4:
                         continue                 # the record part, rewritten on purpose
                     if ws.title == "Settings" and r == 4 and cidx in (3, 4):
-                        continue                 # V3.0: MinSNR, the ratio check
+                        continue                 # 4.1: LowBgX (V3.0: MinSNR)
                     if cidx in sd_cols:
                         continue                 # V3.0: the SD column
                     x0, y0 = ws.cell(row=r, column=cidx), ws22.cell(row=r, column=cidx)
+                    if ws.title == "Include" and (cidx >= 4 or (
+                            y0.value is None and str(x0.value or "").startswith("x background ="))):
+                        continue                 # 4.1: x background per channel + the flag
                     fx, fy = _formula(x0), _formula(y0)
+                    if (ws.title.startswith(("dFF_", "R_")) and isinstance(fx, str)
+                            and fx == fy and fx.startswith("=IFERROR(")):
+                        wrapped[0] += 1          # 4.1: nothing left out = the V2.2 formula
                     if (ws.title.startswith(("dFF_", "R_")) and isinstance(fx, str)
                             and isinstance(fy, str) and fx.startswith("=IF(")
                             and ',"",' in fx):
@@ -335,11 +341,11 @@ def check_workbook(tag: str, path: str, s: Settings, T: int, prov, versions, ref
                 if dv != dv22:
                     diffs.append(f"dropdown {dv} vs {dv22}")
         n22 = {k: v.attr_text for k, v in w22.defined_names.items()}
-        if n22 != {k: v for k, v in names.items() if k != "MinSNR"}:
+        if n22 != {k: v for k, v in names.items() if k != "LowBgX"}:
             diffs.append(f"names {names} vs {n22}")
         check(f"{tag}: all sheets but the Settings record and Methods identical to V2.2 "
-              f"({len(w22.sheetnames)} sheets; V3.0: {wrapped[0]} F/F0 and ratio formulas "
-              f"= the V2.2 formula inside the ratio check)", not diffs and wrapped[0] > 0,
+              f"({len(w22.sheetnames)} sheets; 4.1: {wrapped[0]} F/F0 and ratio formulas "
+              f"= the V2.2 formula again, nothing left out)", not diffs and wrapped[0] > 0,
               "; ".join(diffs[:5]))
         if fixed:
             print(f"      (V2.2 turned ROI_info text beginning with '=' into a formula at "

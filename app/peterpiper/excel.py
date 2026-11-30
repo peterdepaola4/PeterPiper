@@ -160,6 +160,41 @@ def write_workbook(path: str, exp: Experiment, s: Settings, M: Measurements,
                 value="Change a 1 to 0 (or 0 to 1) to drop / restore a cell. Every "
                       "'Mean (included)', 'SEM', 'n' column and every chart on the "
                       "Graphs sheet updates. The per-cell numbers never change.").font = note_font
+    # 4.1: each cell's 'x background' at the baseline per channel (live formulas on the
+    # Raw sheets: follow the baseline dropdown) and the low-vs-background FLAG (below
+    # LowBgX, Settings D4). A flag only: every value of every cell stays in every sheet
+    low_k = float(getattr(s, "low_bg_multiple", 1.5) or 0.0)
+    flag_col = 4 + M.n_channels
+    for c, (ch, tag) in enumerate(zip(M.channels, tags)):
+        h = inc_ws.cell(row=1, column=4 + c, value=f"{ch} x background (baseline)")
+        h.font, h.fill = head_font, head_fill
+        inc_ws.column_dimensions[get_column_letter(4 + c)].width = max(14, len(ch) + 24)
+    h = inc_ws.cell(row=1, column=flag_col, value="Low vs background (flagged, still measured)")
+    h.font, h.fill = head_font, head_fill
+    inc_ws.column_dimensions[get_column_letter(flag_col)].width = 40
+    for j in range(N):
+        r = j + 2
+        col = get_column_letter(first_cell_col + j)
+        parts = []
+        for c, tag in enumerate(tags):
+            raw = _sheet("Raw_", tag)
+            v = f"INDEX('{raw}'!{col}:{col},BaselineRow)"
+            b = f"INDEX('{raw}'!$B:$B,BaselineRow)"
+            inc_ws.cell(row=r, column=4 + c,
+                        value=f'=IFERROR(IF(AND(ISNUMBER({v}),ISNUMBER({b}),{b}>0),'
+                              f'ROUND({v}/{b},2),""),"")')
+            m = f"{get_column_letter(4 + c)}{r}"
+            nm = M.channels[c].replace('"', '""')
+            parts.append(f'IF(AND(ISNUMBER({m}),{m}<LowBgX),"{nm} ","")')
+        low = "TRIM(" + "&".join(parts) + ")" if parts else '""'
+        inc_ws.cell(row=r, column=flag_col,
+                    value=f'=IF(AND(LowBgX>0,LEN({low})>0),"low: "&{low},"")')
+    inc_ws.cell(row=N + 4, column=1,
+                value=f"x background = the cell's mean / the background region's mean (raw "
+                      f"counts, same channel) at the baseline timepoint. A cell below the flag "
+                      f"on the Settings sheet (D4, {low_k:g}x) is marked 'low' - flagged, still "
+                      f"measured: no value is ever left out for it; only column B includes or "
+                      f"excludes a cell.").font = note_font
 
     def header(ws, bg_label: str) -> None:
         ws.cell(row=1, column=1, value="Timepoint")
@@ -269,22 +304,18 @@ def write_workbook(path: str, exp: Experiment, s: Settings, M: Measurements,
         time_column(ws)
         tick(f"Writing background-subtracted values - {ch}")
 
-    # ------------------------------------------------ V3.0 ratio check: noise
-    # the noise of each ROI's mean (background pixel SD / sqrt(ROI pixels)); a cell's
-    # F/F0, ratio and R/R0 are blank when a channel they use is below MinSNR (Settings
-    # sheet) x this at the baseline, and a ratio's points where its denominator is
-    noise_names: List[str] = []
+    # ------------------------------------------------ V3.0: noise (information only)
+    # the noise of each ROI's mean (background pixel SD / sqrt(ROI pixels)). 4.1: it
+    # leaves nothing out - every F/F0, ratio and R/R0 value is written
     for c, (ch, tag) in enumerate(zip(M.channels, tags)):
         nz = M.mean_noise(c)
         ws = wb.create_sheet(_sheet("Noise_", tag))
-        noise_names.append(ws.title)
         header(ws, "Background SD")
         ws.cell(row=T + 5, column=1, value=(
             f"Noise of each ROI's mean in {ch}: the background region's pixel SD (column B) "
-            f"/ sqrt(the ROI's pixels). With MinSNR on the Settings sheet it decides which "
-            f"F/F0, ratio and R/R0 values are left out (dividing by almost nothing)."
-            if nz is not None else "Not recorded for this analysis (tracked before V2.2): "
-                                   "nothing is left out.")).font = note_font
+            f"/ sqrt(the ROI's pixels). For information only: no value is left out because "
+            f"of it." if nz is not None else "Not recorded for this analysis (tracked before "
+                                             "V2.2).")).font = note_font
         for t in range(T):
             ws.cell(row=t + 2, column=1, value=t + 1)
             if nz is None:
@@ -297,18 +328,6 @@ def write_workbook(path: str, exp: Experiment, s: Settings, M: Measurements,
                 ws.cell(row=t + 2, column=first_cell_col + j,
                         value=None if not np.isfinite(v) else round(float(v), 4))
         time_column(ws)
-
-    def dim(sheet: str, noise: str, col: str, row) -> str:
-        """Excel test: this channel too dim at that row (V3.0 ratio check)."""
-        return (f"AND(MinSNR>0,ISNUMBER('{noise}'!{col}{row}),ISNUMBER('{sheet}'!{col}{row}),"
-                f"'{sheet}'!{col}{row}<MinSNR*'{noise}'!{col}{row})")
-
-    def dim_base(sheet: str, noise: str, col: str) -> str:
-        """... at the baseline row (the Settings dropdown)."""
-        return (f"AND(MinSNR>0,ISNUMBER(INDEX('{noise}'!{col}:{col},BaselineRow)),"
-                f"ISNUMBER(INDEX('{sheet}'!{col}:{col},BaselineRow)),"
-                f"INDEX('{sheet}'!{col}:{col},BaselineRow)"
-                f"<MinSNR*INDEX('{noise}'!{col}:{col},BaselineRow))")
 
     # ------------------------------------------------------------ helpers
     def write_derived(title: str, formula_for, note: str) -> str:
@@ -325,17 +344,16 @@ def write_workbook(path: str, exp: Experiment, s: Settings, M: Measurements,
         return ws.title
 
     # ------------------------------------------------------------- dF/F
+    # 4.1: every value is written - a dim cell is only flagged (Include sheet)
     for c, (ch, tag) in enumerate(zip(M.channels, tags)):
-        bs, nzs = bgsub_names[c], noise_names[c]
+        bs = bgsub_names[c]
         charts.append((_sheet("dFF_", tag), f"{ch} F/F0", f"F/F0 - {ch}"))
         write_derived(
             _sheet("dFF_", tag),
-            lambda col, r, bs=bs, nzs=nzs: (f"=IF({dim_base(bs, nzs, col)},\"\","
-                                            f"IFERROR('{bs}'!{col}{r}"
-                                            f"/INDEX('{bs}'!{col}:{col},BaselineRow),\"\"))"),
+            lambda col, r, bs=bs: (f"=IFERROR('{bs}'!{col}{r}"
+                                   f"/INDEX('{bs}'!{col}:{col},BaselineRow),\"\")"),
             f"F/F0 fold change for {ch}: background-subtracted intensity divided by its "
-            f"value at the baseline timepoint set on the Settings sheet. Baseline reads 1.0. "
-            f"Blank = {ch} too dim at the baseline (MinSNR x its Noise_ sheet).")
+            f"value at the baseline timepoint set on the Settings sheet. Baseline reads 1.0.")
         tick(f"Writing F/F0 - {ch}")
 
     # ------------------------------------------------- ratios and dR/R
@@ -343,16 +361,11 @@ def write_workbook(path: str, exp: Experiment, s: Settings, M: Measurements,
         for a, b in M.channel_pairs():
             ta, tb = tags[a], tags[b]
             sa, sb = bgsub_names[a], bgsub_names[b]
-            na_, nb_ = noise_names[a], noise_names[b]
             rname = write_derived(
                 _sheet("R_", ta, "over", tb),
-                lambda col, r, sa=sa, sb=sb, na_=na_, nb_=nb_: (
-                    f"=IF(OR({dim_base(sa, na_, col)},{dim_base(sb, nb_, col)},"
-                    f"{dim(sb, nb_, col, r)}),\"\","
-                    f"IFERROR('{sa}'!{col}{r}/'{sb}'!{col}{r},\"\"))"),
-                f"Ratio of background-subtracted {M.channels[a]} to {M.channels[b]}. Blank = "
-                f"either channel too dim at the baseline, or {M.channels[b]} too dim at that "
-                f"timepoint (MinSNR x the Noise_ sheets).")
+                lambda col, r, sa=sa, sb=sb: (
+                    f"=IFERROR('{sa}'!{col}{r}/'{sb}'!{col}{r},\"\")"),
+                f"Ratio of background-subtracted {M.channels[a]} to {M.channels[b]}.")
             charts.append((_sheet("dRR_", ta, "over", tb),
                            f"{M.channels[a]}/{M.channels[b]} R/R0",
                            f"R/R0 - {M.channels[a]}/{M.channels[b]}"))
@@ -541,10 +554,11 @@ def write_workbook(path: str, exp: Experiment, s: Settings, M: Measurements,
     ws.cell(row=BASE_ROW + 1, column=2, value=f"=B{BASE_ROW}+1")
     ws.cell(row=BASE_ROW + 2, column=1, value="   -> time of that baseline (min)")
     ws.cell(row=BASE_ROW + 2, column=2, value=f"=(B{BASE_ROW}-1)*{exp.seconds_per_frame}/60")
-    # V3.0 ratio check (MinSNR): change it here and every dFF / R / dRR sheet follows
+    # 4.1: the low-vs-background flag (LowBgX): change it here and the Include sheet's
+    # 'Low vs background' column follows. It flags only - no value is ever left out
     ws.cell(row=BASE_ROW, column=3,
-            value="Ratio check (x noise of the ROI mean; 0 = off)").font = Font(bold=True)
-    kcell = ws.cell(row=BASE_ROW, column=4, value=float(getattr(s, "ratio_min_snr", 5.0)))
+            value="Flag cells below (x background; 0 = no flag)").font = Font(bold=True)
+    kcell = ws.cell(row=BASE_ROW, column=4, value=float(low_k))
     kcell.font = Font(bold=True, color="0B5394")
     kcell.fill = PatternFill("solid", fgColor="FFF2CC")
 
@@ -705,7 +719,7 @@ def write_workbook(path: str, exp: Experiment, s: Settings, M: Measurements,
     # named cells used by every derived sheet
     _add_name(wb, "BaselineTP", f"Settings!$B${BASE_ROW}")
     _add_name(wb, "BaselineRow", f"Settings!$B${BASE_ROW + 1}")
-    _add_name(wb, "MinSNR", f"Settings!$D${BASE_ROW}")
+    _add_name(wb, "LowBgX", f"Settings!$D${BASE_ROW}")
 
     wb.calculation.fullCalcOnLoad = True
     out = Path(path)

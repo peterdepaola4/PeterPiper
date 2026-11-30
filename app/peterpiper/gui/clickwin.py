@@ -54,7 +54,8 @@ there and a 'Next' that says what comes next):
                        every ROI shows its 'N x background' at the timepoint shown
                        (bgmultiple.py; Badges all / main / off under the image)
     3 Track & check    TRACK & MEASURE, tracker boundary, the tracking settings and the
-                       ratio check folded; the traces panel (include / exclude, baseline,
+                       low-vs-background flag folded; the traces panel (include / exclude,
+                       x bg, baseline,
                        Undo) on the right; per-cell re-track and the ROI troubleshooter
                        (part 'trackx') drop into self.trackx_area / self.btn_trouble
     4 Graphs & export  the graph builder (part 'graphs': set_graph_widget(w) puts it in the
@@ -574,8 +575,9 @@ class ClickWindow(QMainWindow):
         self.store = FrameStore(src, exp.n_timepoints, frame_bytes,
                                 preview_f=2 if side >= 1600 else 1)
         self.store.ready.connect(self._frame_ready)
-        from .. import measure                     # V3.0: the ratio baseline check
+        from .. import measure                     # 4.1: the low-vs-background flag
         measure.set_min_snr(getattr(self.settings, "ratio_min_snr", 5.0))
+        measure.set_low_bg(getattr(self.settings, "low_bg_multiple", 1.5))
         first = getattr(src, "_pd4_first", None)            # V2.9: read by the start window
         if first is not None:
             self.store.seed(*first)
@@ -1361,19 +1363,19 @@ class ClickWindow(QMainWindow):
         self._track_form = form
         self._show_rule_settings()
         lay.addWidget(box)
-        # V3.0: ratios / F/F0 only where a channel is clearly above background at baseline
-        box, form = self._fold_box("Ratio check (advanced)")
+        # 4.1: cells low compared with the background are FLAGGED, never left out
+        box, form = self._fold_box("Low vs background (advanced)")
         self.snr_box = box
-        self.sp_snr = W.dspin(form, "Ratios need baseline ≥  × noise",
-                              float(getattr(self.settings, "ratio_min_snr", 5.0)), 0.0, 50.0,
-                              decimals=1, step=0.5, tip=
-                              "A cell's F/F0, ratio and R/R0 are left out (blank) when a channel "
-                              "they use is, at the baseline timepoint, below this many times the "
-                              "noise of the ROI's mean (background pixel SD / sqrt(pixels)); a "
-                              "ratio's single timepoints are left out where its denominator drops "
-                              "that low (a cell fading or leaving). Dividing by almost nothing "
-                              "gives wild numbers. 0 = off. Used in the graphs, every export and "
-                              "Compare.")
+        self.sp_snr = W.dspin(form, "Flag cells below  × background",
+                              float(getattr(self.settings, "low_bg_multiple", 1.5)), 0.0, 100.0,
+                              decimals=1, step=0.1, tip=
+                              "A cell whose mean is below this many times the background "
+                              "region's mean (same channel, at the baseline timepoint - the "
+                              "'N x background' on the image) is marked 'low' in the cell "
+                              "list's 'x bg' column and in the Excel, CSV and Prism files. It "
+                              "is only a flag: low cells are still measured - every value stays "
+                              "in the graphs, the means, every export and Compare. Only your "
+                              "ticks include or exclude a cell. 0 = no flag.")
         self.sp_snr.valueChanged.connect(self._snr_changed)
         lay.addWidget(box)
         lay.addStretch(1)
@@ -2708,13 +2710,14 @@ class ClickWindow(QMainWindow):
         self._mark_dirty()
 
     def _snr_changed(self, v: float) -> None:
+        """4.1: 'Flag cells below [v] x background' - a flag only (nothing is left out)."""
         from .. import measure
-        self.settings.ratio_min_snr = float(v)
-        measure.set_min_snr(v)
+        self.settings.low_bg_multiple = float(v)
+        measure.set_low_bg(v)
         save_settings(self.settings)
         self._mark_dirty()
-        if self.track is not None:
-            self._sync_traces(full=True)
+        if self.track is not None and getattr(self, "traces", None) is not None:
+            self.traces.set_low_bg(float(v))
 
     def _baseline_changed(self, v: int) -> None:
         self.settings.baseline_timepoint = int(v)

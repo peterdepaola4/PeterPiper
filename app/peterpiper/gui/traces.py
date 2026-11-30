@@ -14,7 +14,12 @@ to choose how the graph will look when it is exported.
                   whenever the look shown has one. 'Save this graph...' writes it
                   as files.
     Cell list     tick / untick 'Include' for each cell; click a row to find the
-                  cell (its trace turns orange, its outline is highlighted)
+                  cell (its trace turns orange, its outline is highlighted).
+                  4.1: 'x bg' = each channel of the quantity shown at the baseline,
+                  cell mean / background mean; below the flag (measure.low_bg) it
+                  reads 'low' in the theme's warning colour - a FLAG only, every
+                  value is still drawn, averaged and exported (low_cells,
+                  flag_texts, set_low_bg)
     Plot          scroll = zoom, drag = move, 'Zoom box' = drag a rectangle,
                   'Reset zoom' = fit everything (or your fixed axis ranges);
                   hover a line to read its value; click a line to select its
@@ -73,6 +78,14 @@ SYMBOL_TEXT = {"circle": "Circle", "square": "Square", "triangle": "Triangle",
 RANGE_FIELDS = ("x_min", "x_max", "y_min", "y_max", "font_pt", "show_cells", "show_mean",
                 "error", "error_style")
 PX = GS.PX_PER_PT
+COL_XBG, COL_NOTE = 2, 3                 # 4.1: the cell list's 'x bg' and 'Note' columns
+XBG_ROLE = Qt.UserRole + 1               # 4.1: the lowest multiple (for sorting)
+XBG_TIP = ("x bg = how many times brighter the cell is than the background region: the "
+           "cell's mean / the background's mean (same channel, at the baseline timepoint), "
+           "for each channel of the quantity shown. 'low' (warning colour) = below the flag "
+           "set under 'Low vs background' on Track & check (1.5x unless you changed it). A "
+           "flag only: low cells are still measured, graphed and exported - only your ticks "
+           "include or exclude a cell. Hover a cell's value for the exact numbers.")
 
 
 def _qt_family() -> str:
@@ -178,6 +191,9 @@ class TracePanel(QWidget):
             for b in self._accent_btns:
                 if b.styleSheet() != css:
                     b.setStyleSheet(css)
+            self._fill_flags()                     # 4.1: the theme's warning colour
+        except RuntimeError:                       # the panel was closed and deleted
+            pass
         finally:
             self._restyling = False
 
@@ -311,8 +327,8 @@ class TracePanel(QWidget):
         self.vb.sigRangeChangedManually.connect(self._zoomed_by_user)
         self.vb.sigResized.connect(lambda *_a: self._refit_later())
 
-        self.table = QTableWidget(0, 3)
-        self.table.setHorizontalHeaderLabels(["Include", "Cell", "Note"])
+        self.table = QTableWidget(0, 4)
+        self.table.setHorizontalHeaderLabels(["Include", "Cell", "x bg", "Note"])
         self.table.verticalHeader().setVisible(False)
         self.table.setSelectionBehavior(QAbstractItemView.SelectRows)
         self.table.setSelectionMode(QAbstractItemView.SingleSelection)
@@ -320,7 +336,17 @@ class TracePanel(QWidget):
         hh = self.table.horizontalHeader()
         hh.setSectionResizeMode(0, QHeaderView.ResizeToContents)
         hh.setSectionResizeMode(1, QHeaderView.ResizeToContents)
-        hh.setSectionResizeMode(2, QHeaderView.Stretch)
+        hh.setSectionResizeMode(COL_XBG, QHeaderView.ResizeToContents)
+        hh.setSectionResizeMode(COL_NOTE, QHeaderView.Stretch)
+        # 4.1: 'x bg' = each channel of the quantity shown, at the baseline: ROI mean /
+        # background mean. Below the flag = 'low' (warning colour) - still measured
+        xh = QTableWidgetItem("x bg")
+        xh.setToolTip(XBG_TIP)
+        self.table.setHorizontalHeaderItem(COL_XBG, xh)
+        self._tip_timer = QTimer(self)                 # the hover follows the timepoint
+        self._tip_timer.setSingleShot(True)
+        self._tip_timer.setInterval(250)
+        self._tip_timer.timeout.connect(self._fill_flags)
         self.table.itemChanged.connect(self._item_changed)
         self.table.itemSelectionChanged.connect(self._row_selected)
         self.table.setToolTip("Tick = included in the means, graphs and files. Click a row "
@@ -743,6 +769,16 @@ class TracePanel(QWidget):
         self._t = int(t)
         if self._cursor is not None and self._x.size:
             self._cursor.setPos(float(self._x[min(self._t, self._x.size - 1)]))
+        if self._M is not None and self._cells:
+            self._tip_timer.start()                # 4.1: the x bg hover shows this timepoint
+
+    def set_low_bg(self, k: float) -> None:
+        """4.1: the 'Flag cells below [k] x background' level changed (the window sets
+        measure.set_low_bg first): the x bg column and the header follow."""
+        from ..measure import set_low_bg
+        set_low_bg(k)
+        self._fill_flags()
+        self._update_header()
 
     def select(self, k: Optional[int]) -> None:
         self._sel = k
@@ -785,7 +821,7 @@ class TracePanel(QWidget):
         for a, b_ in M.channel_pairs():
             na, nb = M.channels[a], M.channels[b_]
             out[f"Ratio - {na}/{nb}"] = lambda b, a=a, b_=b_, na=na, nb=nb: (
-                M.ratio_checked(a, b_, b), f"{na}/{nb}")
+                M.ratio(a, b_), f"{na}/{nb}")
         for c, ch in enumerate(M.channels):
             out[f"Intensity - {ch}"] = lambda b, c=c, ch=ch: (bs[:, c, :], f"{ch} (counts - background)")
         return out
@@ -819,6 +855,7 @@ class TracePanel(QWidget):
                                        pen=pg.mkPen(HILITE, width=1.6, style=Qt.DotLine))
         self._cursor.setZValue(20)
         self.plot.addItem(self._cursor)
+        self._fill_flags()                         # 4.1: x bg of this quantity / baseline
         self._update_header()
         if keep_range is None:
             self.reset_zoom()
@@ -1093,7 +1130,7 @@ class TracePanel(QWidget):
         n_in = sum(1 for k in self._cells if k in self._inc)
         if self._view == VIEW_EXPORTED:
             self._set_header(f"{self._label}: {n_in} of {len(self._cells)} included · "
-                             f"{GS.style_summary(self._style)}" + self._blank_note(),
+                             f"{GS.style_summary(self._style)}" + self._low_note(),
                              "As exported: only the included cells (ticked below), in the "
                              "look you choose here. All values background-subtracted.")
             return
@@ -1101,7 +1138,7 @@ class TracePanel(QWidget):
         shade = "" if err == "none" else f", shaded = {ERROR_TEXT.get(err, err)}"
         # 4.0 integration: one short line; the rest on hover
         self._set_header(f"{self._label}: {n_in} of {len(self._cells)} included · "
-                         f"blue = mean{shade}" + self._blank_note(),
+                         f"blue = mean{shade}" + self._low_note(),
                          "Cells ticked below are included in the means, graphs and files. "
                          "Blue = the mean of the included cells. All values "
                          "background-subtracted.")
@@ -1110,20 +1147,23 @@ class TracePanel(QWidget):
         """V3.0: the error of your graph look (one choice everywhere; SD default)."""
         return GS.coerce(self._style or {}).error
 
-    def _blank_note(self) -> str:
-        """V3.0: included cells this quantity leaves out (a channel too dim at baseline)."""
-        full = getattr(self, "_full", None)
-        if full is None or self._M is None:
+    def _low_note(self) -> str:
+        """4.1: ' · 3 cells low vs background (flagged, still measured)' - cells of the
+        list below the flag at the baseline in a channel of the quantity shown."""
+        low = self.low_cells()
+        if not low:
             return ""
-        blank = [k for k in self._cells if k in self._inc and k < full.shape[1]
-                 and not np.isfinite(full[:, k]).any()]
-        if not blank:
-            return ""
-        from ..measure import min_snr
-        self._blank_tip = (f"A channel of this quantity is below {min_snr():g} x the noise "
-                           f"of the ROI mean at the baseline (dividing by almost nothing "
-                           f"gives wild numbers; 'Ratio check' on Track & check sets this).")
-        return (f" · {len(blank)} {'has' if len(blank) == 1 else 'have'} no value here")
+        from ..measure import low_bg
+        self._low_tip = (f"{len(low)} cell{'s' if len(low) != 1 else ''} (cell "
+                         f"{', '.join(str(k + 1) for k in low[:12])}"
+                         f"{' ...' if len(low) > 12 else ''}) "
+                         f"{'are' if len(low) != 1 else 'is'} below {low_bg():g}x the "
+                         f"background at the baseline in a channel of this quantity - see "
+                         f"'low' in the x bg column. Still measured: every value is in this "
+                         f"graph, the means and every file. Only your ticks include or "
+                         f"exclude a cell.")
+        return (f" · {len(low)} cell{'s' if len(low) != 1 else ''} low vs background "
+                f"(flagged, still measured)")
 
     def _set_header(self, text: str, tip: str = "") -> None:
         # FitLabel only ever grows (its minimum height also floors heightForWidth),
@@ -1131,7 +1171,7 @@ class TracePanel(QWidget):
         # keep an empty second line and shrink the plot: start from 0 each time.
         self.header.setMinimumHeight(0)
         self.header.setText(text)
-        extra = getattr(self, "_blank_tip", "") if "no value here" in text else ""
+        extra = getattr(self, "_low_tip", "") if "low vs background" in text else ""
         self.header.setToolTip((tip + (" " + extra if extra else "")).strip())
 
     # ================================================================ table
@@ -1159,11 +1199,115 @@ class TracePanel(QWidget):
                 name.setFont(bold)
             t.setItem(row, 1, name)
             note = self._why.get(k, "")
-            t.setItem(row, 2, QTableWidgetItem("" if note == "included" else note))
+            t.setItem(row, COL_NOTE, QTableWidgetItem("" if note == "included" else note))
         t.blockSignals(False)
+        self._fill_flags()
         if self._sel is not None and self._sel in self._cells:
             t.blockSignals(True)
             t.selectRow(self._cells.index(self._sel))
+            t.blockSignals(False)
+
+    # ======================================================= 4.1: x background
+    def flag_channels(self) -> List[int]:
+        """The channels of the quantity shown (indices into the measurements)."""
+        if self._M is None:
+            return []
+        from ..measure import quantity_channels
+        return quantity_channels(self.current_quantity(), self._M.channels)
+
+    def low_cells(self) -> List[int]:
+        """Cells (of the list) below the flag at the baseline in a channel of the
+        quantity shown - flagged, still measured."""
+        if self._M is None:
+            return []
+        low = self._M.low_vs_bg(self.flag_channels(), self._base)
+        return [k for k in self._cells if k < low.size and low[k]]
+
+    def flag_texts(self) -> Dict[int, str]:
+        """{cell: the 'x bg' column text} as shown, e.g. 'GFP 5.2x · Cy5 1.1x low'."""
+        return {k: self._xbg_text(k)[0] for k in self._cells}
+
+    def _xbg_text(self, k: int):
+        """(text, any low?, lowest multiple, hover html) of one cell."""
+        from ..measure import fmt_x, low_bg
+        M = self._M
+        chans = self.flag_channels()
+        if M is None or not chans or k >= M.n_cells:
+            return "", False, float("nan"), ""
+        lim = low_bg()
+        T = M.n_timepoints
+        b = int(np.clip(self._base, 0, T - 1))
+        t = int(np.clip(self._t, 0, T - 1))
+        key = (id(M), b)
+        if getattr(self, "_mult_key", None) != key:
+            self._mult_key, self._mult_b = key, M.bg_multiple(b)
+        parts, low_any, vals, rows = [], False, [], []
+        for c in chans:
+            m = float(self._mult_b[c, k])
+            low = bool(lim > 0 and np.isfinite(m) and m < lim)
+            low_any |= low
+            if np.isfinite(m):
+                vals.append(m)
+            parts.append(f"{M.channels[c]} {fmt_x(m)}" + (" low" if low else ""))
+            for tt, what in ((b, f"baseline (timepoint {b + 1})"),
+                             (t, f"shown (timepoint {t + 1})")):
+                if tt == b and what.startswith("shown"):
+                    continue
+                rm, bm = float(M.mean[tt, c, k]), float(M.background[tt, c])
+                rows.append(f"<tr><td>{html.escape(M.channels[c])}</td><td>{what}</td>"
+                            f"<td align='right'>&nbsp;{rm:,.1f}</td>"
+                            f"<td align='right'>&nbsp;{bm:,.1f}</td>"
+                            f"<td align='right'>&nbsp;<b>{fmt_x(rm / bm if bm > 0 else np.nan)}"
+                            f"</b></td></tr>")
+        self._mult_key = None if not getattr(self, "_filling", False) else self._mult_key
+        tip = (f"<b>Cell {k + 1}</b> - x background (cell mean / background mean)"
+               f"<table cellspacing='0' cellpadding='1'><tr><th align='left'>Channel</th>"
+               f"<th align='left'>&nbsp;Timepoint</th><th align='right'>&nbsp;Cell mean</th>"
+               f"<th align='right'>&nbsp;Background</th><th align='right'>&nbsp;x bg</th></tr>"
+               + "".join(rows) + "</table>"
+               + (f"<br><b>Low vs background</b>: below {lim:g}x at the baseline - flagged, "
+                  f"still measured (every value is in the graph, the means and the files)."
+                  if low_any else (f"<br>At or above {lim:g}x background at the baseline."
+                                   if lim > 0 else "")))
+        return " · ".join(parts), low_any, (min(vals) if vals else float("nan")), tip
+
+    def _warn_colour(self) -> QColor:
+        from . import theme as TH
+        try:
+            return QColor(TH.current().warn) if TH._current is not None else QColor("#B35C00")
+        except Exception:                                  # noqa: BLE001
+            return QColor("#B35C00")
+
+    def _fill_flags(self) -> None:
+        """The 'x bg' column for the quantity shown (and its hover)."""
+        t = self.table
+        if t.rowCount() != len(self._cells):
+            return
+        warn = self._warn_colour()
+        self._mult_key = None                       # measured again for this fill
+        self._filling = True
+        t.blockSignals(True)
+        try:
+            for row, k in enumerate(self._cells):
+                text, low, lowest, tip = self._xbg_text(k)
+                it = t.item(row, COL_XBG)
+                if it is None:
+                    it = QTableWidgetItem("")
+                    t.setItem(row, COL_XBG, it)
+                it.setText(text)
+                it.setData(XBG_ROLE, lowest if np.isfinite(lowest) else None)
+                it.setToolTip(tip)
+                if low:
+                    it.setForeground(warn)
+                    f = QFont(t.font())
+                    f.setBold(True)
+                    it.setFont(f)
+                else:
+                    it.setData(Qt.ForegroundRole, None)          # the theme's text colour
+                    it.setData(Qt.FontRole, None)
+        finally:
+            self._filling = False
+            self._mult_key = None
             t.blockSignals(False)
 
     def _item_changed(self, item: QTableWidgetItem) -> None:

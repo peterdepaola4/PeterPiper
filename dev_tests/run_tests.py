@@ -50,7 +50,6 @@ TESTS = [
     ("v11_profiles", "test_v11_profiles.py", []),
     ("v11_cloud", "test_v11_cloud.py", []),
     ("v11_looks", "test_v11_looks.py", []),
-    ("v11_charlotte", "test_v11_charlotte.py", []),
     ("v11_update", "test_v11_update.py", []),
     ("v12_launcher", "test_v12_launcher.py", []),
     ("v12_progress", "test_v12_progress.py", []),
@@ -58,6 +57,7 @@ TESTS = [
     ("v12_export", "test_v12_export.py", []),
     ("v121_sync", "test_v121_sync.py", []),
     ("v122_storage", "test_v122_storage.py", []),
+    ("v41_batch", "test_v41_batch.py", []),
 ]
 
 

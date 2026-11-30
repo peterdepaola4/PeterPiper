@@ -52,16 +52,6 @@ def _scrollbar_style(app) -> None:
     """)
 
 
-def _install_charlotte(app) -> bool:
-    """1.1: the optional hidden extra (gui/charlotte.py); any problem -> left out."""
-    try:
-        from .gui import charlotte
-        charlotte.install(app)
-        return True
-    except Exception:                                              # noqa: BLE001
-        return False
-
-
 # ------------------------------------------------- the loop between the windows
 def request_of(obj) -> Optional[dict]:
     """The hand-over a closed window / start screen left - next_request ('Next
@@ -206,7 +196,6 @@ def main() -> int:
     from . import platforms
     platforms.set_windows_app_id("PeterPiper.App")
     app = QApplication(sys.argv)
-    _install_charlotte(app)                       # 1.1: optional, guarded
     app.setApplicationName(APP_NAME)
     app.setApplicationVersion(__version__)
     from .gui.widgets import app_icon

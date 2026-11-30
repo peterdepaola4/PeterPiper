@@ -982,6 +982,7 @@ class SetupDialog(QDialog):
             row = QTreeWidgetItem([str(i + 1), Path(it["nd2"]).name,
                                    f"{words} · {fetch}" if fetch else words])
             row.setData(0, Qt.UserRole, it["nd2"])
+            row.setData(0, Qt.UserRole + 1, it["status"])     # 4.1: for fetch updates
             row.setToolTip(1, it["nd2"])
             if cur and os.path.normcase(os.path.abspath(it["nd2"])) == cur:
                 fb = QFont(row.font(1))
@@ -994,7 +995,7 @@ class SetupDialog(QDialog):
                              "Queue (all done)" if its else "Queue")
         for b in (self.btn_q_open, self.btn_q_remove, self.btn_q_clear):
             b.setEnabled(bool(its))
-        nxt = batchqueue.next_after(None)
+        nxt = todo[0]["nd2"] if todo else None      # = next_after(None), no second read
         if nxt and not getattr(self, "_prefetched", False):
             self._prefetched = True                 # 4.0: fetch it while the user looks
             batchqueue.prefetch_next(None, 1)
@@ -1004,7 +1005,8 @@ class SetupDialog(QDialog):
                                      f"Next: {Path(nxt).name}")
 
     def _queue_fetch_changed(self, task) -> None:
-        """4.0: a movie of the queue being fetched - its status says how far."""
+        """4.0: a movie of the queue being fetched - its status says how far. 4.1: the
+        status comes from the list itself (no queue file read ~10 times a second)."""
         if task is None or task.kind not in ("fetch", "prefetch") or task.data.get("quiet"):
             return
         k = os.path.normcase(os.path.abspath(str(task.data.get("path") or "")))
@@ -1012,8 +1014,7 @@ class SetupDialog(QDialog):
             row = self.tree_queue.topLevelItem(i)
             nd2 = str(row.data(0, Qt.UserRole) or "")
             if os.path.normcase(os.path.abspath(nd2)) == k:
-                st = next((it["status"] for it in batchqueue.items()
-                           if os.path.normcase(os.path.abspath(it["nd2"])) == k), "todo")
+                st = str(row.data(0, Qt.UserRole + 1) or "todo")
                 words = STATUS_WORDS.get(st, st)
                 fetch = batchqueue.fetch_words(nd2) if st == "todo" else ""
                 row.setText(2, f"{words} · {fetch}" if fetch else words)

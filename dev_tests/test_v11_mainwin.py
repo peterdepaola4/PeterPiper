@@ -42,7 +42,8 @@ I) Smart auto-select (smartselect.py, guarded): hidden without the module; with 
    run(window, bin_name); several bins: a menu, one entry per bin with its n, and
    'Your bins...' -> review_dialog(window), also in step 2's More menu); asked again
    after SAVE; use_detector(None) ends a learner's busy state.
-B) also: extras_bar (2 buttons put in on main_window_ready) shows itself and still fits.
+B) also: a listener of main_window_ready gets the window (4.1: no extras row any
+   more - it was only for Charlotte's Web) and the window still fits.
 """
 from __future__ import annotations
 
@@ -250,8 +251,8 @@ def part_a():
     ok("A Results folder, Compare, Undo, Back in the top row",
        all(b.isVisible() for b in (w.btn_folder, w.btn_compare, w.btn_undo, w.btn_back)))
     ok("A not in a queue: no queue line", not w._queue_act.isVisible())
-    ok("A extras_bar: there, empty and hidden", w.extras_bar.layout().count() == 0
-       and not w.extras_bar.isVisibleTo(w))
+    ok("A no extras row (4.1: it held only Charlotte's Web)",
+       not hasattr(w, "extras_bar") and not hasattr(w, "add_extra"))
     w._dirty = False
     w.close()
     pump(0.3)
@@ -287,23 +288,17 @@ def check_layout(w, tag, pages=(1, 2, 3)):
 
 
 def part_b():
-    # two extras put in on main_window_ready (as part charlotte does)
-    from PySide6.QtWidgets import QPushButton
+    # a part listening to main_window_ready gets the window, menus built
     seen = []
 
-    def extras(window):
-        seen.append(hasattr(window, "extras_bar"))
-        b = QPushButton("Charlotte's Web")
-        b.setStyleSheet("QPushButton { background: #f7a8d0; color: #3a0a24; }")
-        window.extras_bar.layout().addWidget(b)
-        window.add_extra(QPushButton("Another extra"))
-    events.on("main_window_ready", extras)
+    def ready(window):
+        seen.append(window.menuBar() is not None and hasattr(window, "btn_save"))
+    events.on("main_window_ready", ready)
     try:
         w = make_window("movie_b")
     finally:
-        events.off("main_window_ready", extras)
-    ok("B extras_bar exists before main_window_ready; with buttons in it, it shows itself",
-       seen == [True] and not w.extras_bar.isHidden() and w.extras_bar.layout().count() == 2)
+        events.off("main_window_ready", ready)
+    ok("B main_window_ready reaches a listener once, with the window built", seen == [True])
     check_layout(w, "start")
     w._goto_step(0, user=True)
     place_background(w)                               # 4.0: the background comes first

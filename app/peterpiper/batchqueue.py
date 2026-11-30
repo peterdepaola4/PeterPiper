@@ -68,16 +68,21 @@ def mark(nd2: str, status: str) -> None:
     if status not in STATUSES:
         raise ValueError(status)
     its = items()
+    changed = False
     for it in its:
         if _key(it["nd2"]) == _key(nd2):
-            if not (status == "saved" and it["status"] == "exported"):
+            if not (status == "saved" and it["status"] == "exported") \
+                    and it["status"] != status:
                 it["status"] = status
-    _save(its)
+                changed = True
+    if changed:                         # 4.1: no rewrite / queue_changed for nothing
+        _save(its)
 
 
-def position(nd2: str) -> Optional[tuple]:
-    """(1-based index, total) of a file in the queue, or None."""
-    its = items()
+def position(nd2: str, its: Optional[List[dict]] = None) -> Optional[tuple]:
+    """(1-based index, total) of a file in the queue, or None. its: items() when
+    the caller has just read them (4.1: the file is then not read again)."""
+    its = items() if its is None else its
     for i, it in enumerate(its):
         if _key(it["nd2"]) == _key(nd2):
             return i + 1, len(its)

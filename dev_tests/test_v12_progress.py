@@ -28,7 +28,9 @@ D) real callers send fractions and details: history.find_runs_in_folder on a mad
    Compare's "Find my runs in a folder" (title with the folder, never empty for a drive
    root; fractions; details); the analysis window's AUTO-DETECT, TRACK and export on the
    synthetic movie (captured at ProgressStrip.update: fractions, "timepoint i of n",
-   each file written); a saved run read back through the bar (_load_roi_file);
+   each file written - 4.1: with the window's 10-a-second gate opened, so every
+   report the caller sends is seen; test_v41_batch checks the gate itself); a saved
+   run read back through the bar (_load_roi_file);
    history.find_previous_runs and the start screen's recent analyses with progress;
    save_graph_files names each file; compare.save names each file.
 E) screenshots of the working window and the analysis window's strip mid-progress.
@@ -359,8 +361,11 @@ def place_background(w):
 
 
 def part_d_window():
+    from peterpiper.gui import clickwin
     from peterpiper.gui.clickwin import ClickWindow
     ClickWindow._ask_previous_run = lambda self, runs, **k: None
+    # 4.1: the bar shows at most 10 reports a second; here every report is checked
+    clickwin._progress_gate = lambda strip, per_s=10.0: strip.update
     d = OUT / "data"
     d.mkdir(parents=True, exist_ok=True)
     src, exp = SM.load(d / "OUTPUT_made_up_movie" / "results")

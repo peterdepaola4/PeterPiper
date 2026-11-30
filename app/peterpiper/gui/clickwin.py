@@ -37,9 +37,9 @@ when an .nd2 analysed before is opened, the earlier runs are offered
 PeterPiper 1.1: opens maximized and needs no scroll bar at 1366 x 768 - the side panel
 shows ONE step page at a time (the step bar switches pages; rarely used things are in
 step 2's More menu and the File menu), with SAVE (+ an optional note, kept in the saved
-file's summary) and EXPORT always at its foot, and an empty extras row (extras_bar /
-add_extra) for other parts. A top row: Another file, Open results folder, Compare, Undo
-and - for a movie in the queue (batchqueue.py) - 'Movie 2 of 5', Skip, Next movie.
+file's summary) and EXPORT always at its foot. A top row: Another file, Open results
+folder, Compare, Undo and - for a movie in the queue (batchqueue.py) - 'Movie 2 of 5',
+Skip, Next movie.
 Hand-over to the app: next_request = {"nd2", "run"} ("close me and open this"),
 load_run_file(path); Compare's openRequested(dict) is followed. Events (events.py):
 main_window_ready, movie_opened, roi_added, roi_removed, saved, exported, movie_closed.
@@ -419,33 +419,37 @@ class _ElideButton(QPushButton):
             self.setText(txt)
 
 
-class _ExtrasBar(QWidget):
-    """1.1: a row for optional extras (e.g. part charlotte's button), at the foot of the
-    side panel under SAVE / EXPORT. Empty and hidden until a widget is put in it
-    (extras_bar.layout().addWidget(w) or ClickWindow.add_extra(w)); hidden again when
-    it is empty."""
+def _progress_gate(strip, per_s: float = 10.0):
+    """4.1: a job's progress reaches the bar (strip: W.ProgressStrip) at most per_s
+    times a second - some jobs report every frame or sheet step, up to ~200 a second.
+    The end (fraction >= 1) goes through at once; the latest report held back is shown
+    when its turn comes, unless something else (reset, the next job) wrote since."""
+    gap = 1.0 / per_s
+    st = {"t": -1e9, "pending": None, "seen": None}
 
-    def __init__(self) -> None:
-        super().__init__()
-        lay = QHBoxLayout(self)
-        lay.setContentsMargins(0, 0, 0, 0)
-        lay.setSpacing(6)
-        self.setObjectName("extras_bar")
-        self.hide()
+    def seen():
+        return strip.msg.text(), strip.bar.value(), strip.bar.maximum()
 
-    def childEvent(self, ev) -> None:                              # noqa: N802
-        super().childEvent(ev)
-        if ev.added() or ev.removed():
-            QTimer.singleShot(0, self._sync)
+    def show(a, k) -> None:
+        st["t"], st["pending"] = time.monotonic(), None
+        strip.update(*a, **k)
+        st["seen"] = seen()
 
-    def _sync(self) -> None:
-        try:
-            lay = self.layout()
-            has = any(lay.itemAt(i).widget() is not None and not lay.itemAt(i).widget().isHidden()
-                      for i in range(lay.count()))
-            self.setVisible(has)
-        except RuntimeError:                       # the window is gone
-            pass
+    def flush() -> None:
+        p, st["pending"] = st["pending"], None
+        if p is not None and seen() == st["seen"]:
+            show(*p)
+
+    def update(*a, **k) -> None:
+        f = a[0] if a else k.get("fraction")
+        wait = st["t"] + gap - time.monotonic()
+        if wait <= 0 or (f is not None and float(f) >= 1.0):
+            show(a, k)
+            return
+        if st["pending"] is None:
+            QTimer.singleShot(int(wait * 1000) + 1, strip, flush)
+        st["pending"] = (a, k)
+    return update
 
 
 def _has_outline(r) -> bool:
@@ -455,6 +459,7 @@ def _has_outline(r) -> bool:
 
 class ClickWindow(QMainWindow):
     _copyDone = Signal(str)                 # 1.2.2: the second copy finished (text)
+    _queueChanged = Signal()                # 4.1: queue_changed, on the UI thread
 
     def __init__(self, src: ImageSource, exp: Experiment, s: Settings) -> None:
         super().__init__()
@@ -607,9 +612,12 @@ class ClickWindow(QMainWindow):
         if getattr(exp, "export_tiffs", False):
             QTimer.singleShot(600, self._export_tiffs)
         # 1.1: the queue line follows changes made elsewhere; other parts follow us
+        # 4.1: through a signal - an export finishing in its own thread marks the queue,
+        # and widgets may only be changed on the UI thread
+        self._queueChanged.connect(self._update_queue)
         try:
             from .. import events
-            events.on("queue_changed", self._update_queue)
+            events.on("queue_changed", self._queue_changed_any_thread)
         except Exception:                                          # noqa: BLE001
             pass
         self._emit("main_window_ready", window=self)
@@ -1479,17 +1487,7 @@ class ClickWindow(QMainWindow):
         self.lbl_save_info = W.wrapped_label("Not saved yet.", muted=True)
         form.addRow(self.lbl_save_info)
         lay.addWidget(box)
-        # 1.1: optional extras from other parts (hidden while empty) - add_extra(widget)
-        self.extras_bar = _ExtrasBar()
-        lay.addWidget(self.extras_bar)
         lay.addStretch(1)
-
-    def add_extra(self, widget: QWidget) -> None:
-        """1.1: put an optional extra (a button of another part) in the extras row under
-        SAVE / EXPORT; the row shows itself."""
-        self.extras_bar.layout().addWidget(widget)
-        widget.show()
-        self.extras_bar._sync()
 
     def _style_next_box(self) -> None:
         """The page header in the theme's colours (again after a theme change)."""
@@ -1633,12 +1631,20 @@ class ClickWindow(QMainWindow):
         except Exception:                                          # noqa: BLE001
             pass
 
+    def _queue_changed_any_thread(self, **_kw) -> None:
+        """events 'queue_changed' (from any thread): _update_queue on the UI thread."""
+        try:
+            self._queueChanged.emit()
+        except RuntimeError:                       # the window is gone
+            pass
+
     def _update_queue(self, **_kw) -> None:
         """'Movie 2 of 5' + Skip / Next movie, for a movie in the queue."""
         bq = self._queue()
         try:
-            pos = bq.position(self.exp.nd2_path) if bq is not None else None
-            left = [it for it in bq.items() if it["status"] == "todo"
+            its = bq.items() if bq is not None else []         # 4.1: the file read once
+            pos = bq.position(self.exp.nd2_path, its) if its else None
+            left = [it for it in its if it["status"] == "todo"
                     and _same_path_key(it["nd2"]) != _same_path_key(self.exp.nd2_path)] \
                 if pos else []
         except Exception:                                          # noqa: BLE001
@@ -4062,22 +4068,26 @@ class ClickWindow(QMainWindow):
         self._refresh()
 
     # ========================================================= background
-    def _auto_background(self) -> None:
+    def _auto_background(self, found=None) -> None:
+        """The automatic background region (batch analysis). found (4.1): the result of
+        _find_auto_background() worked out elsewhere (batch: in a thread), as
+        (region or None, error or None); without it the search runs right here."""
         if self.background is not None:
             self._bg_tried = True
             return
-        self.progress.busy("Finding an empty background area...",
-                           detail=f"{self.exp.n_timepoints} timepoints of {self.exp.nd2_path}")
-        QApplication.processEvents()
-        try:
-            T = self.exp.n_timepoints
-            stacks = [self._load_frame(t) for t in sorted({0, T // 2, T - 1})]
-            bg, _msg = auto_background(stacks, self.exp.um_per_px,
-                                       float(getattr(self.settings, "background_max_um", 150)))
-        except Exception as exc:                                   # noqa: BLE001
-            bg = None
+        if found is None:
+            self.progress.busy("Finding an empty background area...",
+                               detail=f"{self.exp.n_timepoints} timepoints of "
+                                      f"{self.exp.nd2_path}")
+            QApplication.processEvents()
+            try:
+                found = (self._find_auto_background(), None)
+            except Exception as exc:                               # noqa: BLE001
+                found = (None, exc)
+            self.progress.unbusy()
+        bg, exc = found
+        if exc is not None:
             self.set_status(f"No empty area found automatically ({exc}).")
-        self.progress.unbusy()
         self.progress.reset("Ready.")
         self._bg_tried = True
         if self.background is not None:          # placed (or loaded) in the meantime
@@ -4092,6 +4102,15 @@ class ClickWindow(QMainWindow):
             self.set_status("No empty area found for the background - right-click an empty "
                             "area > 'Put the background region here'.")
         self._refresh()
+
+    def _find_auto_background(self):
+        """The frames read + the search of _auto_background, no widgets touched (4.1:
+        batch analysis runs it in a thread)."""
+        T = self.exp.n_timepoints
+        stacks = [self._load_frame(t) for t in sorted({0, T // 2, T - 1})]
+        bg, _msg = auto_background(stacks, self.exp.um_per_px,
+                                   float(getattr(self.settings, "background_max_um", 150)))
+        return bg
 
     def _place_background(self, x: float, y: float) -> None:
         r = background_at(self._load_frame(self.cur_t), y, x, self.exp.um_per_px)
@@ -4675,7 +4694,7 @@ class ClickWindow(QMainWindow):
         self._busy(True)
         self.progress.reset(label)
         self._runner = JobRunner(job, on_done=on_done, on_fail=self._on_fail,
-                                 on_progress=self.progress.update,
+                                 on_progress=_progress_gate(self.progress),
                                  on_cancel=self._on_cancelled, parent=self)
         self._runner.start()
 
@@ -4870,7 +4889,8 @@ class ClickWindow(QMainWindow):
             FuncJob(RT.update, self.src, self.exp, cells, self.background, int(self.t0 or 0),
                     prev, old, new, **kw),
             on_done=done, on_fail=failed, on_cancel=cancelled,
-            on_progress=self.progress.update, parent=self, exclusive=False, name="re-track")
+            on_progress=_progress_gate(self.progress), parent=self, exclusive=False,
+            name="re-track")
         self.btn_stop.setEnabled(True)
         self._retrack_runner.start()
 
@@ -6397,7 +6417,7 @@ class ClickWindow(QMainWindow):
             self._closed = True
             try:
                 from .. import events
-                events.off("queue_changed", self._update_queue)
+                events.off("queue_changed", self._queue_changed_any_thread)
             except Exception:                                      # noqa: BLE001
                 pass
             self._emit("movie_closed", nd2=str(self.exp.nd2_path))

@@ -25,11 +25,12 @@ import contextlib
 import csv
 import datetime as dt
 import io
+import threading
 import traceback
 from pathlib import Path
 from typing import Callable, Dict, List, Optional, Sequence
 
-from PySide6.QtCore import QElapsedTimer, Qt
+from PySide6.QtCore import QElapsedTimer, QEvent, QEventLoop, Qt, QTimer
 from PySide6.QtWidgets import (QApplication, QComboBox, QDialog, QFileDialog, QLabel,
                                QListWidget, QMessageBox, QTableWidget, QTableWidgetItem,
                                QVBoxLayout)
@@ -71,11 +72,24 @@ def _quiet(messages: List[str]):
         CW.save_settings = save_settings
 
 
+POLL_MS = 15                     # how often a waiting batch looks at the window's job
+
+
+def _pump(ms: int = POLL_MS) -> None:
+    """4.1: let the screen and the window's jobs run for about ms, then come back.
+    The thread sleeps between events (a local event loop), instead of calling
+    processEvents() in a tight loop - that kept the UI thread at full load
+    (millions of calls per movie) and slowed the worker threads."""
+    loop = QEventLoop()
+    QTimer.singleShot(int(ms), loop.quit)
+    loop.exec()
+
+
 def _wait(w, limit_s: float = 4 * 3600) -> bool:
     t = QElapsedTimer()
     t.start()
     while w._busy_now():
-        QApplication.processEvents()
+        _pump()
         if t.elapsed() > limit_s * 1000:
             return False
     QApplication.processEvents()
@@ -88,10 +102,31 @@ def _settle(w, quiet_ms: int = 300) -> None:
     t = QElapsedTimer()
     t.start()
     while t.elapsed() < quiet_ms:
-        QApplication.processEvents()
+        _pump()
         if w._busy_now():
             _wait(w)
             t.restart()
+
+
+def _background(w) -> None:
+    """The window's automatic background region, with the frames read and the region
+    searched in a thread (4.1: on a big movie that took seconds on the UI thread);
+    the same search, so the same region."""
+    if w.background is not None:
+        w._auto_background()
+        return
+    found: List[tuple] = []
+
+    def work() -> None:
+        try:
+            found.append((w._find_auto_background(), None))
+        except Exception as exc:                                   # noqa: BLE001
+            found.append((None, exc))
+    th = threading.Thread(target=work, name="peterpiper-batch-background", daemon=True)
+    th.start()
+    while th.is_alive():
+        _pump()
+    w._auto_background(found[0] if found else (None, RuntimeError("no result")))
 
 
 def export_dir_for(export_dir: str, path: str) -> str:
@@ -136,7 +171,7 @@ def analyse_one(path: str, s: Settings, progress: Optional[Callable[[str], None]
             w.export_in_background = False             # 4.0: the batch waits for its export
             w.auto_retrack = False
             _settle(w)                                 # jobs the window starts by itself
-            w._auto_background()
+            _background(w)
             for comp in list(w.rules):
                 i = w.cmb_comp.findData(comp)
                 if i < 0:
@@ -193,6 +228,10 @@ def analyse_one(path: str, s: Settings, progress: Optional[Callable[[str], None]
             except Exception:                                      # noqa: BLE001
                 pass
         QApplication.processEvents()
+        # 4.1: free this movie's window now (its frames, plots, timers); deleteLater
+        # alone waited for the end of the whole batch, so every movie's window was
+        # still alive while the next ones ran
+        QApplication.sendPostedEvents(None, QEvent.DeferredDelete)
     row["Messages"] = " | ".join(m.strip().replace("\n", " ")[:300] for m in msgs if m.strip())
     return row
 

@@ -5,7 +5,7 @@ download, and getting a DOI to cite. Nothing here needs to be done in code.
 
 ## What the repository already has
 
-- **The program**: `app/` (Python package `peterpiper`), `PeterPiperV4.1.bat` and `PeterPiperV4.1.command`
+- **The program**: `app/` (Python package `peterpiper`), `PeterPiperV4.2.bat` and `PeterPiperV4.2.command`
   (launchers and installers for Windows and Mac), `build/` (zip builder, manual builder, `set_github.py`).
 - **Every validation test**: `dev_tests/` (see `CONTRIBUTING.md`).
 - **Documentation**: `README.md` (the full manual; GitHub shows it on the front page),
@@ -60,14 +60,14 @@ This puts the address in Help > About PeterPiper, `CITATION.cff`, the manual's c
 
 1. Build and check the zip: `python build/build_zip.py --out release --unzip release`
    (it says "byte-identical to the repository" when the zip matches the code).
-2. GitHub > **Releases > Draft a new release**: tag `v4.1.0`, title `PeterPiper 4.1`, paste the
-   PeterPiper 4.1.0 part of `CHANGELOG.md`, attach `release\PeterPiperV4.1.zip` (one zip for
+2. GitHub > **Releases > Draft a new release**: tag `v4.2.0`, title `PeterPiper 4.2`, paste the
+   PeterPiper 4.2.0 part of `CHANGELOG.md`, attach `release\PeterPiperV4.2.zip` (one zip for
    Windows and Mac), **Publish**. The optional Mac workflow (`.github/workflows/mac-app.yml`)
-   attaches `PeterPiper-4.1.0-macOS-AppleChip.dmg` and `PeterPiper-4.1.0-macOS-Intel.dmg`.
+   attaches `PeterPiper-4.2.0-macOS-AppleChip.dmg` and `PeterPiper-4.2.0-macOS-Intel.dmg`.
    *Check for updates* in the program reads this release list (the newest release's tag,
    notes and these files), so keep the file names in this form.
 3. Users download the zip from the release page, extract it and double-click
-   `PeterPiperV4.1.bat` (Mac: `PeterPiperV4.1.command`; `READ ME.txt` says the rest).
+   `PeterPiperV4.2.bat` (Mac: `PeterPiperV4.2.command`; `READ ME.txt` says the rest).
 
 ## Get a DOI for papers (recommended)
 

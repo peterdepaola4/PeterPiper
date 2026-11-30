@@ -1,5 +1,47 @@
 # Changelog
 
+## PeterPiper 4.2.0 (2026-11-30)
+
+4.1.0 was a local test version and was never published: everything in its entry below
+is part of 4.2.0. Tracking and the measured values are unchanged from 4.1. Saved runs,
+ROI files and sessions of every earlier version open in 4.2.
+
+1. **Compare: "Your experiments".** An experiment is your folder of movies from one day
+   or run (the old "groups" - the same saved data, a new name): *New experiment*,
+   rename, drag movies in, delete an empty experiment; other movies sit under "Not in
+   an experiment". Tick a whole experiment or single movies. Each movie is listed
+   **once**, with its best analysis (your newest SAVE, else the newest export, else
+   the newest autosave); nothing is deleted. Right-click a movie: *Use an older
+   analysis ▸* (date, kind, note), *Open in analysis*, *Show in folder*, *Rename*,
+   *Colour*, *Move to experiment*, *Remove from the list*. The list shows only Movie,
+   Cell line and Cells (date saved, kind of save, note, user and version on hover);
+   one *More ▾* button replaces the List / Groups / Output files / Add runs menus;
+   "N movies are not on this computer - Find them…". Movies load in the background
+   ("loading…") and are remembered once loaded, so the window opens fast.
+2. **The graph panel** (Compare and the analysis window's Graphs & export page): four
+   rows of dropdowns - *Plot*, *Against*, *One line per* (movie, experiment, cell
+   line, all pooled; not in the analysis window) and *Only cells where* (*+ Add a
+   rule*: the 4.1 rule rows; "included cells" is still the default rule). *+ split
+   by a measure* adds an optional *Split by* row (the old Z / binned by / coloured
+   by). Only choices that every ticked movie has are offered, so no more empty plots;
+   a choice that stops fitting switches with a short note ("Not every movie has
+   mCherry - showing Cy5."). A plain message instead of empty axes ("Tick at least
+   one movie on the left", "Loading 3 movies…"). Zoom with the mouse wheel, drag to
+   move, *Reset zoom*. The typed sentence, recent graphs and saved graphs are in the
+   *Graphs ▾* menu (*Type it as a sentence…*, *Recent graphs ▸*, *Save this graph…*,
+   *Saved graphs ▸*, *Split by a measure*). At the bottom: "N cells from M movies",
+   *Reset zoom*, *Save picture*, *Export table*, *Options ▾*, *Graphs ▾* - nothing
+   is cut off. A movie without a known cell line shows as "Unknown cell line".
+3. **Version 4.2.0**: `PeterPiperV4.2.bat` / `PeterPiperV4.2.command`, install folder
+   `.PeterPiperV4.2`. It reuses an identical 4.1 or 4.0 install (nothing to
+   download) and offers to take in PeterPiper 4.1 and 4.0 (developer copies with
+   `.git` are left alone). From 4.0 or 4.1, *Check for updates* offers 4.2 as a new
+   program folder.
+
+New developer tests: `test_v42_compare.py`, `test_v42_graphs.py`. The older Compare
+tests were changed on purpose for one row per movie (older analyses via *Use an older
+analysis*; only empty experiments can be deleted).
+
 ## PeterPiper 4.1.0 (2026-11-29)
 
 Tracking and the measured values are unchanged: the same movie gives the same ROIs

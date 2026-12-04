@@ -150,6 +150,11 @@ def capture() -> dict:
     for who in ("Sam", "Alex", "Jo"):
         users.add_user(who)
     users.activate("Sam")
+    # Sam's own colour theme (every user has one) is THEME here, so the start window
+    # shows it chosen - and the other colours with their lock, as a new user sees them
+    from peterpiper import themegift, userprefs
+    userprefs.save(themegift.TOPIC, {"theme": THEME})
+    themegift._cache.clear()
     theme.apply(APP, THEME, 11.0)
     S: dict = {}
 
@@ -165,6 +170,11 @@ def capture() -> dict:
         a, b = (v.glw.mapTo(w, v.glw.mapFromScene(v.vb.mapViewToScene(QPointF(x, y))))
                 for x, y in ((x0, y0), (x1, y1)))
         return [a.x(), a.y(), b.x() - a.x(), b.y() - a.y()]
+
+    def tools_row(w):
+        """Add, Remove and 'More tools' on the Draw page, as one box."""
+        a, c = rect(w, w._tool_btn["add"]), rect(w, w.btn_tools)
+        return [a[0], min(a[1], c[1]), c[0] + c[2] - a[0], max(a[3], c[3])]
 
     def shot(top, name, anchors, crop=None):
         for hidden in ("btn_smart", "smart_box"):    # an optional extra: not in this guide
@@ -253,7 +263,8 @@ def capture() -> dict:
         wait(w)
         if shots:
             shot(w, "draw_cells", {
-                "auto": rect(w, w.btn_auto), "resize": rect(w, w._tool_btn["resize"]),
+                "auto": rect(w, w.btn_auto), "tools": tools_row(w),
+                "quick": rect(w, w.btn_quick),
                 "next": rect(w, w.flow.btn_next), "bg": in_image(w, *w.background.bbox),
                 "cell": in_image(w, *w.cells[3]["nucleus"].bbox),
                 "image": in_image(w, 0, 0, src.height, src.width)})
@@ -313,6 +324,8 @@ def capture() -> dict:
     analyse("example movie 4", 6, 0.25)
 
     print("start window, users, Compare", flush=True)
+    theme.switch(SHOT_THEME.get("start", THEME))   # before the window is made: its Theme
+    pump(0.2)                                      # list then shows this theme chosen
     d = setup.SetupDialog()
     d.resize(*WIN)
     d.show()
@@ -368,7 +381,7 @@ PAGES = [
          lead="Tell PeterPiper where the background is, and let it find the cells.",
          pointers=[("bg", "First pick an empty, dark place as the background", "box"),
                    ("auto", "AUTO-DETECT finds the cells", "box"),
-                   ("resize", "Resize: click a cell, then scroll the mouse wheel", "box"),
+                   ("tools", "Add or Remove a cell yourself. More tools: resize, split, merge", "box"),
                    ("next", "Then press Track 20 cells", "box")]),
     dict(n="3", title="Track & check", shot="track",
          lead="Every cell is followed through the whole movie and measured.",
@@ -402,9 +415,10 @@ PAGES = [
         ("Your movie file is only read. Results go into a new folder next to it.",
          ("graphs", "where", 8)),
         ("Something missing? Find my earlier work... looks for it.", ("start", "find", 14)),
-        ("Not sure what a button does? Rest the mouse on it.", None),
-        ("One zip for Windows and Mac. Everything runs on this computer - nothing is "
-         "uploaded.", None)]),
+        ("In a hurry? Quick mode asks a few questions with pictures: click the best one.",
+         ("draw_cells", "quick", 10)),
+        ("Not sure what a button does? Rest the mouse on it. Everything runs on this "
+         "computer - nothing is uploaded.", None)]),
     dict(kind="get", title="Get started", items=[
         "Get the PeterPiper zip from your lab, or from the project page (its address is "
         "at the top of READ ME.txt).",
@@ -425,7 +439,7 @@ MOVIE = [
     ("1 Start", "start", [("Press Analyse movies and choose your .nd2 movie", "analyse", 3.5)]),
     ("2 Draw", "draw_bg", [("First pick an empty, dark place as the background", "use", 3.5)]),
     ("2 Draw", "draw_cells", [("AUTO-DETECT finds the cells", "auto", 3.0),
-                              ("Resize: click a cell, then scroll the mouse wheel", "resize", 3.0),
+                              ("Add or Remove a cell yourself - More tools: resize, split, merge", "tools", 3.5),
                               ("Then press Track 20 cells", "next", 2.5)]),
     ("3 Track & check", "track", [("Every cell is followed through the whole movie", "image", 1.5),
                                   ("A trace for every cell", "traces", 3.0),

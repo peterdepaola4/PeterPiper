@@ -683,7 +683,7 @@ def part_o(app, d):
 def part_p():
     print("\n--- P) the time step changes part-way")
     from peterpiper import provenance as PV
-    from peterpiper.config import Experiment, step_change, uneven_gaps
+    from peterpiper.config import Experiment, find_parts, step_change, uneven_gaps
     even = [30.0 * i for i in range(40)]
     late = list(even)
     for i in range(20, 40):
@@ -700,26 +700,35 @@ def part_p():
     def exp(times, spf):
         return Experiment(nd2_path=str(OUT / "steps.nd2"), out_dir=str(OUT / "res_p"),
                           channels=["GFP"], n_timepoints=len(times), width=64, height=64,
-                          um_per_px=0.5, seconds_per_frame=spf, frame_gaps=uneven_gaps(times))
+                          um_per_px=0.5, seconds_per_frame=spf, frame_gaps=uneven_gaps(times),
+                          parts=find_parts(times))   # 4.4 times: the movie's parts, as
+    #                                                  nd2io.describe fills them
     e2, e1, el = exp(two, 10.0), exp(even, 30.0), exp(late, 30.0)
     w = e2.step_warning()
-    ok("P the warning says where, how, what is not right and what is",
-       "from timepoint 30 on" in w and "every 2 min" in w and "not every 10 s" in w
-       and "half-times and slopes after timepoint 30 are not right" in w
-       and "measured values" in w and "are right" in w, w)
+    # 4.4 times: no longer a warning - the parts in plain words (was: 'from timepoint 30
+    # on ... not every 10 s ... are not right ... The measured values ... are right')
+    ok("P the line says where and how, and that every time uses these steps",
+       "timepoints 1-30 every 10 s" in w and "31-50 every 2 min" in w
+       and "uses these steps" in w and "not right" not in w, w)
+    # 4.4 times: (was: 'Careful: ... times after it are not right here ...')
     ok("P the short line for the analysis pages", e2.step_warning(short=True) ==
-       "Careful: this movie's time step changes at timepoint 30 - times after it are not "
-       "right here (the measured values are).")
+       "This movie's time step changes at timepoint 30: every time here follows the movie's "
+       "own steps.")
     ok("P one time step / one late timepoint: no warning at all",
        e1.step_warning() == "" and el.step_warning() == "" and e1.step_change() is None)
     s = PV._step_sentence(e2)
+    # 4.4 times: the Methods state the parts (was: 'from timepoint 30 on: one image every
+    # 2 min, 20 steps ... not exact')
     ok("P the Methods say so too (and nothing for an even movie)",
-       "from timepoint 30 on: one image every 2 min, 20 steps" in s and "not exact" in s
+       "timepoints 1-30 every 10 s, 31-50 every 2 min" in s and "sum of the time steps" in s
+       and "not exact" not in s
        and PV._step_sentence(e1) == "" and PV._step_sentence(el) == "", s)
     x2, _l = e2.time_axis(50, 0)
     x1, _l = e1.time_axis(40, 0)
-    ok("P the numbers are untouched in 4.3: time = timepoint x the interval",
-       float(x2[49]) == 49 * 10.0 / 60.0 and float(x1[39]) == 39 * 30.0 / 60.0)
+    # 4.4 times: the two-step movie now follows its steps (was: x2[49] == 49 * 10 / 60);
+    # the one-step movie is untouched
+    ok("P one time step: time = timepoint x the interval; two steps: the sum of the steps",
+       float(x2[49]) == (29 * 10.0 + 20 * 120.0) / 60.0 and float(x1[39]) == 39 * 30.0 / 60.0)
 
 
 def main():

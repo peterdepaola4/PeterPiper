@@ -256,6 +256,9 @@ class RunData:
     key: str = ""
     path: str = ""
     nd2: str = ""
+    # 4.4: [(first timepoint, time step in s), ...] of a movie whose time step changes
+    # part-way (config.find_parts); [] = one time step (seconds_per_frame), as before
+    parts: List[tuple] = field(default_factory=list)
     _cache: dict = field(default_factory=dict, repr=False)
 
     # ---------------------------------------------------------------- shape
@@ -286,11 +289,30 @@ class RunData:
     def minutes(self) -> bool:
         return self.seconds_per_frame > 0
 
+    def time_parts(self) -> List[tuple]:
+        """4.4: the parts when the movie has several time steps, else []."""
+        from .config import clean_parts
+        return clean_parts(self.parts) if self.minutes else []
+
     @property
     def time(self) -> np.ndarray:
-        """Time from the baseline: minutes when the frame interval is known, else timepoints."""
+        """Time from the baseline: minutes when the frame interval is known, else timepoints.
+        4.4: a movie with several time steps: the sum of its steps."""
+        p = self.time_parts()
+        if p:
+            from .config import part_minutes
+            return part_minutes(p, self.n_t, self.b0)
         steps = np.arange(self.n_t, dtype=float) - self.b0
         return steps * self.seconds_per_frame / 60.0 if self.minutes else steps
+
+    def _at_minutes(self, v: float) -> int:
+        """The 0-based timepoint at v minutes from the baseline (may be outside the
+        movie). 4.4: several time steps: the nearest timepoint on the real time axis."""
+        p = self.time_parts()
+        if p:
+            from .config import part_index
+            return part_index(p, self.n_t, self.b0, v)
+        return self.b0 + int(round(v * 60.0 / self.seconds_per_frame))
 
     @property
     def time_label(self) -> str:
@@ -326,7 +348,7 @@ class RunData:
         if unit == "frame":
             i = int(round(v)) - 1
         elif unit == "min" and self.minutes:
-            i = self.b0 + int(round(v * 60.0 / self.seconds_per_frame))
+            i = self._at_minutes(v)
         else:
             i = self.b0 + int(round(v))
         return i if 0 <= i < self.n_t else None
@@ -343,7 +365,7 @@ class RunData:
             if q.unit == "frame":
                 i = int(round(v)) - 1
             elif q.unit == "min" and self.minutes:
-                i = self.b0 + int(round(v * 60.0 / self.seconds_per_frame))
+                i = self._at_minutes(v)
             else:
                 i = self.b0 + int(round(v))
             return int(np.clip(i, 0, T - 1))
@@ -383,7 +405,8 @@ class RunData:
                        seconds_per_frame=float(getattr(exp, "seconds_per_frame", 0) or 0),
                        um_per_px=float(getattr(exp, "um_per_px", 0) or 0),
                        condition=_condition(nm) if condition is None else str(condition),
-                       group=group, key=key or nd2 or nm, path="", nd2=Path(nd2).name)
+                       group=group, key=key or nd2 or nm, path="", nd2=Path(nd2).name,
+                       parts=list(exp.time_parts()) if hasattr(exp, "time_parts") else [])
 
     @staticmethod
     def from_run(run, condition: Optional[str] = None, group: str = "",
@@ -405,7 +428,8 @@ class RunData:
                        baseline=int(run.baseline), seconds_per_frame=float(run.seconds_per_frame),
                        um_per_px=float(getattr(run, "um_per_px", 0) or 0),
                        condition=_condition(run.nd2 or nm) if condition is None else condition,
-                       group=group, key=str(run.path), path=str(run.path), nd2=run.nd2)
+                       group=group, key=str(run.path), path=str(run.path), nd2=run.nd2,
+                       parts=list(getattr(run, "parts", None) or []))
 
 
 def load_rundata(path, condition: Optional[str] = None) -> RunData:
@@ -1297,7 +1321,8 @@ def compute(runs: Sequence[RunData], spec: GraphSpec,
             res.groups.append(GroupSeries(f"{g} (n = {len(mem)})", gcols[g], tt, mu, er,
                                           np.zeros(0), n))
         if len({len(r.time) for r, *_ in per_run}) > 1 or \
-                len({r.seconds_per_frame for r, *_ in per_run}) > 1:
+                len({r.seconds_per_frame for r, *_ in per_run}) > 1 or \
+                len({tuple(r.time_parts()) for r, *_ in per_run}) > 1:      # 4.4
             res.notes.append("The runs have different times: each mean uses the cells that have "
                              "a value at that time (nothing interpolated).")
     elif shape in ("scatter", "binned"):

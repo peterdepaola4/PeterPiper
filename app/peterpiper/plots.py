@@ -173,10 +173,13 @@ def export_prism(path: str, exp: Experiment, s: Settings, M: Measurements,
                      f"{float(getattr(s, 'low_bg_multiple', 1.5) or 0):g}x; still measured)",
                      "flag", np.asarray([1.0 if r["low"] else 0.0 for r in rows], float), names))
         flags = " " + flag_note(M, cells, b, s)
+    how = "timepoint x your frame interval (the file's time stamps are not used)"
+    steps = exp.parts_text() if hasattr(exp, "parts_text") else ""
+    if steps:                        # 4.4: a movie whose time step changes part-way
+        how = f"the sum of the movie's own time steps ({steps})"
     return write_pzfx(path, x, xlabel, data if time_courses else [],
                       notes=f"{label} - {Path(exp.nd2_path).name}. Included cells only; "
-                            f"X = time from the baseline (timepoint {b + 1} = 0), as timepoint "
-                            f"x your frame interval (the file's time stamps are not used)."
+                            f"X = time from the baseline (timepoint {b + 1} = 0), as {how}."
                             + (f" Baseline drift = slope of a straight-line fit through "
                                f"timepoints {drift[0]}-{drift[1]}." if drift else "") + flags,
                       template=template, columns=cols, provenance=provenance)

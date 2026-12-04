@@ -146,8 +146,15 @@ UUID = re.compile(r"[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-
 T1, SPF1, BASE1 = 24, 30.0, 4
 
 
+APPNAME = re.compile(r"PeterPiperV\d+\.\d+")                 # the program's own name ...
+VERSION = re.compile(r"(?<![\d.])\d+\.\d+\.\d+(?![\d.])")    # ... and version (4.3.0 / 4.4.0)
+
+
 def _mask(text: str, ids: dict) -> str:
     text = DATE.sub("<date>", text)
+    # the old code is 4.3.0 and the new is 4.4.0: the name and the version it writes into
+    # its files are not what this comparison is about
+    text = VERSION.sub("<version>", APPNAME.sub("<program>", text))
     return UUID.sub(lambda m: ids.setdefault(m.group(0).upper(), f"<id{len(ids)}>"), text)
 
 
@@ -219,9 +226,9 @@ def dump(root: Path) -> None:
     d["exp texts"] = json.dumps([e.stamps_note(), e.stamps_note(20.0), e.gaps_text(),
                                  e.step_warning(), e.step_warning(short=True),
                                  repr(e.step_change())])
-    d["methods parameter table"] = json.dumps([[str(v) for v in r]
-                                               for r in PV.parameter_table(s, e)])
-    d["methods text"] = PV.methods_text(s, e, versions={})
+    d["methods parameter table"] = _mask(json.dumps([[str(v) for v in r]
+                                                     for r in PV.parameter_table(s, e)]), {})
+    d["methods text"] = _mask(PV.methods_text(s, e, versions={}), {})   # (the version in it)
     d["kinetics methods"] = json.dumps([K.methods(True), K.methods(False), K.METHODS])
     # ---- the export
     res = run_export(e.out_dir, e, s, export_comps(M),

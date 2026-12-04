@@ -1,6 +1,11 @@
 PeterPiper 4.4  -  quick start  (Windows and Mac: the same folder)
 ===================================================================
 Full manual: README.html (double-click it - it opens in your web browser).
+NEW HERE? Start with the picture guide (4.4). In this folder open
+  docs > guide > "PeterPiper - first look.pdf"  - 10 pages of pictures, from
+  opening a movie to the graphs - or the 1-minute movie beside it
+  ("PeterPiper - first look.mp4"). In the program: start screen > More >
+  "First look: ...", and the Help menu of the analysis window.
 Project page: https://github.com/peterdepaola4/PeterPiper
 
 FIRST: UNPACK THE ZIP
@@ -186,6 +191,12 @@ START SCREEN  (1.1)
   Right: RECENT ANALYSES (double-click: the movie opens with that run loaded)
   and QUEUE. Footer: Saved files, Storage & cloud, Check for updates, More
   (batch, Prism templates, export / import profile), text size, theme.
+  FIRST LOOK (4.4; in More, and in the analysis window's Help menu):
+    "First look: picture guide (PDF)"  10 pages of pictures, from opening a
+                                       movie to the graphs
+    "First look: 1-minute movie"       the same steps as a short movie
+  They open in your computer's own PDF reader and movie player. The two
+  files are in the PeterPiper folder (docs > guide).
   THEME (4.4): every user has the dark and the light theme and one colour
   theme of their own. The other colour themes are shown in the Theme list
   with a lock.
@@ -212,12 +223,28 @@ ANALYSED BEFORE?
 ANALYSIS WINDOW  -  four pages, shown across the top
   1 Start > 2 Draw > 3 Track & check > 4 Graphs & export.  BACK is always
   there (on Draw it goes to the start window); NEXT (top right) says what
-  comes next ("Track 18 cells", "Graphs & export", "Next movie"). The line
-  under the pages says what to do now; rest the mouse on any control for
-  what it does. Top right: Results folder, Compare runs, Undo (Ctrl+Z) - and
-  in a queue "Movie 2 of 5", Skip, Next movie. Bottom: one status line, the
-  last autosave and the task button (exports, copies, uploads running in the
-  background - Next movie never waits for them).
+  comes next ("Track 18 cells", "Graphs & export", "Next movie"). 4.4:
+  Results folder, Compare runs and Undo (Ctrl+Z) are in the same row, beside
+  NEXT - and in a queue "Movie 2 of 5", Skip, Next movie. Rest the mouse on
+  any control for what it does.
+  ONE PLACE FOR MESSAGES (4.4): two lines under the page buttons.
+    Line 1   what to do now.
+    Line 2   (small) what just happened - the last result. A long message
+             is cut to fit on one line: rest the mouse on it, or click
+             "More about this", for the whole text.
+  The bar at the bottom shows no messages any more. It keeps the last
+  autosave ("Autosaved 16:25") and the task button (exports, copies, uploads
+  running in the background - Next movie never waits for them). A job under
+  the image (auto-detect, tracking) still has its own short line there.
+  FIRST TIME HERE? (4.4): on your first 3 movies a small card shows at most
+  three steps for the page you are on ("First time here?  Step 2 of 4").
+  "Got it" hides it on this page for this movie; "Don't show again" stops
+  it. Help > "Show the guide again" brings it back. Only a count is kept
+  (guide.json in your own folder). IT: PETERPIPER_NO_GUIDE=1 = never by
+  itself, nothing counted.
+  TEXT (4.4): three sizes - title, normal, small - and the normal text is a
+  little bigger than before. View > Larger text (Ctrl +), Smaller text
+  (Ctrl -) and Normal text size (Ctrl 0) work as before.
   4.3: BACK never waits, also on a slow drive (your work is saved in the
   background; nothing is lost). THE MOVIE IN MEMORY: a small bar under the
   time slider shows how much of the movie has been read into memory
@@ -231,17 +258,38 @@ ANALYSIS WINDOW  -  four pages, shown across the top
 
   2  DRAW - TWO SHORTCUTS AT THE TOP  (4.4)
        QUICK MODE: JUST PICK  the whole movie by one click per question,
-       with zoomed pictures and two or three big choices (keys 1 / 2 / 3
-       work too; no typing, no mouse wheel):
-         "Which picture shows your cells best?"  (one picture per channel)
-         "Where is the background?"   "Which outline fits best?"
-         "Keep this cell?"  - then the cells are followed by themselves -
-         "Did it follow the cell?"  and, for a cell that was lost,
+       with zoomed pictures and two to four big choices (keys 1 / 2 / 3 / 4
+       work too; no typing, no mouse wheel). Every picture has its own
+       brightness, so you can see what the question is about.
+         "Which picture shows your cells best?"
+             the same place in each channel, one picture per channel (at
+             most 4), nothing chosen beforehand. Your click sets the
+             channel the cells are drawn and followed on. Not asked with
+             one channel, after "Do it like ...", or when cells are drawn
+             already.
+         "Where is the background?"
+             the proposed squares; a short line under each says what is
+             in it ("Empty", "2 dim cells").
+         "Which outline fits best?"   Tighter / As found / Wider
+         "Keep this cell?"
+             only the cells PeterPiper is unsure about (at most 8):
+             Keep / Leave out / Not sure.
+         - then the cells are followed by themselves -
+         "Did it follow the cell?"
+             only the cells the checks flagged (at most 8): Yes / No -
+             leave it out / Try to fix it. A cell that leaves the picture
+             is asked as "Keep this cell?" with two choices: Keep it /
+             Leave it out.
          "Which one follows it best?"
-       BACK goes one step back; STOP HERE keeps what was done. Every click
-       does exactly what the buttons on the pages do, so the numbers are
-       the same as by hand. Quick mode does not ask about every cell: you
-       can still check them all on Track & check.
+             after "Try to fix it": three ways side by side, each with its
+             own short name, all on the same part of the image.
+       "Question N" counts the questions (no total). BACK goes one step
+       back; STOP HERE keeps what was done. The end card says "Done: N
+       cells followed", and says plainly when many cells are dim or when
+       something bright crossed the background square. Every click does
+       exactly what the buttons on the pages do, so the numbers are the
+       same as by hand. Quick mode does not ask about every cell: you can
+       still check them all on Track & check.
        DO IT LIKE ...  sets this movie up like a kind of movie you taught
        PeterPiper (TEACH, under 3 Track & check): pick its name. Nothing is
        ever applied by itself - only when you pick it - and UNDO puts your
@@ -276,8 +324,14 @@ ANALYSIS WINDOW  -  four pages, shown across the top
                         SLIDER under it then keeps only the N brightest.
        SMART AUTO-SELECT (beside it) picks cells the way YOU do, learned
                         from movies you drew by hand (README section 6.15).
+       4.4: under AUTO-DETECT there is one row of three buttons: ADD,
+       REMOVE and MORE TOOLS. "More tools" opens a list of the other five
+       tools. Pick one to turn it on: the button then says which one, in
+       that tool's colour ("More tools: Split"). The tools, the wheel and
+       the keys work as before - only the place of the buttons changed.
        ADD     click each one (then SCROLL to make it bigger / smaller)
        REMOVE  click an ROI to delete it
+       In MORE TOOLS:
        DRAW BY HAND  click around an outline, double-click to finish
        RESIZE  click a cell, then SCROLL (12 % per notch, no limit; 4.3:
                gentle with a trackpad too - a mouse wheel is as before)
@@ -311,6 +365,7 @@ ANALYSIS WINDOW  -  four pages, shown across the top
        Play (space bar) under the image: watch the outlines follow the cells.
        TRACES (right): tick / untick cells (THE place to include / exclude),
        the BASELINE TIMEPOINT (time 0, F/F0 = 1) and Undo, beside the list.
+       4.4: the list fills fast, also with hundreds of cells.
        X BG column (4.1): each channel's cell mean / background mean at the
        baseline, e.g. "GFP 0.8x low, Cy5 5.0x" (hover for the numbers).
        A LOW cell is only FLAGGED - every value is kept everywhere (traces,

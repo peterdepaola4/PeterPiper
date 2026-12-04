@@ -7,6 +7,8 @@ ROIs and the same numbers. One thing changes on purpose: a movie whose time step
 part-way now gets the right times (item 8); a movie with one time step is number for
 number as before. Saved runs, ROI files and sessions of every earlier version open in
 4.4. The program folder is now always `PeterPiper` and updates itself in place (item 9).
+The analysis window has a calmer look, with a first-time guide (item 10), and a picture
+guide and a 1-minute movie for new users come with the program (item 11).
 
 1. **Starred graphs in Compare.** *Star this graph* (top right of the graph) keeps the
    graph you are looking at: the view AND its movies and experiments, with a small
@@ -29,13 +31,29 @@ number as before. Saved runs, ROI files and sessions of every earlier version op
    greyed, with the reason on hover. *Rename or delete ...* is in the same menu. The
    batch window's settings list offers the taught kinds too.
 4. **Quick mode: just pick** (Draw page): the whole movie by one click per question,
-   with zoomed pictures and two or three big choices (keys 1 / 2 / 3 work too; no
-   typing, no mouse wheel). *Which picture shows your cells best?* (one picture per
-   channel), *Where is the background?*, *Which outline fits best?*, *Keep this
-   cell?*, then the cells are followed by themselves, *Did it follow the cell?* and,
-   for a cell that was lost, *Which one follows it best?*. *Back* goes one step back,
-   *Stop here* keeps what was done. Every click does exactly what the buttons on the
-   pages do, so the numbers are the same as by hand.
+   with zoomed pictures and two to four big choices (keys 1 / 2 / 3 / 4 work too; no
+   typing, no mouse wheel). Every click does exactly what the buttons on the pages
+   do, so the numbers are the same as by hand. Every picture has its own brightness
+   range, so a dim cell beside a bright one can still be seen (for looking only).
+   - *Which picture shows your cells best?* - the same place in each channel, one
+     picture per channel (at most 4), nothing chosen beforehand. The click sets the
+     channel the cells are drawn and followed on. Not asked when the movie has one
+     channel, after *Do it like ...*, or when cells are drawn already.
+   - *Where is the background?* - the proposed squares, each with a short line under
+     it ("Empty", "2 dim cells").
+   - *Which outline fits best?* - *Tighter*, *As found* or *Wider*.
+   - *Keep this cell?* - only the cells PeterPiper is unsure about (at most 8):
+     *Keep*, *Leave out*, *Not sure*.
+   - Then the cells are followed by themselves. *Did it follow the cell?* - only the
+     cells the checks flagged (at most 8): *Yes*, *No - leave it out*, *Try to fix
+     it*. A cell that leaves the picture is asked as *Keep this cell?* with two
+     choices: *Keep it*, *Leave it out*.
+   - *Which one follows it best?* (after *Try to fix it*) - three ways side by side on
+     one common part of the image, each with its own short name under it.
+   - The progress reads "Question N" (no total) and its line never goes back. *Back*
+     goes one step back, *Stop here* keeps what was done. The end card says "Done: N
+     cells followed", and says plainly when many cells are dim or when something
+     bright crossed the background square.
 5. **Admin: the lab's tools** (start window, *Lab (Admin)* - only an Admin sees it, and
    it opens only with the Admin's password):
    - *Look at someone's analyses* - view only: tick their movies, make graphs, star
@@ -58,6 +76,7 @@ number as before. Saved runs, ROI files and sessions of every earlier version op
 7. **Smaller things.** Compare no longer says "Not every movie has ..." for a channel
    that none of the movies has. The choices in Compare's *Show* box are short enough
    to be read whole. A rare crash just after the ROI troubleshooter closed is fixed.
+   The cell list on the Track & check page fills fast, also with hundreds of cells.
 8. **A movie whose time step changes part-way gets the right times.** 4.3 only warned
    about such a movie (fast first, then slow: "times after it are not right here"). 4.4
    reads the movie's own time stamps and uses its steps. A new time step counts when
@@ -120,9 +139,40 @@ number as before. Saved runs, ROI files and sessions of every earlier version op
      offers to take the older versions in, as before. Users, settings and runs are
      shared as before (`PeterPiper data`).
    - A developer copy (a git folder) is never changed.
+10. **A calmer analysis window.** Nothing measured changed: the same clicks give the
+    same ROIs, the same tracking and the same numbers.
+    - **One message area**: two lines under the page buttons. Line 1 says what to do
+      now. Line 2 (small, one line) says the last result; a long message is cut to
+      its first sentence, with the whole text on hover and behind *More about this*.
+      The bottom bar shows no messages any more - it keeps "Autosaved hh:mm" and the
+      background-tasks button. The job bar under the image still has its own short
+      line (e.g. "Tracking finished.").
+    - *Results folder*, *Compare runs...* and *Undo* are in the page-button row.
+    - **Draw page**: AUTO-DETECT, then one row with **Add**, **Remove** and **More
+      tools** (*Draw by hand*, *Resize*, *Split*, *Merge*, *Add to cell*). With one of
+      these on, the button says which, in that tool's colour - e.g. "More tools:
+      Split". The tools, the shortcuts and the wheel are unchanged.
+    - **Three text sizes** (title, normal, small). The normal text is a little bigger
+      (at 1366 x 768: 11 px, was 10). Ctrl + / - / 0 work as before.
+    - **A first-time guide**: a small card "First time here?  Step n of 4" with at
+      most three steps for the page shown. *Got it* hides it on this page for this
+      movie; *Don't show again* stops it. It shows by itself for a person's first 3
+      movies; *Help > Show the guide again* brings it back. Only a count is kept
+      (`guide.json` in the user's own folder). `PETERPIPER_NO_GUIDE=1`: never by
+      itself, and nothing is counted. The start window has no card.
+    - Small fixes: a "BG n" name of a square at the top edge of the image stays inside
+      the image; a console warning ("Failed to disconnect ...") is gone.
+11. **First look.** A picture guide (`docs/guide/PeterPiper - first look.pdf`, 10
+    pages) and a 1-minute movie (`docs/guide/PeterPiper - first look.mp4`) come in the
+    program folder. Start window: *More* > *First look: picture guide (PDF)* and
+    *First look: 1-minute movie*; the analysis window has the same two under *Help*.
+    They open with the computer's own PDF reader and movie player. (A GIF of the
+    movie is in the repository for the web page; it is not in the zip.)
 
-New developer tests for items 8 and 9: `test_v44_times.py` (83 checks) and
-`test_v44_onefolder.py` (102 checks).
+New developer tests: `test_v44_stars.py` (124 checks), `test_v44_teach.py` (86),
+`test_v44_admin.py` (166), `test_v44_themegift.py` (27), `test_v44_times.py` (83),
+`test_v44_onefolder.py` (102), `test_v44_look.py` (126) and `test_v44_firstlook.py`
+(12).
 
 ## PeterPiper 4.3.0 (2026-12-04)
 

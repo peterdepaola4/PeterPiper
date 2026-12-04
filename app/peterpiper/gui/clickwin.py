@@ -3339,14 +3339,16 @@ class ClickWindow(QMainWindow):
 
     def _redraw_background(self) -> None:
         """'Redraw background' in the not-steady note: the drawn timepoint, the
-        background picker with 'Draw my own' on (TRACK & MEASURE again afterwards)."""
+        background picker with 'By hand' on (afterwards only the background is measured
+        again, by itself)."""
         if self.t0 is not None and self.cur_t != self.t0:
             self._stop_play()
             self.slider.setValue(self.t0 + 1)
         self._pick_background()
         self._bg_draw_own()
         self.set_status("Draw the new background region (hold the button and draw around it), "
-                        "press + Use this background, then TRACK & MEASURE again.")
+                        "then press + Use this background. Only the background is measured "
+                        "again; the numbers update by themselves.")
 
     # ============================================================== tools
     def _tool_clicked(self, key: str) -> None:
@@ -4630,8 +4632,8 @@ class ClickWindow(QMainWindow):
         if bg is not None:
             self.background, self._bg_auto, self._bg_kind = bg, True, "auto"
             self.set_status("Background region placed automatically (green box; cells in it are "
-                            "fine). To choose it yourself: Compartment 'Background', then Add "
-                            "(a square) or Draw by hand.")
+                            "fine). To choose it yourself: press Change beside "
+                            "'Background', then Draw a box or By hand.")
         else:
             self.set_status("No empty area found for the background - right-click an empty "
                             "area > 'Put the background region here'.")
@@ -7147,8 +7149,8 @@ class ClickWindow(QMainWindow):
             "and the line under the pages says what to do now. Results folder, Compare and "
             "Undo (Ctrl+Z) are at the top right.\n\n"
             "BACKGROUND FIRST (page 2) - green squares on the image are proposed empty, dark "
-            "places: browse them (slider, or click one) and press + to use one, or Draw my "
-            "own. Every cell then shows its 'N x background' (cell mean / background mean, "
+            "places: browse them (slider, or click one) and press + to use one, or draw your "
+            "own (Draw a box / By hand). Every cell then shows its 'N x background' (cell mean / background mean, "
             "per channel, at the timepoint shown - x bg under the image: all / main / off); "
             "hover a cell for the exact numbers.\n\n"
             "UPDATES BY ITSELF (page 3) - after tracking, changing one cell (or the background) "
@@ -7193,8 +7195,9 @@ class ClickWindow(QMainWindow):
             "cells' ROIs never overlap. TRACKER BOUNDARY: click a cell, then click the points "
             "of a line and double-click - that cell's ROIs never cross it (orange; right-click "
             "the cell or 'Remove lines' to delete them).\n"
-            "    BACKGROUND - you place it: choose Compartment 'Background' and Add (a "
-            "60 µm square where you click) or Draw by hand (draw around a region). Cells inside are fine (their autofluorescence is "
+            "    BACKGROUND - you place it, first: press + on one of the green squares, or "
+            "Draw a box / By hand for your own (right-click an empty place: a 60 µm square "
+            "there). 'Change' beside 'Background' lets you choose again. Cells inside are fine (their autofluorescence is "
             "background). Every pixel of the region is used at every timepoint; after "
             "tracking you are told if the background jumps (e.g. a bright or dead cell passing "
             "through) or drifts, or if measured cells lie in it, and can redraw it.\n\n"

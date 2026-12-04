@@ -5,7 +5,7 @@ download, and getting a DOI to cite. Nothing here needs to be done in code.
 
 ## What the repository already has
 
-- **The program**: `app/` (Python package `peterpiper`), `PeterPiperV4.2.bat` and `PeterPiperV4.2.command`
+- **The program**: `app/` (Python package `peterpiper`), `PeterPiperV4.3.bat` and `PeterPiperV4.3.command`
   (launchers and installers for Windows and Mac), `build/` (zip builder, manual builder, `set_github.py`).
 - **Every validation test**: `dev_tests/` (see `CONTRIBUTING.md`).
 - **Documentation**: `README.md` (the full manual; GitHub shows it on the front page),
@@ -60,8 +60,8 @@ This puts the address in Help > About PeterPiper, `CITATION.cff`, the manual's c
 
 1. Build and check the zip: `python build/build_zip.py --out release --unzip release`
    (it says "byte-identical to the repository" when the zip matches the code).
-2. GitHub > **Releases > Draft a new release**: tag `v4.2.0`, title `PeterPiper 4.2`, paste the
-   PeterPiper 4.2.0 part of `CHANGELOG.md`, attach `release\PeterPiperV4.2.zip` (one zip for
+2. GitHub > **Releases > Draft a new release**: tag `v4.3.0`, title `PeterPiper 4.3`, paste the
+   PeterPiper 4.3.0 part of `CHANGELOG.md`, attach `release\PeterPiperV4.3.zip` (one zip for
    Windows and Mac), **Publish**. That zip is the only download (4.3: there is no separate
    Mac app / `.dmg` any more). Publishing starts the *Launchers (one zip)* check
    (`.github/workflows/launchers.yml`): the zip is unpacked on Windows and on Apple-chip and
@@ -70,7 +70,7 @@ This puts the address in Help > About PeterPiper, `CITATION.cff`, the manual's c
    *Check for updates* in the program reads this release list (the newest release's tag,
    notes and these files), so keep the file names in this form.
 3. Users download the zip from the release page, extract it and double-click
-   `PeterPiperV4.2.bat` (Mac: `PeterPiperV4.2.command`; `READ ME.txt` says the rest).
+   `PeterPiperV4.3.bat` (Mac: `PeterPiperV4.3.command`; `READ ME.txt` says the rest).
 
 ## Get a DOI for papers (recommended)
 

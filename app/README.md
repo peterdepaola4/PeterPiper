@@ -1,10 +1,10 @@
-# PeterPiperV4.2
+# PeterPiperV4.3
 
 Click-to-draw (plus 'auto-select the obvious ones') ROI tracking for Nikon .nd2
-fluorescence time series. See `READ ME.txt` next to `PeterPiperV4.2.bat` for how to use it.
+fluorescence time series. See `READ ME.txt` next to `PeterPiperV4.3.bat` for how to use it.
 
-Install: `PeterPiperV4.2.bat` (Mac: `PeterPiperV4.2.command`) makes a private Python
-environment in `%USERPROFILE%\.PeterPiperV4.2\venv` from the exact versions in
+Install: `PeterPiperV4.3.bat` (Mac: `PeterPiperV4.3.command`) makes a private Python
+environment in `%USERPROFILE%\.PeterPiperV4.3\venv` from the exact versions in
 `requirements.txt` (fallback: `requirements-compatible.txt`), or reuses an earlier
 PeterPiper install made from a byte-identical list (4.1, then 4.0, 1.2, 1.1, 1.0, then PD4nav's); what was really installed is
 written to `venv\installed_versions.txt`. While pip runs, `install_progress.py` (standard
@@ -68,7 +68,8 @@ PeterPiper 1.1 (see the manual, sections 6.14 - 6.18 and 8.13):
 - `users.py`, `profilesync.py`, `labshare.py`, `gui/userdlg.py` - merge profiles, keep
   in step through a folder, the lab folder, roles, optional password hashes
 - `cloud.py`, `gui/storagedlg.py` - cloud / network folders, results location, back-ups
-- `updater.py`, `gui/updatedlg.py` - Check for updates: the only network use, on request
+- `updater.py`, `gui/updatedlg.py` - Check for updates (on request); `updatecheck.py`: the once-a-day
+  look for a new version at the start - the only network use
 - `gui/theme.py`, `gui/colourvision.py`, `gui/widgets.py` - themes with their WCAG
   contrast check, colour-vision checks, the colour-blind-safe cell colours
 - `achievements.py`, `gui/eggsdlg.py` - optional extras (they never touch data)

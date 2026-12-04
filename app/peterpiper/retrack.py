@@ -14,7 +14,8 @@ TRACK & MEASURE with the same inputs gives.
                           "drop": [cells], "drop_pairs": {comp: [cells]},
                           "full": bool, "why": text}
     retrack_cells(...)   a new result with only those columns recomputed
-    remeasure_background(...)   a new background (no re-tracking)
+    remeasure_background(...)   a new background (no re-tracking; 4.3: also for a
+                                result of an older version - remeasurable())
 
 Why it is exact. Cells are NOT independent in the tracker: a cell's outline
 may not take pixels nearer a neighbour (same compartment), never takes another
@@ -954,6 +955,18 @@ def _real(r: Optional[Roi]) -> bool:
 # ==========================================================================
 #  The background alone
 # ==========================================================================
+def remeasurable(out: Optional[dict], T: int) -> bool:
+    """4.3: can the background of `out` be measured again on its own (any version's
+    result: every compartment's measurements and ROIs at all T timepoints)?"""
+    if not out or not out.get("meas") or not isinstance(out.get("rois"), dict):
+        return False
+    try:
+        return all(len(g) == T for g in out["rois"].values()) and all(
+            np.asarray(M.mean).shape[0] == T for M in out["meas"].values())
+    except Exception:                                              # noqa: BLE001
+        return False
+
+
 def remeasure_background(src, exp, previous_out: dict, background: Roi, progress=None) -> dict:
     """
     A result with the background region (re)measured at every timepoint from the
@@ -1020,12 +1033,15 @@ def update(src, exp, cells, background, t0: int, previous_out: Optional[dict],
     p = plan(old_snap, new_snap)
     if previous_out is not None and not p["full"] and nothing_to_do(p):
         out = dict(previous_out)
+    elif previous_out is not None and not p["full"] and not p["retrack"] \
+            and not p["drop_pairs"] and remeasurable(previous_out, exp.n_timepoints):
+        # 4.3: the background alone - also for a result the 4.0 tracker cannot replay
+        # (a run loaded from an older version): its cells keep their tracking
+        out = remeasure_background(src, exp, previous_out, background, progress=progress)
+        out["retrack"] = dict(full=False, passes=0, pairs=[], seconds=None, px_read=None)
     elif p["full"] or previous_out is None or not replayable(previous_out, exp.n_timepoints):
         out = MN.track_cells(src, exp, cells, background, t0, progress=progress, **track_kw)
         out["retrack"] = dict(full=True, passes=1, pairs=None, seconds=None, px_read=None)
-    elif not p["retrack"] and not p["drop_pairs"]:
-        out = remeasure_background(src, exp, previous_out, background, progress=progress)
-        out["retrack"] = dict(full=False, passes=0, pairs=[], seconds=None, px_read=None)
     else:
         out = retrack_cells(src, exp, cells, background, t0, previous_out, p["retrack"],
                             progress=progress, background_changed=p["background"], **track_kw)

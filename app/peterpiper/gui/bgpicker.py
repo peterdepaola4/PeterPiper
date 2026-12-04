@@ -1,12 +1,15 @@
 """
 PeterPiper 4.0: "Step 1: pick the background" - the first thing on the Draw page.
 
-The window proposes a few empty, dark places (bgpropose.propose); they show on
-the image as green squares 'BG 1'..'BG n'. This panel lets the user browse them
-(slider or < >), see each one's mean per channel as coloured chips with a short
-reason, and press '+ Use this background' (or the '+' on the image). 'Draw my
-own' switches the window's lasso on instead; a region drawn by hand can be
-shown here too (set_own) and used the same way.
+The window proposes a few squares (bgpropose.propose); they show on the image as
+green squares 'BG 1'..'BG n'. 4.3: each holds a few dim (non-transfected) cells and
+no bright one (or, when no untransfected cell is seen, it is an empty, dark
+place - the card says so). This panel lets the user browse them (slider or
+< >), see how many dim cells each holds and its mean per channel as coloured
+chips with a short reason, and press '+ Use this background' (or the '+' on the
+image). 'Draw a box' lets the user draw a rectangle instead (two corners),
+'By hand' a free outline (lasso); a region drawn can be shown here too (set_own)
+and used the same way.
 
     BgPicker()
       set_candidates(cands, channels=None, um_per_px=None)   bgpropose.Candidate list
@@ -17,7 +20,8 @@ shown here too (set_own) and used the same way.
     signals
       candidate_changed(int)     the user browsed to candidate i
       accepted(object)           int (candidate index) or Roi (the user's own region)
-      draw_own()                 'Draw my own' (the window turns the lasso on)
+      draw_own()                 'Draw a box' (the window turns its rectangle tool on)
+      draw_lasso()               'By hand' (4.3: the window turns the lasso on)
       show_all_changed(bool)
 """
 from __future__ import annotations
@@ -33,13 +37,21 @@ from . import widgets as W
 from .tips import help_button, tip
 
 WHY_TEXT = ("Every number PeterPiper gives is measured against the background: the light "
-            "of the dish and medium that is there even where there is no cell. A cell "
-            "showing <b>5.2x</b> is 5.2 times as bright as this background in that channel; "
-            "<b>1.0x</b> means 'no brighter than the background'.<br><br>"
-            "So pick a place that is dark, even and has no cells or bright specks in any "
-            "channel. Pick it first: the cells you then draw show their 'N x background' "
-            "straight away.")
+            "that is there even without your sensor - the dish, the medium and the cells' "
+            "own faint glow. A cell showing <b>5.2x</b> is 5.2 times as bright as this "
+            "background in that channel; <b>1.0x</b> means 'no brighter than the "
+            "background'.<br><br>"
+            "So the right background is a square with a few <b>non-transfected</b> cells in "
+            "it (dim cells, e.g. seen only in a nuclear stain) and <b>no bright</b> "
+            "(transfected) cell. The whole square is measured, cells included. Without a "
+            "nuclear or other stain there may be no dim cells to see: then pick a dark, "
+            "even, empty place.<br><br>"
+            "Pick it first: the cells you then draw show their 'N x background' straight "
+            "away.")
 WHY_PIC = "view_bg_why"
+CELLS_PIC = "view_bg_cells"            # 4.3: dim cells in, bright cells out
+HINT = ("Green squares on the image hold a few dim (untransfected) cells and no bright "
+        "one. Browse them, then press + to use one.")
 
 
 def _counts(v: float) -> str:
@@ -52,6 +64,7 @@ class BgPicker(QWidget):
     candidate_changed = Signal(int)
     accepted = Signal(object)            # int (candidate index) or Roi (own region)
     draw_own = Signal()
+    draw_lasso = Signal()                # 4.3: 'By hand' (the lasso)
     show_all_changed = Signal(bool)
 
     def __init__(self, parent: Optional[QWidget] = None) -> None:
@@ -77,8 +90,8 @@ class BgPicker(QWidget):
         lay.addLayout(head)
         tip(self.lbl_title, WHY_TEXT, "Why the background matters", WHY_PIC)
 
-        self.lbl_hint = W.wrapped_label("Green squares on the image are empty, dark places. "
-                                        "Browse them, then press + to use one.", muted=True)
+        self.lbl_hint = W.wrapped_label(HINT, muted=True)
+        tip(self.lbl_hint, WHY_TEXT, "What a good background is", CELLS_PIC)
         lay.addWidget(self.lbl_hint)
 
         # browse row:  <  slider  >  '2 of 6'
@@ -93,9 +106,10 @@ class BgPicker(QWidget):
         self.slider.setRange(1, 1)
         self.slider.setPageStep(1)
         self.slider.valueChanged.connect(lambda v: self._browse(int(v) - 1))
-        tip(self.slider, "Browse the proposed background places, best first. The image "
-                         "zooms to the one you pick; its numbers show below.",
-            "Proposed places", WHY_PIC)
+        tip(self.slider, "Browse the proposed background squares, best first (most dim, "
+                         "untransfected cells, no bright one). The image zooms to the one "
+                         "you pick; its numbers show below.",
+            "Proposed places", CELLS_PIC)
         self.btn_next = QToolButton()
         self.btn_next.setText(">")
         self.btn_next.clicked.connect(lambda: self._browse(self._cur + 1))
@@ -123,6 +137,15 @@ class BgPicker(QWidget):
         top.addStretch(1)
         top.addWidget(self.lbl_size)
         cl.addLayout(top)
+        self.lbl_cells = QLabel("")                  # 4.3: 'Contains 4 dim cells'
+        self.lbl_cells.setStyleSheet("font-weight: 600;")
+        tip(self.lbl_cells, "Dim cells = cells seen in some channel (e.g. a nuclear stain, "
+                            "or their own faint glow) but clearly dimmer than the bright, "
+                            "transfected cells in every channel. The square holds no bright "
+                            "cell. 'Empty area': no untransfected cells were seen in the "
+                            "image (no nuclear or other stain), so an empty, dark place is "
+                            "proposed instead.", "Dim cells in the square", CELLS_PIC)
+        cl.addWidget(self.lbl_cells)
         self.lbl_reason = W.wrapped_label("", muted=True)
         cl.addWidget(self.lbl_reason)
         self.chips_box = QWidget()
@@ -134,9 +157,10 @@ class BgPicker(QWidget):
         self.chips_lay.setVerticalSpacing(3)
         self.chips: List[W.Chip] = []
         cl.addWidget(self.chips_box)
-        tip(self.card, "The mean brightness of this place in each channel (raw counts, at "
-                       "the timepoint shown). Lower and more even is better.",
-            "This place")
+        tip(self.card, "How many dim (untransfected) cells this square holds, and its mean "
+                       "brightness in each channel (raw counts, at the timepoint shown: the "
+                       "whole square, cells included).",
+            "This place", CELLS_PIC)
         lay.addWidget(self.card)
 
         # actions
@@ -146,15 +170,29 @@ class BgPicker(QWidget):
         self.btn_use.setProperty("primary", True)
         self.btn_use.clicked.connect(self._use)
         tip(self.btn_use, "Use this place as the background region. Every cell's numbers are "
-                          "measured against it. You can change it later.",
-            "Use this background", WHY_PIC)
-        self.btn_draw = QPushButton("Draw my own")
+                          "measured against it (the whole square, cells included). You can "
+                          "change it later - the numbers then update by themselves, no "
+                          "tracking again.",
+            "Use this background", CELLS_PIC)
+        self.btn_draw = QPushButton("Draw a box")
         self.btn_draw.clicked.connect(self.draw_own.emit)
-        tip(self.btn_draw, "Draw the background region yourself: hold the left mouse button "
-                           "and draw around an empty place on the image.", "Draw my own")
+        tip(self.btn_draw, "Draw the background square yourself: click two opposite corners "
+                           "on the image. Put a few dim (untransfected) cells in it and no "
+                           "bright one.", "Draw a box", CELLS_PIC)
+        self.btn_lasso = QPushButton("By hand")
+        self.btn_lasso.clicked.connect(self.draw_lasso.emit)
+        tip(self.btn_lasso, "Draw the background region by hand: hold the left mouse button "
+                            "and draw around it.", "Draw by hand")
         act.addWidget(self.btn_use, 1)
-        act.addWidget(self.btn_draw)
         lay.addLayout(act)
+        own = QHBoxLayout()                        # 4.3: your own - a box or by hand
+        own.setContentsMargins(0, 0, 0, 0)
+        lbl_own = QLabel("Or your own:")
+        lbl_own.setProperty("muted", True)
+        own.addWidget(lbl_own)
+        own.addWidget(self.btn_draw, 1)
+        own.addWidget(self.btn_lasso, 1)
+        lay.addLayout(own)
 
         self.chk_all = QCheckBox("Show all")
         self.chk_all.setChecked(True)
@@ -306,10 +344,12 @@ class BgPicker(QWidget):
                                ("your own" if own is not None else ""))
         self.btn_use.setEnabled(cand is not None)
         if cand is None:
-            self.lbl_name.setText("No empty place found")
+            self.lbl_name.setText("No place found")
             self.lbl_size.setText("")
-            self.lbl_reason.setText("The image has no clear empty, dark place. "
-                                    "Draw your own background region.")
+            self.lbl_cells.setText("")
+            self.lbl_cells.setVisible(False)
+            self.lbl_reason.setText("No square with dim cells and no clear empty, dark place "
+                                    "was found. Draw your own background box.")
             self._set_chips(None)
             return
         self.lbl_name.setText(getattr(cand, "label", "") or "Background")
@@ -320,6 +360,14 @@ class BgPicker(QWidget):
                 self.lbl_size.setText(f"{roi.area * self._um ** 2:,.0f} µm²")
             else:
                 self.lbl_size.setText(f"{(x1 - x0) * self._um:.0f} x {(y1 - y0) * self._um:.0f} µm")
+        cells = getattr(cand, "cells_text", "") or ""
+        self.lbl_cells.setText(cells)
+        self.lbl_cells.setVisible(bool(cells))
+        warn = bool(getattr(cand, "n_bright", 0))
+        if self.lbl_cells.property("role") != ("warn" if warn else ""):
+            self.lbl_cells.setProperty("role", "warn" if warn else "")
+            self.lbl_cells.style().unpolish(self.lbl_cells)
+            self.lbl_cells.style().polish(self.lbl_cells)
         reason = getattr(cand, "reason", "") or ""
         self.lbl_reason.setText(reason[:1].upper() + reason[1:] if reason else "")
         self._set_chips(cand)

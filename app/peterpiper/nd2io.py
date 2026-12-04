@@ -9,6 +9,7 @@ BLOCK: to support another format, subclass ImageSource and return it from open_s
 """
 from __future__ import annotations
 
+import threading
 from pathlib import Path
 from typing import Callable, List, Optional
 
@@ -51,6 +52,10 @@ class ND2Source(ImageSource):
         import nd2
 
         self.path = str(path)
+        # 4.3: one read at a time. The nd2 reader is not safe when several threads
+        # read at once (the frame readers, the preload, a job) - it crashed (access
+        # violation); the disk reads one frame at a time anyway. close() waits too.
+        self._io = threading.RLock()
         self._f = nd2.ND2File(long_path(self.path))
         sizes = dict(self._f.sizes)
 
@@ -186,7 +191,8 @@ class ND2Source(ImageSource):
                 sl.append(slice(None))
             else:
                 sl.append(0)
-        arr = np.asarray(self._dask[tuple(sl)])
+        with self._io:
+            arr = np.asarray(self._dask[tuple(sl)])
 
         # normalise to (C, Y, X)
         if "Z" in self._axes:
@@ -206,10 +212,11 @@ class ND2Source(ImageSource):
         t = int(np.clip(t, 0, self.n_timepoints - 1))
         y0, y1 = max(0, int(y0)), min(self.height, int(y1))
         x0, x1 = max(0, int(x0)), min(self.width, int(x1))
-        view = self._frame_view(t)
-        if view is None:
-            return np.ascontiguousarray(self.frame(t)[:, y0:y1, x0:x1])
-        return np.array(view[:, y0:y1, x0:x1])
+        with self._io:
+            view = self._frame_view(t)
+            if view is not None:
+                return np.array(view[:, y0:y1, x0:x1])
+        return np.ascontiguousarray(self.frame(t)[:, y0:y1, x0:x1])
 
     def _frame_view(self, t: int) -> Optional[np.ndarray]:
         """The memory-mapped (C, Y, X) view of timepoint t (nothing read yet), or
@@ -246,7 +253,8 @@ class ND2Source(ImageSource):
 
     def close(self) -> None:
         try:
-            self._f.close()
+            with self._io:                         # 4.3: never under a read
+                self._f.close()
         except Exception:
             pass
 

@@ -33,6 +33,9 @@ N) A NEW VERSION IS OUT  asked at most once a day, never from a developer copy, 
    with one switch; the start window shows one line with 'Update now' / 'Not now'
 O) FIND MY EARLIER WORK  one window with five plain choices; the start window says
    how many earlier analyses are not on this computer
+P) THE TIME STEP CHANGES PART-WAY (fast first, then slow): said plainly - start
+   window, analysis pages, Methods; a single late timepoint is NOT such a change; a
+   movie with one time step says nothing new
 """
 from __future__ import annotations
 
@@ -676,6 +679,49 @@ def part_o(app, d):
     d.close()
 
 
+# ======================================================================= P
+def part_p():
+    print("\n--- P) the time step changes part-way")
+    from peterpiper import provenance as PV
+    from peterpiper.config import Experiment, step_change, uneven_gaps
+    even = [30.0 * i for i in range(40)]
+    late = list(even)
+    for i in range(20, 40):
+        late[i] += 11.0                           # a drug added a little late, once
+    two = [10.0 * i for i in range(30)] + [290.0 + 120.0 * (i + 1) for i in range(20)]
+    jitter = [30.0 * i + (7.0 if i % 9 == 0 else 0.0) for i in range(40)]
+    ok("P one time step: no change; one late timepoint: no change; jitter: no change",
+       step_change(uneven_gaps(even), 30) is None and step_change(uneven_gaps(late), 30) is None
+       and step_change(uneven_gaps(jitter), 30) is None, uneven_gaps(late))
+    sc = step_change(uneven_gaps(two), 10)
+    ok("P fast then slow (30 x 10 s, then 20 x 2 min): found - from timepoint 30, every 2 min",
+       sc == (30, 120.0, 20), sc)
+
+    def exp(times, spf):
+        return Experiment(nd2_path=str(OUT / "steps.nd2"), out_dir=str(OUT / "res_p"),
+                          channels=["GFP"], n_timepoints=len(times), width=64, height=64,
+                          um_per_px=0.5, seconds_per_frame=spf, frame_gaps=uneven_gaps(times))
+    e2, e1, el = exp(two, 10.0), exp(even, 30.0), exp(late, 30.0)
+    w = e2.step_warning()
+    ok("P the warning says where, how, what is not right and what is",
+       "from timepoint 30 on" in w and "every 2 min" in w and "not every 10 s" in w
+       and "half-times and slopes after timepoint 30 are not right" in w
+       and "measured values" in w and "are right" in w, w)
+    ok("P the short line for the analysis pages", e2.step_warning(short=True) ==
+       "Careful: this movie's time step changes at timepoint 30 - times after it are not "
+       "right here (the measured values are).")
+    ok("P one time step / one late timepoint: no warning at all",
+       e1.step_warning() == "" and el.step_warning() == "" and e1.step_change() is None)
+    s = PV._step_sentence(e2)
+    ok("P the Methods say so too (and nothing for an even movie)",
+       "from timepoint 30 on: one image every 2 min, 20 steps" in s and "not exact" in s
+       and PV._step_sentence(e1) == "" and PV._step_sentence(el) == "", s)
+    x2, _l = e2.time_axis(50, 0)
+    x1, _l = e1.time_axis(40, 0)
+    ok("P the numbers are untouched in 4.3: time = timepoint x the interval",
+       float(x2[49]) == 49 * 10.0 / 60.0 and float(x1[39]) == 39 * 30.0 / 60.0)
+
+
 def main():
     from PySide6.QtWidgets import QApplication
     app = QApplication.instance() or QApplication(sys.argv[:1])
@@ -684,7 +730,7 @@ def main():
              ("F", part_f), ("G", part_g), ("H", part_h), ("I", part_i),
              ("J", lambda: part_j(app)), ("K", part_k), ("L", part_l),
              ("M", lambda: part_m(app)), ("N", lambda: KEEP.append(part_n(app))),
-             ("O", lambda: part_o(app, KEEP[-1] if KEEP else None))]
+             ("O", lambda: part_o(app, KEEP[-1] if KEEP else None)), ("P", part_p)]
     for key, fn in parts:
         if want and key not in want:
             continue

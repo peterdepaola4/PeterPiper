@@ -3351,6 +3351,10 @@ class ClickWindow(QMainWindow):
             else:
                 msg = ("Build the graph you want on the right, then SAVE and EXPORT... "
                        "(the export runs in the background).")
+        if tracked and p in (P_TRACK, P_GRAPHS):
+            warn = self.exp.step_warning(short=True)    # 4.3: the time step changes
+            if warn:
+                msg = warn
         f.set_next_tip(NEXT_TIPS.get(p, ""))
         f.set_hint(msg)
 

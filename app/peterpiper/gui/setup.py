@@ -133,7 +133,9 @@ def metadata_problems(src, exp: Experiment) -> List[str]:
     # look - your interval is used everywhere; only a gap of more than twice the
     # interval (e.g. an acquisition paused for an hour) asks you to check it
     spf = float(exp.seconds_per_frame or 0)
-    if any(spf > 0 and float(s) > 2 * spf for _t, s in (exp.frame_gaps or [])):
+    if exp.step_warning():                     # 4.3: the time step itself changes
+        out.append(exp.step_warning())
+    elif any(spf > 0 and float(s) > 2 * spf for _t, s in (exp.frame_gaps or [])):
         out.append(exp.stamps_note())
     n_pos = int(getattr(src, "n_positions", 1) or 1)
     if n_pos > 1:
@@ -1333,6 +1335,8 @@ class SetupDialog(QDialog):
         e = self.experiment
         spf = float(self.sp_int.value()) if hasattr(self, "sp_int") else 0.0
         txt = e.stamps_note(spf) if e is not None else ""
+        if e is not None and e.step_warning(interval_s=spf):   # 4.3: said plainly
+            txt = e.step_warning(interval_s=spf)
         self.lbl_gaps.setText(txt)
         self.lbl_gaps.setVisible(bool(txt))
         head = getattr(self, "_info_head", None)

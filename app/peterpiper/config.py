@@ -84,6 +84,32 @@ class Experiment:
                 f"instead of {duration_text(spf)}). PeterPiper uses YOUR interval of "
                 f"{duration_text(spf)} for every timepoint in every graph and file.")
 
+    def step_change(self) -> Optional[tuple]:
+        """4.3: (timepoint the other time step starts at, that step in s, how many
+        steps) when the movie itself changes its time step part-way; None otherwise
+        (see step_change() below)."""
+        return step_change(self.frame_gaps, self.seconds_per_frame)
+
+    def step_warning(self, short: bool = False, interval_s: Optional[float] = None) -> str:
+        """4.3: '' or the warning for a movie whose time step changes part-way (fast
+        first, then slow ...): PeterPiper uses ONE interval for every timepoint, so
+        the times after the change are not right in this version. The measured
+        values are. interval_s: your interval (default the experiment's)."""
+        spf = float(self.seconds_per_frame if interval_s is None else interval_s or 0.0)
+        sc = step_change(self.frame_gaps, spf)
+        if sc is None:
+            return ""
+        t, step, n = sc
+        if short:
+            return (f"Careful: this movie's time step changes at timepoint {t} - times after "
+                    f"it are not right here (the measured values are).")
+        every = f", not every {duration_text(spf)}" if spf > 0 else ""
+        return (f"The time step of this movie changes part-way: from timepoint {t} on, a "
+                f"picture was taken every {duration_text(step)}{every} ({n} steps in a row). "
+                f"PeterPiper uses ONE interval for every timepoint, so times, half-times and "
+                f"slopes after timepoint {t} are not right for this movie in this version. "
+                f"The measured values (intensity, F/F0, ratios) are right.")
+
     def gaps_text(self, limit: int = 4) -> str:
         """V3.0: the uneven gaps in words ('' if none): 'timepoint 1 → 2: 3 h 17 min;
         10 → 11: 54.5 s'."""
@@ -151,6 +177,36 @@ def uneven_gaps(times_s, tolerance: float = GAP_TOLERANCE) -> List[tuple]:
         return []
     return [(int(i) + 1, round(float(d[i]), 3)) for i in range(d.size)
             if abs(d[i] - med) > tolerance * med]
+
+
+STEP_RUN = 3                 # 4.3: this many odd gaps in a row = the time step changed
+
+
+def step_change(gaps, interval_s: float = 0.0, min_run: int = STEP_RUN,
+                tolerance: float = GAP_TOLERANCE) -> Optional[tuple]:
+    """4.3: does the movie itself change its time step part-way (a two-phase time
+    loop: fast first, then slow)? gaps: uneven_gaps() - [(t, seconds)]. Found as at
+    least `min_run` gaps IN A ROW that agree with each other (within `tolerance`) but
+    not with the interval; the longest such stretch wins. Returns (the 1-based
+    timepoint it starts at, its time step in s, how many steps) - or None: single
+    late timepoints (a drug added between two pictures) are not a change of step."""
+    g = sorted((int(t), float(s)) for t, s in (gaps or []))
+    spf = float(interval_s or 0.0)
+    best: Optional[tuple] = None
+    i = 0
+    while i < len(g):
+        j = i
+        while (j + 1 < len(g) and g[j + 1][0] == g[j][0] + 1
+               and abs(g[j + 1][1] - g[i][1]) <= tolerance * max(g[i][1], 1e-9)):
+            j += 1
+        n = j - i + 1
+        vals = sorted(s for _t, s in g[i:j + 1])
+        step = vals[len(vals) // 2]
+        differs = spf <= 0 or abs(step - spf) > tolerance * spf
+        if n >= min_run and differs and (best is None or n > best[2]):
+            best = (g[i][0], round(step, 3), n)
+        i = j + 1
+    return best
 
 
 # --------------------------------------------------------------------------

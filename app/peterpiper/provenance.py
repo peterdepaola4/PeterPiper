@@ -574,6 +574,10 @@ def parameter_table(settings, exp, track_params: Optional[Mapping] = None,
     if spf > 0 and T:                       # 4.1: from the interval, never the time stamps
         add(sec, "Total duration (min)", round((T - 1) * spf / 60.0, 2),
             "(Timepoints - 1) x the frame interval.")
+    if _step_sentence(exp):                 # 4.3: the time step itself changes part-way
+        add(sec, "Time step changes part-way", _step_sentence(exp).strip(),
+            "Times, half-times and slopes after that timepoint are not exact in this "
+            "version; the measured values are.")
     if gaps:
         add(sec, "Recorded time stamps (not used)", gaps,
             "Gaps between timepoints more than 20% off the usual spacing in the file's own "
@@ -809,6 +813,23 @@ def parameter_table(settings, exp, track_params: Optional[Mapping] = None,
 # ==========================================================================
 #  The methods section
 # ==========================================================================
+def _step_sentence(exp) -> str:
+    """4.3: '' or the Methods sentence for a movie whose time step changes part-way
+    (Experiment.step_change) - with a space after it."""
+    try:
+        sc = exp.step_change()
+    except Exception:                                              # noqa: BLE001
+        sc = None
+    if not sc:
+        return ""
+    from .config import duration_text
+    t, step, n = sc
+    return (f"The movie's own time step changes part-way (from timepoint {t} on: one image "
+            f"every {duration_text(step)}, {n} steps), so times, half-times and slopes after "
+            f"timepoint {t} are not exact; the measured intensities and ratios are not "
+            f"affected. ")
+
+
 def _interval_text(spf: float) -> str:
     if spf <= 0:
         return "at an unknown interval"
@@ -1083,7 +1104,8 @@ def methods_text(settings, exp, track_params: Optional[Mapping] = None,
         "file's metadata and checked before analysis. "
         + (f"Time was taken as timepoint × the stated interval ({_dur(spf)}); the recorded "
            f"time stamps were not used"
-           + (f" (they varied: {gaps})" if gaps else "") + ". " if spf > 0 else
+           + (f" (they varied: {gaps})" if gaps else "") + ". " + _step_sentence(exp)
+           if spf > 0 else
            "The frame interval was not known, so time is given in timepoints. ")
         + "All intensities were measured on the raw pixel "
         "values of each frame (the maximum-intensity projection if the file held a Z-stack); "

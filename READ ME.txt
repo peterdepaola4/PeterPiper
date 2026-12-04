@@ -1,16 +1,19 @@
-PeterPiper 4.3  -  quick start  (Windows and Mac: the same folder)
+PeterPiper 4.4  -  quick start  (Windows and Mac: the same folder)
 ===================================================================
 Full manual: README.html (double-click it - it opens in your web browser).
 Project page: https://github.com/peterdepaola4/PeterPiper
 
 FIRST: UNPACK THE ZIP
-  Windows: right-click PeterPiperV4.3.zip > Extract All...
-  Mac: double-click PeterPiperV4.3.zip (it unpacks itself).
-  Put the folder somewhere simple on this computer (not inside a cloud folder).
+  Windows: right-click PeterPiperV4.4.zip > Extract All...
+  Mac: double-click PeterPiperV4.4.zip (it unpacks itself).
+  You get a folder named  PeterPiper  - that folder is the program. (Windows
+  puts it inside a folder PeterPiperV4.4: open that one to find it.)
+  Put the PeterPiper folder somewhere simple on this computer (not inside a
+  cloud folder). From 4.4 on it is the same folder for every version.
 
 START IT
-  Windows: double-click  PeterPiperV4.3.bat
-  Mac:     double-click  PeterPiperV4.3.command
+  Windows: double-click  PeterPiper.bat
+  Mac:     double-click  PeterPiper.command
   That is the only file you ever open. The first time it installs what it
   needs (about 5 minutes, internet once, about 250 MB) - keep its window open;
   a "still working" line every few seconds says what it is doing. After that
@@ -21,7 +24,7 @@ START IT
   Use that from then on.
 
 MAC: THE FIRST TIME ONLY
-  macOS may say it cannot check PeterPiperV4.3.command (it is not registered
+  macOS may say it cannot check PeterPiper.command (it is not registered
   with Apple). Then: right-click (or Control-click) the file > Open > Open.
   On newer macOS: click Done, open System Settings > Privacy & Security,
   scroll down, click "Open Anyway", then Open. After the first start macOS
@@ -33,7 +36,7 @@ USED THE MAC APP (.dmg) BEFORE?  (4.3)
   The separate Mac app is gone: this zip is the only download, for Windows
   and Mac alike. You keep everything - your users, settings and runs are in
   "PeterPiper data" in your home folder, which every version shares. Start
-  PeterPiperV4.3.command once and it is all there; PeterPiper then offers to
+  PeterPiper.command once and it is all there; PeterPiper then offers to
   move the old app to the Trash. (The small PeterPiper app the launcher puts
   in Applications is only a shortcut to the .command - that stays.)
 
@@ -50,19 +53,21 @@ NO PYTHON ON THIS COMPUTER?
              "macOS 64-bit universal2 installer".
 
 GOOD TO KNOW
-  - The install lives in  .PeterPiperV4.3  in your home folder (Windows:
-    %USERPROFILE%\.PeterPiperV4.3). Delete that folder to start fresh.
+  - The install lives in  .PeterPiper  in your home folder (Windows:
+    %USERPROFILE%\.PeterPiper). 4.4: it is ONE install for every version
+    from now on. Delete that folder to start fresh.
   - It installs the exact package versions PeterPiper was tested with
     (app/requirements.txt); if this computer cannot use them it installs
     compatible versions and says so. What was really installed is listed in
-    .PeterPiperV4.3/venv/installed_versions.txt (for methods sections).
-  - Users, settings and runs from PeterPiper 1.0 - 4.2 carry over (PeterPiper
-    data). If 4.2 / 4.1 / 4.0 / 1.2 / 1.1 / 1.0 is installed with the same
-    packages, 4.3 uses that install and opens at once. The start screen then offers
-    once to take the older versions in: their program files and private
-    Python go to the Recycle Bin (Mac: the Trash), where you can restore
-    them; your own files stay. "Not now" / "Don't ask again for these"
-    leave them as they are.
+    .PeterPiper/venv/installed_versions.txt (for methods sections).
+  - Users, settings and runs from PeterPiper 1.0 - 4.3 carry over (PeterPiper
+    data). An install made by 4.3 or older is NOT used any more: the first
+    start of 4.4 installs once (about 5 minutes, internet), also where an
+    older PeterPiper is installed. The start screen then offers once to
+    take the older versions in: their program files and private Python go
+    to the Recycle Bin (Mac: the Trash), where you can restore them; your
+    own files stay. "Not now" / "Don't ask again for these" leave them as
+    they are.
   - Windows: "Cannot run from inside the zip"? Extract it first (see above).
     A very long folder path can stop the install: use a short one.
   - Mac: drives formatted for Windows (NTFS) can be read but not written to:
@@ -73,6 +78,35 @@ GOOD TO KNOW
     have a Mac and 15 minutes: docs/MAC_CHECK.md lists what to look at.
   - If PeterPiper closes unexpectedly, the window shows an error report:
     send it to whoever maintains PeterPiper.
+
+UPDATING  (4.4)
+  From 4.4 on PeterPiper updates itself in its own folder. Press "Check for
+  updates" (start screen, bottom), then "Update now". It says how many
+  program files will be replaced, added or removed, and asks "Go ahead?".
+  Your data is never touched. The files that were replaced are kept in
+  _update_backup (inside the PeterPiper folder). Then close PeterPiper and
+  start it again to use the new version.
+    NEW PACKAGES   if the new version needs other packages, that next start
+                   says "PeterPiper was updated - getting the packages it
+                   needs (a few minutes, once)", gets only the packages that
+                   changed (internet needed), then opens.
+    SAFE           every new file is unpacked and checked first; then the
+                   files are only moved, the launchers last. If a file
+                   cannot be replaced, the old version is put back at once.
+                   If the computer goes off in the middle, the next start
+                   finishes the update or puts the old version back. (If
+                   PeterPiper does not open right after such a stop, wait a
+                   minute and start it again.)
+    REMOVED FILES  files a newer release no longer has are taken away - only
+                   PeterPiper's own program files, never a file of yours.
+  COMING FROM 4.3 OR OLDER: its "Check for updates" unpacks 4.4 as a NEW
+  folder "PeterPiper" next to the old folder (e.g. PeterPiperV4.3) and opens
+  it. Its message names a file PeterPiperV4.3.bat - in the new folder the
+  file to double-click is  PeterPiper.bat  (Mac: PeterPiper.command). That
+  first start installs once (about 5 minutes). The Desktop / Start-menu
+  shortcut (Mac: PeterPiper in Applications) then starts the new folder.
+  Your users, settings and runs are all there, and PeterPiper offers to
+  take the older versions in.
 
 WHO IS USING IT?  (V2.9; 1.1)
   Pick your name (Enter), or type a new one and press Add user. A password is
@@ -132,12 +166,23 @@ START SCREEN  (1.1)
   The file's own time stamps are not used. If they vary a little (e.g. a
   timepoint a few seconds late while you added a drug), a grey note says so:
   nothing to do. Only a gap over 2x the interval asks you to check.
-  TIME STEP THAT CHANGES PART-WAY (4.3): if the movie itself was recorded
-  with two time steps (e.g. fast first, then slow), a clear warning says so
-  here, on the Track & check and Graphs & export pages and in the Methods
-  text. PeterPiper uses ONE interval for every timepoint, so times,
-  half-times and slopes after the change are NOT right for such a movie in
-  this version. The measured values (intensity, F/F0, ratios) are right.
+  TIME STEP THAT CHANGES PART-WAY (4.4): if the movie itself was recorded
+  with more than one time step (e.g. fast first, then slow), PeterPiper
+  reads the steps from the movie's own time stamps and uses them. A plain
+  line says so, for example:
+    "This movie changes its time step: timepoints 1-30 every 10 s, 31-50
+    every 2 min. Every time (graphs, half-times, slopes, every file) uses
+    these steps."
+  The time of a timepoint is the sum of the steps before it - in every
+  graph, Excel, Prism and CSV file, every half-time and slope, and every
+  average across movies. The Frame interval box is grey for such a movie
+  (it shows the first step). A new step counts when at least 3 gaps in a
+  row agree with each other; one picture taken late changes nothing. The
+  Track & check and Graphs & export pages say it in one line, and the
+  Methods text names the steps. A movie with ONE time step is number for
+  number as before. (4.3 only warned, and its times after the change were
+  not right.) Checked with made-up time stamps only: read the line and see
+  that the steps are the ones you set on the microscope.
   Right: RECENT ANALYSES (double-click: the movie opens with that run loaded)
   and QUEUE. Footer: Saved files, Storage & cloud, Check for updates, More
   (batch, Prism templates, export / import profile), text size, theme.
@@ -400,6 +445,8 @@ COMPARE / AVERAGE RUNS
                               one dish are not independent replicates)
   Time = from each movie's own baseline; only frame times EVERY movie has
   are averaged - nothing is interpolated (a note says what was left out).
+  4.4: when movies have different time steps, the note names each movie's
+  steps.
   Colours follow the CELL LINE in the name (U2OS reds, IHH greens, HepG2
   blues, HEK293 purples, HeLa oranges ...; U20S = U2OS). Unknown cell line:
   you pick a colour once, it is remembered.
@@ -467,13 +514,15 @@ HOW THE NUMBERS ARE MADE
   divide by the baseline timepoint; 4.1: no value is ever left out for a
   dim cell - cells below 1.5x background at the baseline are flagged "low"
   (the old "Ratios need baseline" check no longer blanks anything); time =
-  timepoint x your interval; mean +/- SD over the included cells (SD with
+  timepoint x your interval (4.4: for a movie that changes its time step
+  part-way, the sum of its steps); mean +/- SD over the included cells (SD with
   n - 1; SEM = SD / sqrt(n) also given); across dishes: mean +/- SD of the
   dish means (n = dishes). Details: README.html, section 8.
   4.3 changes no tracking and no measured value: the same movie gives the
   same numbers as 4.2, and saved runs of every earlier version open in 4.3.
   4.4 changes none either: the same movie gives the same ROIs and the same
-  numbers as 4.3, and saved runs of every earlier version open in 4.4.
+  numbers as 4.3, and saved runs of every earlier version open in 4.4. Only
+  the TIMES of a movie whose time step changes part-way are new (right now).
 
 Loading bars (1.2) show the percent, about how long is left and which file or
 folder is being read.
@@ -484,4 +533,5 @@ once a day at the start (4.3: one small request to the project's public
 release page; nothing about you is sent; switch it off in More > "Tell me
 about new versions at the start") and when you press "Check for updates".
 Nothing is downloaded or installed without your click. Your profiles, runs
-and results are never touched by an update.
+and results are never touched by an update. (After an update that needs
+other packages, the next start downloads those packages once.)

@@ -152,8 +152,8 @@ def part_b():
                    n_cells=s2["n_cells"], comps=list(s2["comps"]), tracked=s2["tracked"],
                    n_timepoints=s2["n_timepoints"], rules=list(s2["rules"]), nd2_name="m",
                    match="same file", app=s2["app"])
-    ok("B earlier-runs labels: 'PeterPiper 4.3' and 'PD4nav 3.0'",
-       "PeterPiper 4.3" in r1.label() and "PD4nav 3.0" in r2.label(), f"{r1.label()} | {r2.label()}")
+    ok("B earlier-runs labels: 'PeterPiper 4.4' and 'PD4nav 3.0'",
+       "PeterPiper 4.4" in r1.label() and "PD4nav 3.0" in r2.label(), f"{r1.label()} | {r2.label()}")
     blob = RF.session_blob(rois, bg, (64, 64), 0, dict(st), {}, None)
     k_new = RF.content_key(blob, dict(st))
     k_old = RF.content_key(blob, {k: v for k, v in st.items() if k != "app"})

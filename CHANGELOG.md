@@ -3,8 +3,10 @@
 ## PeterPiper 4.4.0 (not released yet)
 
 Tracking and the measured values are unchanged from 4.3: the same movie gives the same
-ROIs and the same numbers. Saved runs, ROI files and sessions of every earlier version
-open in 4.4.
+ROIs and the same numbers. One thing changes on purpose: a movie whose time step changes
+part-way now gets the right times (item 8); a movie with one time step is number for
+number as before. Saved runs, ROI files and sessions of every earlier version open in
+4.4. The program folder is now always `PeterPiper` and updates itself in place (item 9).
 
 1. **Starred graphs in Compare.** *Star this graph* (top right of the graph) keeps the
    graph you are looking at: the view AND its movies and experiments, with a small
@@ -56,6 +58,71 @@ open in 4.4.
 7. **Smaller things.** Compare no longer says "Not every movie has ..." for a channel
    that none of the movies has. The choices in Compare's *Show* box are short enough
    to be read whole. A rare crash just after the ROI troubleshooter closed is fixed.
+8. **A movie whose time step changes part-way gets the right times.** 4.3 only warned
+   about such a movie (fast first, then slow: "times after it are not right here"). 4.4
+   reads the movie's own time stamps and uses its steps. A new time step counts when
+   at least 3 gaps in a row agree with each other (to within 20%); each part's step is
+   the median of its gaps, rounded to 0.01 s. The time of a timepoint is the sum of the
+   steps before it - in every graph, Excel, Prism and CSV file, every half-time and
+   slope, and every average across movies.
+   - Start window: a plain line, e.g. "This movie changes its time step: timepoints
+     1-30 every 10 s, 31-50 every 2 min. Every time (graphs, half-times, slopes, every
+     file) uses these steps." The interval box is greyed (it shows the first step; the
+     steps come from the movie). Track & check and Graphs & export pages: "This
+     movie's time step changes at timepoint 30: every time here follows the movie's own
+     steps."
+   - Excel file of such a movie: the time column reads a hidden column F on the
+     Settings sheet (the minutes of every timepoint), and the charts are XY charts, so
+     the points sit at the real times. The Methods text and the parameter table name
+     the steps.
+   - Compare: when movies have different time steps, a plain note names each movie's
+     steps; only the times every movie has are averaged; nothing is interpolated.
+   - The steps are saved with the run. A run of such a movie saved by 4.3 keeps its one
+     interval when read alone (Compare): open it with its movie in 4.4 and save again
+     to get the steps.
+   - **A movie with one time step is number for number as before** (timepoint x your
+     interval; the time stamps are not used; one late picture changes nothing).
+   - Not done: this was checked with made-up time stamps only (no real movie with a
+     change of step was at hand); the Excel XY chart was not opened in Excel itself; a
+     stage position other than the first does not read the time stamps again.
+9. **One folder, updated in place.** The program folder is now always `PeterPiper` (no
+   version in its name), with the launchers `PeterPiper.bat` (Windows) and
+   `PeterPiper.command` (Mac). The packages live in `~/.PeterPiper/venv` (Windows:
+   `%USERPROFILE%\.PeterPiper\venv`): one install for every version from 4.4 on. The
+   download is still named `PeterPiperV4.4.zip`; the folder inside it is `PeterPiper`
+   (Windows *Extract All* makes a folder `PeterPiperV4.4` with `PeterPiper` inside it:
+   the `PeterPiper` folder is the program, and it can be moved anywhere on the
+   computer). The launcher's window shows the version read from the program.
+   - *Check for updates* updates PeterPiper in its own folder. The window says how many
+     program files will be replaced, added or removed, and: "Your data is never
+     touched. The files that were replaced are kept in _update_backup." Then:
+     "PeterPiper was updated (N file(s)). Close PeterPiper and start it again to use
+     the new version."
+   - If the new version needs other packages, the next start shows "PeterPiper was
+     updated - getting the packages it needs (a few minutes, once)", gets only the
+     packages that changed into the same install (it needs internet), then opens.
+   - Files that a newer release no longer has are removed - only files named in the old
+     release's list `app/RELEASE_FILES.txt` and not in the new one; never a file of
+     yours.
+   - Safety: every new file is unpacked and checked first; every file to be replaced
+     is copied to `_update_backup/<old version>_<time>/`; then files are only moved,
+     the launchers last. If a file cannot be replaced, the old version is put back at
+     once. If the computer goes off in the middle, the next start finishes the update
+     (or puts the old version back). One small gap is known: a start within 60 seconds
+     of such a stop does not repair yet - the start after that does.
+   - **An install made by 4.3 or older is not used any more**: the first start of 4.4
+     installs once (about 5 minutes, internet).
+   - Coming from 4.3 (or 4.0 - 4.2): their *Check for updates* unpacks 4.4 as a new
+     folder `PeterPiper` next to the old `PeterPiperV4.3` folder and opens it. The 4.3
+     message names a file `PeterPiperV4.3.bat`; the file to double-click in the new
+     folder is `PeterPiper.bat` (Mac: `PeterPiper.command`). The Desktop / Start-menu
+     shortcut (Mac: PeterPiper in Applications) then starts the new folder, and 4.4
+     offers to take the older versions in, as before. Users, settings and runs are
+     shared as before (`PeterPiper data`).
+   - A developer copy (a git folder) is never changed.
+
+New developer tests for items 8 and 9: `test_v44_times.py` (83 checks) and
+`test_v44_onefolder.py` (102 checks).
 
 ## PeterPiper 4.3.0 (2026-12-04)
 

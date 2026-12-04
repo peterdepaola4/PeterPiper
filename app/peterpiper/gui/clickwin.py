@@ -352,6 +352,18 @@ def _results_written(nd2: str, out_dir: str, kind: str, extra=()) -> None:
 
 
 _LINGER: list = []                               # 4.0: jobs still stopping after a close
+
+
+def _job_stopped(r) -> bool:
+    """4.3: has a runner's work really stopped (any thread may ask)?"""
+    ev = getattr(getattr(r, "job", None), "stopped", None)
+    if ev is not None:
+        return ev.is_set()
+    th = getattr(r, "thread", None)
+    try:
+        return th is None or not th.isRunning()
+    except RuntimeError:
+        return True
 EXPORT_MARKER = "EXPORT NOT FINISHED.txt"         # 4.0: in an export folder until it is done
 _COPY_EXTRA: Dict[str, list] = {}                # 4.0: export folders the next copy adds
 _COPY_LOCK = threading.Lock()
@@ -751,11 +763,7 @@ class ClickWindow(QMainWindow):
         fnt.setPointSizeF(max(6.5, fnt.pointSizeF() * 0.72))
         self.bar_preload.setFont(fnt)
         self.bar_preload.setFixedHeight(max(11, int(self.bar_preload.fontMetrics().height())))
-        # only the size here: the colours are the theme's (they follow a theme change)
-        self.bar_preload.setStyleSheet(
-            "QProgressBar#preloadBar { min-height: 0px; border-radius: 4px; padding: 0px; "
-            "margin: 0px 2px; } QProgressBar#preloadBar::chunk { border-radius: 3px; "
-            "background: palette(mid); }")
+        self._style_preload_bar()
         ll.addWidget(self.bar_preload)
         self._preload_progress(self.store.cached(), self.store.wanted(), self.exp.n_timepoints)
 
@@ -2057,6 +2065,20 @@ class ClickWindow(QMainWindow):
             a.setChecked(k == key)
         self._style_next_box()                  # colours made from the theme
         self._style_smart()
+        self._style_preload_bar()
+
+    def _style_preload_bar(self) -> None:
+        """4.3: the thin preload bar - the theme's translucent accent (text stays
+        readable on it), smaller than the job progress bar."""
+        bar = getattr(self, "bar_preload", None)
+        if bar is None:
+            return
+        from . import theme as TH
+        chunk = TH.current().select if TH._current is not None else "palette(mid)"
+        bar.setStyleSheet(
+            "QProgressBar#preloadBar { min-height: 0px; border-radius: 4px; padding: 0px; "
+            f"margin: 0px 2px; }} QProgressBar#preloadBar::chunk {{ border-radius: 3px; "
+            f"background: {chunk}; }}")
 
     def _fill_theme_menu(self) -> None:
         """View > Theme, built each time it opens (1.1: a palette found while the app
@@ -6661,23 +6683,29 @@ class ClickWindow(QMainWindow):
             for r in still:
                 try:
                     r.setParent(None)
-                except RuntimeError:
+                except (RuntimeError, AttributeError):
                     pass
-                # their results / 'stopped' notes are for this window: not any more
-                r._cb = dict(done=None, fail=None, progress=None, cancel=None)
+                if isinstance(getattr(r, "_cb", None), dict):
+                    # their results / 'stopped' notes are for this window: not any more
+                    r._cb = dict(done=None, fail=None, progress=None, cancel=None)
             _LINGER.extend(still)
 
             def forget(rs=tuple(still)) -> None:
                 for x in rs:
-                    if x in _LINGER and x.job.stopped.is_set():
+                    if x in _LINGER and _job_stopped(x):
                         _LINGER.remove(x)
             for r in still:
                 r.thread.finished.connect(forget)
-        stopped = [r.job.stopped for r in still]
 
-        def close_movie() -> None:                 # (a background thread)
-            for e in stopped:
-                e.wait(600)                        # the jobs reading the movie have stopped
+        def close_movie(rs=tuple(still)) -> None:  # (a background thread)
+            end = time.monotonic() + 600.0
+            for r in rs:                           # the jobs reading the movie have stopped
+                ev_ = getattr(getattr(r, "job", None), "stopped", None)
+                if ev_ is not None:
+                    ev_.wait(max(0.0, end - time.monotonic()))
+                    continue
+                while not _job_stopped(r) and time.monotonic() < end:
+                    time.sleep(0.05)
             release()
         if hasattr(self.store, "release"):         # 4.3: the readers are not waited for
             self.store.close(wait_s=0)

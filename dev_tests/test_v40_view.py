@@ -13,6 +13,9 @@ A) bgpropose on synthetic images: finds the empty areas, never a cell (nor a
 B) the lab's 4-channel movie (ONE timepoint read; skipped without lab data):
    6 candidates, none on a bright object, < 1 s; screenshot of the candidates
    on the image + the picker + the page header (the Draw page's first step).
+   4.3 (changed on purpose): the squares hold dim (untransfected) cells, so B2 /
+   B3 check 'none of the brightest objects of any channel' and 'holds dim cells'
+   instead of 'dark everywhere' (dev_tests/test_v43_window.py checks the rest).
 C) bgmultiple: ROI means by bounding-box crops (= full-mask means), N x
    background maths, "5.2x" / "12x", the 4-step colour scale (boundaries,
    >= 4.5:1 contrast on the badge over a black or white image, colour-blind safe).
@@ -322,25 +325,28 @@ def part_b():
         tuple(round(x, 3) for x in ts)
     ok("B1 lab movie: 6 candidates in < 1 s", len(cands) == 6 and max(ts) < 1.0,
        f"{ts} {key} {chans}")
-    # no candidate holds a bright object in any channel (well above its own level)
+    # 4.3 (changed on purpose): the squares now HOLD dim (untransfected) cells - so
+    # they are not 'dark everywhere' any more - but never one of the brightest
+    # objects of any channel (the transfected cells, debris)
+    from scipy import ndimage as ndi
     bright_free = True
     for c in cands:
         y0, x0, y1, x1 = c.roi.bbox
         for ci in range(f.shape[0]):
-            plane = f[ci]
-            med = float(np.median(plane[::8, ::8]))
-            box = plane[y0:y1, x0:x1].astype(float)
-            from scipy import ndimage as ndi
-            if ndi.uniform_filter(box, 5).max() > 2.0 * med + 50:
+            sm = ndi.uniform_filter(f[ci, ::4, ::4].astype(np.float32), 3)
+            top = float(np.percentile(sm, 99.8))
+            box = ndi.uniform_filter(f[ci, y0:y1, x0:x1].astype(np.float32), 9)[::4, ::4]
+            if box.max() > top:
                 bright_free = False
-    ok("B2 lab movie: no candidate holds a bright object (any channel)", bright_free)
-    ok("B3 lab movie: every mean below the channel's median + its noise",
-       all(c.mean[ci] <= np.median(f[ci, ::8, ::8]) * 1.15 for c in cands
-           for ci in range(f.shape[0])),
-       str([np.round(c.mean).tolist() for c in cands[:2]]))
+    ok("B2 lab movie: no candidate holds one of the brightest objects (any channel)",
+       bright_free)
+    ok("B3 lab movie: the squares hold dim (untransfected) cells, the card says how many",
+       all(c.kind == "cells" and c.n_dim >= 1 and c.cells_text.startswith("Contains")
+           for c in cands) or all(c.kind == "empty" for c in cands),
+       str([(c.kind, c.n_dim) for c in cands]))
     for c in cands:
         print(f"    {c.label}: {c.roi.bbox} {c.size_um:.0f} um  mean "
-              f"{np.round(c.mean).astype(int).tolist()}  - {c.reason}")
+              f"{np.round(c.mean).astype(int).tolist()}  - {c.cells_text}; {c.reason}")
     win, view, picker, flow, p = draw_page(f, chans, um, cands, "lab_candidates_picker")
     ok("B4 screenshot: Draw page with candidates + picker", p.exists(), str(p))
     view.set_bg_current(2)
@@ -667,8 +673,8 @@ def part_f(planes, cands):
     pump()
     shot(pk, "picker_own")
     pk.set_candidates([], chans, 0.5)
-    ok("F7 nothing found: says so, Use disabled",
-       not pk.btn_use.isEnabled() and "No empty place" in pk.lbl_name.text())
+    ok("F7 nothing found: says so, Use disabled",     # 4.3: 'No place found'
+       not pk.btn_use.isEnabled() and "No place" in pk.lbl_name.text())
     shot(pk, "picker_empty")
     pk.close()
     # the image

@@ -69,6 +69,7 @@ CELL_MIN_UM = 25.0         # ... the smallest
 OBJ_K = 3.0                # an object pixel: smoothed > typical + 3 robust SD (some channel)
 OBJ_MIN_UM2 = 12.0         # cell / nucleus size: at least this ...
 OBJ_MAX_UM2 = 2500.0       # ... at most this (bigger: a clump - never counted as a dim cell)
+OBJ_TYPICAL_SHARE = 0.2    # ... and at least a fifth of a typical object's area (not specks)
 POP_RATIO = 2.5            # two populations at least 2.5x apart (signal above typical)
 POP_ETA = 0.7              # ... and clearly split (Otsu's between-class share of the spread)
 BRIGHT_MIN_Z = 6.0         # a bright object is at least this many robust SD above typical
@@ -352,6 +353,9 @@ def _cells(work: _Work) -> CellMap:
                      for c in range(C)], axis=1) / np.maximum(area, 1.0)[:, None]
     cell_like = (area * um2 >= OBJ_MIN_UM2) & (area * um2 <= OBJ_MAX_UM2)
     cell_like[0] = False
+    if cell_like.sum() >= 4:                     # specks merged by the smoothing are no cells:
+        typical = float(np.percentile(area[cell_like], 75))     # at least a fifth of a
+        cell_like &= area >= OBJ_TYPICAL_SHARE * typical          # typical cell's area
     levels = np.full(C, np.inf)
     split = []
     for c in range(C):

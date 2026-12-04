@@ -184,9 +184,15 @@ class BgPicker(QWidget):
         tip(self.btn_lasso, "Draw the background region by hand: hold the left mouse button "
                             "and draw around it.", "Draw by hand")
         act.addWidget(self.btn_use, 1)
-        act.addWidget(self.btn_draw)
-        act.addWidget(self.btn_lasso)
         lay.addLayout(act)
+        own = QHBoxLayout()                        # 4.3: your own - a box or by hand
+        own.setContentsMargins(0, 0, 0, 0)
+        lbl_own = QLabel("Or your own:")
+        lbl_own.setProperty("muted", True)
+        own.addWidget(lbl_own)
+        own.addWidget(self.btn_draw, 1)
+        own.addWidget(self.btn_lasso, 1)
+        lay.addLayout(own)
 
         self.chk_all = QCheckBox("Show all")
         self.chk_all.setChecked(True)

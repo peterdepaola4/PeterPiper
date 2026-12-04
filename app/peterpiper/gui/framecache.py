@@ -118,6 +118,18 @@ class PreloadStore(FrameStore):
                 if th is not me:
                     th.join(wait_s)
 
+    def request(self, t: int) -> None:
+        """As FrameStore, but every waiting thread is woken (the preload waits on the
+        same condition: a single notify could wake it instead of a reader, and the
+        frame asked for would wait)."""
+        if self._closed or not (0 <= t < self.T):
+            return
+        with self._lock:
+            if t in self._cache or t in self._pending or t in self._reading:
+                return
+            self._pending.add(int(t))
+            self._wake.notify_all()
+
     # ------------------------------------------------------------ inside
     def _order(self, focus: int) -> list:
         """Timepoints nearest the focus first: focus, +1, -1, +2, -2 ... (ahead first)."""
@@ -204,10 +216,6 @@ class PreloadStore(FrameStore):
             f = self._focus
             while len(self._cache) > self.capacity:
                 old = max(self._cache, key=lambda u: (abs(u - f), u < f))
-                if old == t and len(self._cache) > 1:
-                    # the frame just read is the farthest: keep it only if asked for
-                    old = max((u for u in self._cache if u != t),
-                              key=lambda u: (abs(u - f), u < f))
                 self._cache.pop(old, None)
                 self._prev.pop(old, None)
 

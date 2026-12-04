@@ -499,13 +499,21 @@ def validate(t: Theme) -> list:
 
 def available_names() -> list:
     """The themes this user can choose, in menu order (1.1: the basic two, plus the
-    extra palettes once found - achievements.py). Build theme menus from this
-    each time they are shown, so a newly found palette appears at once."""
+    extra palettes once found - achievements.py; 4.4: plus the ONE colour theme that
+    is this user's own - themegift.py). Build theme menus from this each time they
+    are shown, so a newly found palette appears at once."""
     names = [n for n in BASIC if n in THEMES]
     try:
         from .. import achievements
         if achievements.unlocked("palettes"):
-            names += [n for n in THEMES if n not in names]
+            return names + [n for n in THEMES if n not in names]
+    except Exception:                                              # noqa: BLE001
+        pass
+    try:
+        from .. import themegift, users
+        own = themegift.gift(users.current(), [n for n in THEMES if n not in BASIC])
+        if own in THEMES and own not in names:
+            names.append(own)
     except Exception:                                              # noqa: BLE001
         pass
     return names

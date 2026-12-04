@@ -131,8 +131,10 @@ def part_a():
     TH.apply(APP, "midnight", 10.0)
     become("Tester A")
     d, logo, _ed = logo_window()
-    ok("A before: only the basic themes", TH.available_names() == list(TH.BASIC),
-       str(TH.available_names()))
+    own = TH.available_names()[2:]         # 4.4: the user's own colour (themegift.py)
+    ok("A before: only the basic themes (4.4: and the ONE colour that is this user's own)",
+       TH.available_names()[:2] == list(TH.BASIC) and len(own) == 1
+       and own[0] in TH.THEMES and own[0] not in TH.BASIC, str(TH.available_names()))
     ok("A nothing found yet: no key watching either (no cost)", not W._WATCH)
     # 4.4: the other colour themes are there to see - locked, greyed, not a word more
     from peterpiper.gui.setup import ThemeCombo, ThemeMore
@@ -143,10 +145,10 @@ def part_a():
             if cmb.itemText(i)]
     lock = [r for r in rows if not r[1]]
     ok("A 4.4 the theme list also shows every other colour theme, locked and greyed",
-       TH.locked_names() == [n for n in TH.THEMES if n not in TH.BASIC]
+       TH.locked_names() == [n for n in TH.THEMES if n not in TH.BASIC and n not in own]
        and [r[0] for r in lock] == [TH.locked_label(n) for n in TH.locked_names()]
-       and len(lock) >= 18 and all(r[0].startswith(TH.LOCK) and not r[2] for r in lock)
-       and [r[1] for r in rows if r[1]] == list(TH.BASIC), str(len(lock)))
+       and len(lock) >= 17 and all(r[0].startswith(TH.LOCK) and not r[2] for r in lock)
+       and [r[1] for r in rows if r[1]] == list(TH.BASIC) + own, str(len(lock)))
     ok("A 4.4 ... with no explanation at all (no hover on them, none on the dots)",
        all(not r[3] for r in lock) and not more.toolTip() and more.text() == TH.LOCK
        and not more.isHidden() and not more.icon().isNull())
@@ -178,7 +180,7 @@ def part_a():
     # real mouse clicks for another user
     become("Tester B")
     ok("A per user: Tester B has not found it", not A.unlocked("palettes")
-       and TH.available_names() == list(TH.BASIC))
+       and TH.available_names()[:2] == list(TH.BASIC) and len(TH.available_names()) == 3)
     d, logo, _ed = logo_window()
     for _ in range(20):
         QTest.mouseClick(logo, Qt.LeftButton, Qt.NoModifier, logo.rect().center())

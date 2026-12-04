@@ -1015,6 +1015,11 @@ class SetupDialog(QDialog):
                 menu.addSeparator()
                 continue
             self._more_actions[key] = menu.addAction(text, fn)
+        from .. import firstlook                     # 4.4: the picture guide and its movie
+        if firstlook.entries():                      # (only when the files are there)
+            menu.addSeparator()
+        self._guide_actions = firstlook.add_to_menu(menu, self)
+        menu.addSeparator()
         from .. import updatecheck as UC             # 4.3: the switch for the line at start
         act = menu.addAction("Tell me about new versions at the start")
         act.setCheckable(True)

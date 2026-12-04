@@ -53,6 +53,10 @@ SKIP_SUFFIXES = {".pyc", ".pyo"}
 EXEC_SUFFIXES = {".command", ".sh"}
 FOLDER = "PeterPiper"                     # 4.4: the top folder in the zip - no version
 MANIFEST = "app/RELEASE_FILES.txt"        # 4.4: the list of this release's files
+# 4.4: the picture guide (PDF) and its movie (MP4) ship - "First look" in the program
+# opens them; the same movie as a GIF (5 MB, for the project's web page) does not ship
+GUIDE_DIR = "docs/guide/"
+GUIDE_SKIP = {".gif"}
 
 
 def app_name() -> str:
@@ -110,6 +114,8 @@ def files_to_ship(report: bool = False) -> list:
             rel = (rel_root / f).as_posix()
             if rel == MANIFEST:                        # made by the build, never taken from disk
                 continue
+            if rel.startswith(GUIDE_DIR) and Path(f).suffix.lower() in GUIDE_SKIP:
+                continue                               # the guide's GIF: for the web page only
             if tracked is not None and rel not in tracked:
                 if report:
                     print(f"skipped (not in git): {rel}")

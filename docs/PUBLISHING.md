@@ -5,7 +5,7 @@ download, and getting a DOI to cite. Nothing here needs to be done in code.
 
 ## What the repository already has
 
-- **The program**: `app/` (Python package `peterpiper`), `PeterPiperV4.3.bat` and `PeterPiperV4.3.command`
+- **The program**: `app/` (Python package `peterpiper`), `PeterPiper.bat` and `PeterPiper.command`
   (launchers and installers for Windows and Mac), `build/` (zip builder, manual builder, `set_github.py`).
 - **Every validation test**: `dev_tests/` (see `CONTRIBUTING.md`).
 - **Documentation**: `README.md` (the full manual; GitHub shows it on the front page),
@@ -62,15 +62,20 @@ This puts the address in Help > About PeterPiper, `CITATION.cff`, the manual's c
    (it says "byte-identical to the repository" when the zip matches the code).
 2. GitHub > **Releases > Draft a new release**: tag `v4.3.0`, title `PeterPiper 4.3`, paste the
    PeterPiper 4.3.0 part of `CHANGELOG.md`, attach `release\PeterPiperV4.3.zip` (one zip for
-   Windows and Mac), **Publish**. That zip is the only download (4.3: there is no separate
+   Windows and Mac; the file is always named `PeterPiperV<x.y>.zip` - the folder inside it
+   is always `PeterPiper`), **Publish**. That zip is the only download (4.3: there is no separate
    Mac app / `.dmg` any more). Publishing starts the *Launchers (one zip)* check
    (`.github/workflows/launchers.yml`): the zip is unpacked on Windows and on Apple-chip and
    Intel Macs, installed, self-tested, and the developer tests are run on the Macs - look at
    its Summary page before telling people about the release.
    *Check for updates* in the program reads this release list (the newest release's tag,
-   notes and these files), so keep the file names in this form.
+   notes and these files), so keep the file names in this form: installed PeterPiper 4.0 -
+   4.3 take only a file named `PeterPiperV<x.y>.zip`. They unpack a 4.4 zip as a new folder
+   `PeterPiper` next to their own; PeterPiper 4.4 and newer update themselves in their folder
+   (changed files replaced, files the new release no longer has removed, everything replaced
+   kept in `_update_backup`).
 3. Users download the zip from the release page, extract it and double-click
-   `PeterPiperV4.3.bat` (Mac: `PeterPiperV4.3.command`; `READ ME.txt` says the rest).
+   `PeterPiper.bat` (Mac: `PeterPiper.command`; `READ ME.txt` says the rest).
 
 ## Get a DOI for papers (recommended)
 
@@ -81,12 +86,15 @@ This puts the address in Help > About PeterPiper, `CITATION.cff`, the manual's c
 
 ## Each new version
 
-1. Copy the folder to `PeterPiperV4.x`, set `__version__` / `APP_NAME` in
-   `app/peterpiper/__init__.py`, rename the `.bat` and the `.command`, update `CITATION.cff` (version, date).
+1. Set `__version__` / `APP_NAME` in `app/peterpiper/__init__.py` and update `CITATION.cff`
+   (version, date). 4.4: nothing is renamed any more - the folder is `PeterPiper`, the
+   launchers are `PeterPiper.bat` / `PeterPiper.command` (they read the version they show
+   from `__init__.py`), the packages live in `%USERPROFILE%\.PeterPiper`.
    Leave `app/requirements.txt` and `app/requirements-compatible.txt` byte for byte as they
-   are (header lines included) unless the packages change: the launcher reuses an earlier
-   version's install only when its package list is byte-identical (manual, section 3.2).
-   Add the previous version's install folder to the front of the launcher's reuse list.
+   are (header lines included) unless the packages change: when either differs from the
+   launcher's stamp, every user's next start fetches packages again (a few minutes).
+   Keep the label `:crashed` in `PeterPiper.bat` and its one-line start of the program
+   (an update replaces the `.bat` while it runs).
 2. Make the changes; run the tests (`CONTRIBUTING.md`); update the manual's version history
    and validation; `python _work/changelog.py` (or write the CHANGELOG entry by hand).
 3. Commit, push, release as above. User profiles live in `%USERPROFILE%\PeterPiper data`, so every

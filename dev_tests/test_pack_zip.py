@@ -4,7 +4,7 @@ Developer check (not shipped): build/build_zip.py.
     python dev_tests/test_pack_zip.py
 
 Builds the zip twice into <repo>/out/ziptest (deleted afterwards) and checks:
-same bytes both times (reproducible); one top folder <APP_NAME>/; nothing from
+same bytes both times (reproducible); one top folder PeterPiper/ (4.4); nothing from
 .git, dev_tests, build, _home, out, __pycache__, *.pyc, .gitignore; every
 shipped file is tracked by git; permission bits 0644 (0755 for folders and
 *.command / *.sh); the .bat keeps CRLF endings inside the zip; --unzip gives
@@ -56,7 +56,11 @@ def main() -> int:
     z1 = bz.build(work / "a", force=False)
     z2 = bz.build(work / "b", force=False)
     h = [hashlib.sha256(z.read_bytes()).hexdigest() for z in (z1, z2)]
-    check("zip name from APP_NAME", z1.name == f"{name}.zip", z1.name)
+    # 4.4 one folder: the file keeps the version in its name, the folder in it does not
+    import re
+    check("zip name PeterPiperV<x.y>.zip (from __version__); the folder in it is 'PeterPiper'",
+          z1.name == bz.zip_name() and re.fullmatch(r"PeterPiperV\d+\.\d+\.zip", z1.name)
+          and name == "PeterPiper", z1.name)
     check("reproducible (two builds, same sha256)", h[0] == h[1], h[0][:16])
 
     p = subprocess.run([sys.executable, str(REPO / "build" / "build_zip.py"), "--out",
@@ -77,8 +81,11 @@ def main() -> int:
     check("sorted order", files == sorted(files))
     tracked = set(subprocess.run(["git", "-C", str(REPO), "ls-files"], capture_output=True,
                                  text=True, check=True).stdout.splitlines())
-    untracked = [n for n in files if n[len(name) + 1:] not in tracked]
-    check("every shipped file is tracked by git", not untracked, str(untracked[:5]))
+    # 4.4 one folder: plus the list of the release's files, which the build makes
+    untracked = [n for n in files if n[len(name) + 1:] not in tracked
+                 and n != f"{name}/{bz.MANIFEST}"]
+    check("every shipped file is tracked by git (but the list of files the build makes)",
+          not untracked and f"{name}/{bz.MANIFEST}" in files, str(untracked[:5]))
     must = [f"{name}/{name}.bat", f"{name}/READ ME.txt", f"{name}/app/PeterPiper.py", f"{name}/app/install_progress.py",
             f"{name}/app/requirements.txt", f"{name}/app/requirements-compatible.txt",
             f"{name}/app/peterpiper/__init__.py", f"{name}/app/peterpiper/templates/PeterPiper_timecourse.prism",

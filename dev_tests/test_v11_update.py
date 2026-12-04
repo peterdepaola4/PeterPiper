@@ -11,8 +11,9 @@ B) install kind: a zip install (folder with PeterPiperV*.bat and app/), a develo
 C) in place (same program folder and packages): only differing files replaced,
    new files added, backups kept, files outside the zip (user-ish files, a
    shortcut, _out, logs) untouched, protected paths in a zip ignored.
-D) new folder (other program folder or other packages): unpacked next to this
-   one, never over an existing folder; this folder unchanged.
+D) new folder (a zip with another program folder name): unpacked next to this
+   one, never over an existing folder; this folder unchanged. 4.4: other packages
+   alone no longer mean a new folder.
 E) unsafe zips (.. paths, absolute paths) refused; a damaged zip refused.
 F) the asset for this computer is picked; download checks the size and https.
 G) the window: 'newest' message, developer copy cannot update, the buttons exist on
@@ -147,7 +148,12 @@ def part_d():
         ok("D never over an existing folder", True)
     zp2 = make_zip(OUT / "rel_d2.zip", "PeterPiperV1.1",
                    dict(BASE, **{"app/requirements.txt": b"numpy==2\n"}))
-    ok("D other packages -> new folder", U.plan(zp2, folder)["mode"] == "new_folder")
+    p2 = U.plan(zp2, folder)
+    # 4.4 one folder: other packages no longer mean a new folder - the update is in
+    # place and the launcher gets the packages at the next start (plan says "packages")
+    ok("D 4.4: other packages -> still in place, and the plan says the packages changed",
+       p2["mode"] == "in_place" and p2["packages"] is True
+       and U.plan(zp, folder)["packages"] is False, str(p2))
 
 
 def part_e():

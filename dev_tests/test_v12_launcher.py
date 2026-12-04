@@ -80,7 +80,7 @@ from peterpiper import absorb as A                                    # noqa: E4
 
 N = [0]
 FAILS = []
-BAT = REPO / "PeterPiperV4.3.bat"   # 4.0 - 4.3: the launcher was renamed
+BAT = REPO / "PeterPiper.bat"   # 4.4 one folder: the launcher has no version in its name
 WIN = sys.platform == "win32"
 
 
@@ -206,11 +206,12 @@ def part_b():
     raw = BAT.read_bytes()
     ok("B the launcher keeps CRLF line endings only", raw.count(b"\r\n") == raw.count(b"\n"))
     bat = raw.decode("ascii")
-    loop = next(ln for ln in bat.splitlines() if ln.startswith("for %%P in ("))
-    ok("B reuse list (4.3): .PeterPiperV4.2, .PeterPiperV4.1, .PeterPiperV4.0, "
-       ".PeterPiperV1.2, .PeterPiperV1.1, .PeterPiperV1.0, then PD4nav's (newest first)",
-       loop.startswith("for %%P in (.PeterPiperV4.2 .PeterPiperV4.1 .PeterPiperV4.0 "
-                       ".PeterPiperV1.2 .PeterPiperV1.1 .PeterPiperV1.0 .PD4navV3.0 "), loop)
+    # 4.4 one folder: no reuse list any more - one install (.PeterPiper) for every
+    # version; an install of 4.3 or older is never used, copied or moved
+    code = "\n".join(ln for ln in bat.splitlines() if not ln.lower().startswith("rem"))
+    ok("B 4.4: no reuse list - the launcher never looks into an older version's install",
+       "for %%P in (" not in bat and ".PeterPiperV" not in code and ".PD4navV" not in code
+       and 'set "HOME_DIR=%USERPROFILE%\\.PeterPiper"' in bat)
     ok("B step 2 (both lists) goes through :pipinstall; no direct pip call left there",
        bat.count('call :pipinstall "%APP%\\requirements.txt"') == 1
        and bat.count('call :pipinstall "%APP%\\requirements-compatible.txt"') == 1

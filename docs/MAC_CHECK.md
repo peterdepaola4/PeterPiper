@@ -10,9 +10,9 @@ movie.
 
 ## 1. Install (about 5 minutes the first time)
 
-1. Double-click `PeterPiperV4.3.zip`, then move the `PeterPiperV4.3` folder to your
+1. Double-click the zip (`PeterPiperV<version>.zip`), then move the `PeterPiper` folder to your
    Documents folder (not a network drive, not iCloud).
-2. Right-click `PeterPiperV4.3.command` > **Open** > **Open**. On newer macOS: *System
+2. Right-click `PeterPiper.command` > **Open** > **Open**. On newer macOS: *System
    Settings > Privacy & Security > Open Anyway*.
 3. A Terminal window installs what is needed, then PeterPiper opens.
 

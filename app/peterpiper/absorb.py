@@ -1,7 +1,15 @@
 """
-PeterPiper 1.2 / 4.0 - 4.3: take in ("absorb") older PeterPiper versions left
-on this computer (4.3 takes in 4.2, 4.1, 4.0, 1.2, 1.1 and 1.0 - on Windows and
-on a Mac).
+PeterPiper 1.2 / 4.0 - 4.4: take in ("absorb") older PeterPiper versions left
+on this computer (4.4 takes in 4.3, 4.2, 4.1, 4.0, 1.2, 1.1 and 1.0 - on Windows
+and on a Mac).
+
+4.4: from 4.4 on there is ONE program folder, "PeterPiper" (PeterPiper.bat /
+PeterPiper.command, the packages in ~/.PeterPiper), which updates itself in
+place - so there is no older 4.4+ folder to take in. What is looked for is
+unchanged and has a version in its name: a folder with PeterPiperV<x.y>.bat /
+.command (e.g. PeterPiperV4.3 next to the new PeterPiper folder) and
+~/.PeterPiperV<x.y>. A folder or install without a version in its name (this
+one, or a second copy of it) is never seen as an older version.
 
 Profiles, settings and run lists already live in the SHARED "PeterPiper data"
 folder (users.base_dir()), so every version sees them. What each version keeps
@@ -30,7 +38,7 @@ and never raises. absorb() then, for one version:
      folder (results, notes, movies ...) stays where it is and is listed as kept.
      An emptied program folder is then removed.
 Never touched: the running program folder, the private Python the running
-PeterPiper uses (when the launcher reused it, it says "kept: PeterPiper 1.2 uses
+PeterPiper uses (when a launcher before 4.4 reused it, it says "kept: PeterPiper 1.2 uses
 it"), a developer copy (a folder with .git) and the private Python it uses,
 anything outside the found versions' own folders, PeterPiper data. Before
 anything is moved every item is checked (rename test: a file in use stops it;
@@ -95,7 +103,7 @@ def _special_folder(csidl: int) -> Optional[Path]:
 
 def default_places() -> Places:
     """The real places on this computer (never raises)."""
-    from . import APP_NAME, __version__, users
+    from . import APP_TITLE, __version__, users
     try:
         from .updater import program_folder
         prog: Optional[Path] = program_folder()
@@ -105,7 +113,8 @@ def default_places() -> Places:
     apps = ([Path("/Applications"), Path.home() / "Applications"] if platforms.IS_MAC else [])
     in_use = [Path(sys.prefix), Path(sys.executable).parent]
     # what the shortcuts should start: the .bat (Windows) / the .command (Mac)
-    bat = (prog / f"{APP_NAME}{'.command' if platforms.IS_MAC else '.bat'}") if prog else None
+    # (4.4: PeterPiper.bat / PeterPiper.command - no version in the name)
+    bat = (prog / f"{APP_TITLE}{'.command' if platforms.IS_MAC else '.bat'}") if prog else None
     try:
         user_home: Optional[Path] = users.home() if users.current() else None
     except Exception:                                              # noqa: BLE001

@@ -1,7 +1,7 @@
 #!/bin/bash
 # =====================================================================
-#  PeterPiperV4.3 for macOS - the only file you need to double-click.
-#  (On Windows, double-click PeterPiperV4.3.bat in this same folder:
+#  PeterPiper for macOS - the only file you need to double-click.
+#  (On Windows, double-click PeterPiper.bat in this same folder:
 #  the same program, the same files.)
 #
 #  First time on a Mac: it installs what it needs (about 5 min, needs
@@ -14,16 +14,31 @@
 #  Anyway. After the first start the PeterPiper folder is marked as
 #  checked, so it opens with a double-click from then on.
 #
-#  The install lives in  ~/.PeterPiperV4.3/venv  (delete that folder to
-#  start fresh). It is the same as the Windows launcher's:
+#  4.4: ONE folder, "PeterPiper", for every version from now on - this
+#  file is PeterPiper.command in every version. PeterPiper updates itself
+#  in this folder. Your data is never touched. The files that were
+#  replaced are kept in _update_backup. The version shown in this window
+#  is read from the program (app/peterpiper/__init__.py).
+#
+#  The install (the packages) lives in  ~/.PeterPiper/venv  - one install
+#  for every version from 4.4 on. An install made by PeterPiper 4.3 or
+#  older (~/.PeterPiperV4.x) is never used, copied or moved: the first
+#  start of this folder installs once. The stamps
+#  venv/installed_requirements.txt (and, when the compatible versions were
+#  installed, venv/installed_requirements-compatible.txt) are copies of
+#  the package lists the installed packages came from. When an update
+#  brings another list, the next start gets the packages that changed
+#  into the same install (a few minutes, once) and then opens. (Delete
+#  the venv folder to start fresh.) It is the same as the Windows launcher's:
 #   - a 64-bit Python 3.11 - 3.14 on this Mac (3.10: compatible versions);
 #     if there is none, it offers to download one with the small "uv" tool
 #     (a pinned uv release, checked against its SHA-256 before it runs;
 #     Python from the official python-build-standalone builds), all inside
-#     ~/.PeterPiperV4.3 - nothing else on the Mac changes;
+#     ~/.PeterPiper - nothing else on the Mac changes;
 #   - the exact tested package versions (app/requirements.txt), else the
 #     compatible ones (app/requirements-compatible.txt), and the versions
-#     really installed in venv/installed_versions.txt;
+#     really installed in venv/installed_versions.txt (with the SHA-256 of
+#     the list they came from);
 #   - the first time: a PeterPiper app in your Applications folder
 #     (~/Applications: Spotlight, Launchpad, the Dock) and on the Desktop.
 #
@@ -34,7 +49,7 @@
 #  PETERPIPER_USE_UV=1 skips the search and always uses uv;
 #  PETERPIPER_UV_FILE=<file> uses a copy of the uv archive already on this
 #  Mac (no download; still checked against the SHA-256).
-#  "PeterPiperV4.3.command --selftest [folder]" installs if needed, then runs
+#  "PeterPiper.command --selftest [folder]" installs if needed, then runs
 #  PeterPiper's self-test in this window instead of opening it.
 #
 #  Works with the bash that comes with macOS (3.2): no newer bash features.
@@ -43,8 +58,9 @@
 # other software's Python / pip / uv settings must not reach PeterPiper's Python
 unset PYTHONHOME PYTHONPATH PYTHONSTARTUP
 
-PP_NAME="PeterPiperV4.3"
-PP_TITLE="PeterPiper 4.3"
+PP_NAME="PeterPiper"
+# 4.4: pp_main adds the version (e.g. "PeterPiper 4.4"), read from the program
+PP_TITLE="PeterPiper"
 # the uv tool, used only when no suitable Python is found: a pinned release and
 # the SHA-256 of its macOS archives, as published with that release
 PPUV_VERSION="0.12.24"
@@ -296,6 +312,12 @@ pp_main() {
     ENV="$HOME_DIR/venv"
     LOG="$HOME_DIR/error_$$_$RANDOM.txt"
     STAMP="$ENV/installed_requirements.txt"
+    STAMPC="$ENV/installed_requirements-compatible.txt"
+    UPDATED=""
+    # 4.4: the version shown in this window (e.g. 4.4) is read from the program:
+    # the line  __version__ = "4.4.0"  of app/peterpiper/__init__.py
+    PP_VER="$(sed -n 's/^__version__ = "\([0-9][0-9]*\.[0-9][0-9]*\).*/\1/p' "$APP/peterpiper/__init__.py" 2>/dev/null | head -n 1)"
+    [ -n "$PP_VER" ] && PP_TITLE="PeterPiper $PP_VER"
     UVEXE="$HOME_DIR/uv/uv"
     ONLY=""; [ "$PETERPIPER_INSTALL_ONLY" = "1" ] && ONLY=1
     SELFTEST=""; [ "$1" = "--selftest" ] && SELFTEST=1
@@ -315,7 +337,7 @@ pp_main() {
         say ""
         say "  $PP_NAME cannot start: the folder 'app' is not next to this file."
         say ""
-        say "  1. Double-click the zip file $PP_NAME.zip (it unpacks itself)."
+        say "  1. Double-click the PeterPiper zip file (it unpacks itself)."
         say "  2. Open the unpacked folder $PP_NAME and double-click"
         say "     $PP_NAME.command there."
         say ""
@@ -325,25 +347,19 @@ pp_main() {
     mkdir -p "$HOME_DIR" || { say "  Cannot make the folder $HOME_DIR"; pp_wait; return 1; }
 
     # ---- 2. Installed and up to date? Then just open --------------------
-    # reuse an earlier version's identical install instead of installing again
-    # (only if its Python still starts), newest first
-    if [ -z "$PETERPIPER_HOME" ] && [ ! -x "$ENV/bin/python" ]; then
-        local p
-        for p in .PeterPiperV4.2 .PeterPiperV4.1 .PeterPiperV4.0 .PeterPiperV1.2 .PeterPiperV1.1 .PeterPiperV1.0; do
-            if [ -f "$HOME/$p/venv/installed_requirements.txt" ] \
-               && cmp -s "$HOME/$p/venv/installed_requirements.txt" "$APP/requirements.txt" \
-               && "$HOME/$p/venv/bin/python" -c "" </dev/null >/dev/null 2>&1; then
-                ENV="$HOME/$p/venv"
-                STAMP="$ENV/installed_requirements.txt"
-                break
-            fi
-        done
-    fi
+    # 4.4: one install for every version (HOME_DIR). An install made by
+    # PeterPiper 4.3 or older is never used, copied or moved.
     VPY="$ENV/bin/python"
-    if [ -x "$VPY" ] && [ -f "$STAMP" ] && cmp -s "$STAMP" "$APP/requirements.txt" \
-       && "$VPY" -c "" </dev/null >/dev/null 2>&1; then
-        pp_launch "$@"
-        return $?
+    if [ -x "$VPY" ] && [ -f "$STAMP" ] && "$VPY" -c "" </dev/null >/dev/null 2>&1; then
+        # 4.4: the stamps are copies of the package lists the installed packages
+        # came from. They differ after an update that brought another list: then
+        # the packages that changed are fetched into the same install (pp_install)
+        if cmp -s "$STAMP" "$APP/requirements.txt" \
+           && { [ ! -f "$STAMPC" ] || cmp -s "$STAMPC" "$APP/requirements-compatible.txt"; }; then
+            pp_launch "$@"
+            return $?
+        fi
+        UPDATED=1
     fi
     # an install is needed: started from the PeterPiper app (no window), open
     # this file in Terminal so the progress can be seen
@@ -360,23 +376,37 @@ pp_install() {
     FRESH=1
     [ -z "$ONLY" ] && clear 2>/dev/null
     pp_logo
-    say "  $PP_TITLE - first-time setup"
-    say "  ---------------------------------"
-    say ""
-    say "  Installing what $PP_NAME needs. This happens only once"
-    say "  and takes about 5 minutes. Please keep this window open."
-    say ""
-    say "  ############################################################"
-    say "  #                                                          #"
-    say "  #          PLEASE WAIT FOR INSTALLATIONS TO FINISH         #"
-    say "  #                                                          #"
-    say "  #   This takes about 5 minutes, only the first time.       #"
-    say "  #   The window may LOOK FROZEN for several minutes - that  #"
-    say "  #   is normal, it is still working. DO NOT CLOSE IT.       #"
-    say "  #   PeterPiper opens by itself when it is installed.       #"
-    say "  #                                                          #"
-    say "  ############################################################"
-    say ""
+    if [ -n "$UPDATED" ]; then
+        say "  $PP_TITLE - packages for the new version"
+        say "  -------------------------------------------------"
+        say ""
+        say "  PeterPiper was updated - getting the packages it needs"
+        say "  (a few minutes, once). Only the packages that changed are"
+        say "  downloaded. Please keep this window open: it may LOOK FROZEN"
+        say "  for a few minutes - that is normal, it is still working."
+        say "  PeterPiper opens by itself when it is done."
+        say ""
+    else
+        say "  $PP_TITLE - first-time setup"
+        say "  ---------------------------------"
+        say ""
+        say "  Installing what $PP_NAME needs. This happens only once"
+        say "  and takes about 5 minutes. Please keep this window open."
+        say "  From now on PeterPiper updates itself in this folder and keeps"
+        say "  this one install: a new version does not install again."
+        say ""
+        say "  ############################################################"
+        say "  #                                                          #"
+        say "  #          PLEASE WAIT FOR INSTALLATIONS TO FINISH         #"
+        say "  #                                                          #"
+        say "  #   This takes about 5 minutes, only the first time.       #"
+        say "  #   The window may LOOK FROZEN for several minutes - that  #"
+        say "  #   is normal, it is still working. DO NOT CLOSE IT.       #"
+        say "  #   PeterPiper opens by itself when it is installed.       #"
+        say "  #                                                          #"
+        say "  ############################################################"
+        say ""
+    fi
     case "$HERE" in
         */Library/CloudStorage/*|*/Library/Mobile\ Documents/*)
             say "  Tip: this folder is in iCloud / a cloud folder. PeterPiper works best"
@@ -424,6 +454,7 @@ pp_install() {
     PIPOPT="--require-virtualenv --index-url https://pypi.org/simple --only-binary=:all: --no-input --disable-pip-version-check --no-cache-dir --progress-bar on"
 
     local list="requirements.txt - the exact versions $PP_NAME was tested with"
+    local listfile="requirements.txt"
     local exact=1
     "$VPY" -c "import sys;sys.exit(0 if (3,11)<=sys.version_info[:2]<=(3,14) and sys.version_info[:3]!=(3,14,1) else 1)" || exact=""
     if [ -n "$exact" ]; then
@@ -449,6 +480,7 @@ pp_install() {
     if [ -z "$exact" ]; then
         COMPAT=1
         list="requirements-compatible.txt - compatible versions, NOT the exact tested ones"
+        listfile="requirements-compatible.txt"
         say "  [2/3] Downloading packages: compatible versions - about 250 MB,"
         say "        progress bars below ..."
         say ""
@@ -483,12 +515,21 @@ pp_install() {
 
     # record what was really installed (for methods sections and bug reports)
     {
-        say "# $PP_NAME install, $(date '+%Y-%m-%d %H:%M:%S')"
+        say "# $PP_TITLE install, $(date '+%Y-%m-%d %H:%M:%S')"
         say "# package list: $list"
+        say "# SHA-256 of that list: $(pp_sha256 "$APP/$listfile")"
         "$VPY" -c "import sys,platform;print('# Python '+sys.version.split()[0]+', '+platform.platform())"
         "$VPY" -m pip freeze --disable-pip-version-check
     } > "$ENV/installed_versions.txt"
+    # 4.4: the stamps - copies of the package lists these packages came from
+    # (requirements.txt always: it is what every start compares first; the
+    # compatible list only when it was the one installed)
     cp "$APP/requirements.txt" "$STAMP"
+    if [ -n "$COMPAT" ]; then
+        cp "$APP/requirements-compatible.txt" "$STAMPC"
+    else
+        rm -f "$STAMPC"
+    fi
     pp_unquarantine
 
     say ""
@@ -552,7 +593,7 @@ pp_launch() {
         rm -f "$LOG"
         return 0
     fi
-    say "$PP_NAME exit code $rc" >> "$LOG"
+    say "$PP_TITLE exit code $rc" >> "$LOG"
     if [ -n "$FROM_APP" ]; then
         open -e "$LOG" >/dev/null 2>&1
         return 1

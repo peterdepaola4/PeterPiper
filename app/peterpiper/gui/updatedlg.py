@@ -2,6 +2,9 @@
 "Check for updates" (PeterPiper 1.1): asks GitHub for the newest release - only
 when pressed - and offers to update (see updater.py for exactly what is sent and
 what is changed; your data is never touched).
+
+4.4: PeterPiper updates itself in this folder. Your data is never touched. The
+files that were replaced are kept in _update_backup.
 """
 from __future__ import annotations
 
@@ -37,8 +40,8 @@ def check_for_updates(parent=None) -> str:
     box = QMessageBox(parent)
     box.setWindowTitle("Check for updates")
     box.setText(f"PeterPiper {rel['version']} is available (you have {__version__}).")
-    box.setInformativeText("Your profiles, settings, saved runs, logs and results are never "
-                           "touched by an update.")
+    box.setInformativeText("PeterPiper updates itself in this folder. Your data is never "
+                           "touched (profiles, settings, saved runs, logs, results).")
     box.setDetailedText(notes or "See the release page.")
     if kind == "developer":
         box.setInformativeText("This is a developer copy (a git folder): update it with git.")
@@ -70,8 +73,12 @@ def check_for_updates(parent=None) -> str:
         return "error"
 
 
+PACKAGES_NOTE = ("The new version needs other packages: the next start gets them "
+                 "(a few minutes, once; it needs internet).")
+
+
 def _zip(parent, asset) -> str:
-    """4.0: a zip install, Windows or Mac (the same zip)."""
+    """4.0: a zip install, Windows or Mac (the same zip). 4.4: updated in this folder."""
     folder = U.program_folder()
     tmpdir = Path(tempfile.mkdtemp(prefix="pp-update-"))
     z = tmpdir / asset["name"]
@@ -80,24 +87,28 @@ def _zip(parent, asset) -> str:
                         delay_ms=0)
     p = U.plan(z, folder)
     if p["mode"] == "in_place":
-        n = len(p["changed"]) + len(p["new"])
+        n = len(p["changed"]) + len(p["new"]) + len(p.get("removed", []))
+        note = ("\n\n" + PACKAGES_NOTE) if p.get("packages") else ""
         if QMessageBox.question(
                 parent, "Check for updates",
-                f"{n} program file(s) will be replaced or added (the old ones are kept in "
-                f"_update_backup). Then restart PeterPiper. Go ahead?") != QMessageBox.Yes:
+                f"PeterPiper updates itself in this folder:\n{folder}\n\n"
+                f"{n} program file(s) will be replaced, added or removed. Your data is never "
+                "touched. The files that were replaced are kept in _update_backup."
+                f"{note}\n\nGo ahead?") != QMessageBox.Yes:
             return "later"
         r = U.apply_in_place(z, folder, p)
+        done = len(r["replaced"]) + len(r.get("removed", []))
         QMessageBox.information(parent, "Check for updates",
-                                f"Updated {len(r['replaced'])} file(s). Close PeterPiper and "
-                                "start it again to use the new version.")
+                                f"PeterPiper was updated ({done} file(s)). Close PeterPiper and "
+                                f"start it again to use the new version.{note}")
         return "updated"
     dest = U.unpack_new_folder(z, folder)
     QMessageBox.information(
         parent, "Check for updates",
         f"The new version is a separate install ({p['why']}), so it was unpacked next to "
-        f"this one:\n{dest}\n\nStart it with {U.launcher_name()} in that folder (the first "
-        "start installs its packages, about 5 minutes). Your users and runs are shared; this "
-        "version stays as it is.")
+        f"this one:\n{dest}\n\nStart it with the .bat file (Windows) or the .command file "
+        "(Mac) in that folder (the first start installs its packages, about 5 minutes). Your "
+        "users and runs are shared; this version stays as it is.")
     W.open_path(str(dest))
     return "unpacked"
 

@@ -397,10 +397,10 @@ PAGES = [
         ("One zip for Windows and Mac. Everything runs on this computer - nothing is "
          "uploaded.", None)]),
     dict(kind="get", title="Get started", items=[
-        "Get PeterPiperV4.3.zip from your lab, or from the project page (its address is "
+        "Get the PeterPiper zip from your lab, or from the project page (its address is "
         "at the top of READ ME.txt).",
-        "Unpack the zip, then double-click PeterPiperV4.3.bat (Windows) or "
-        "PeterPiperV4.3.command (Mac). The first start installs what it needs: about "
+        "Unpack the zip, then double-click PeterPiper.bat (Windows) or "
+        "PeterPiper.command (Mac). The first start installs what it needs: about "
         "5 minutes, internet once.",
         "The full manual is README.html in the program folder: double-click it."]),
 ]

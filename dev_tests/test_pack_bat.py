@@ -1,5 +1,5 @@
 """
-Developer check (not shipped): runs PeterPiperV4.3.bat for real, non-interactively.
+Developer check (not shipped): runs PeterPiper.bat for real, non-interactively.
 
     python dev_tests/test_pack_bat.py            # quick message tests only
     python dev_tests/test_pack_bat.py --install  # + a REAL install (internet, ~600 MB)
@@ -10,11 +10,10 @@ and feeds stdin from NUL, so no 'pause' can block. Nothing is written outside
 
 Quick tests (no network): not-extracted message; no Python; unsupported
 Python (a fake python.cmd, which also proves a .cmd/.bat shim returns control
-to the launcher); reuse of an earlier version's install only when its stamp is
-byte-identical (fake USERPROFILE); 1.2: PeterPiper 1.1's, then 1.0's identical
-install is reused before PD4nav's; 4.1: PeterPiper 4.0's identical install
-comes first of all; 4.2: 4.1's, then 4.0's, come first of all; 4.3: 4.2's,
-then 4.1's, then 4.0's.
+to the launcher); 4.4 (one folder): an earlier version's install is NEVER used,
+even when its stamp is byte-identical (fake USERPROFILE with .PeterPiperV4.3,
+.PeterPiperV4.2 and PD4nav's) - the first start installs into .PeterPiper and
+writes nothing into the older ones.
 
 --install: (1) fresh install into "<repo>/_home/inst test/venv" (path with a
 space) -> pip freeze must equal app/requirements.txt exactly, the stamp and
@@ -44,7 +43,10 @@ import time
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[1]
-BAT = REPO / "PeterPiperV4.3.bat"
+BAT = REPO / "PeterPiper.bat"                 # 4.4 one folder: no version in the name
+# 4.4 one folder: the version the launcher shows is read from the program
+XY = ".".join(re.search(r'__version__ = "(\d+)\.(\d+)', (REPO / "app" / "peterpiper" / "__init__.py")
+                        .read_text(encoding="utf-8")).groups())
 HOME = REPO / "_home"
 LOGS = REPO / "dev_tests" / "logs"
 SYS32 = os.path.join(os.environ.get("SystemRoot", r"C:\Windows"), "System32")
@@ -96,6 +98,10 @@ def mini_copy(dest: Path, req_text: bytes | None = None, compat_text: bytes | No
     for f in ("PeterPiper.py", "requirements.txt", "requirements-compatible.txt",
               "install_progress.py"):                  # 1.2: the install progress helper
         shutil.copy2(REPO / "app" / f, dest / "app" / f)
+    # 4.4 one folder: the launcher reads the version it shows from the program
+    (dest / "app" / "peterpiper").mkdir(parents=True, exist_ok=True)
+    shutil.copy2(REPO / "app" / "peterpiper" / "__init__.py",
+                 dest / "app" / "peterpiper" / "__init__.py")
     shutil.copytree(REPO / "app" / "peterpiper" / "assets", dest / "app" / "peterpiper" / "assets",
                     dirs_exist_ok=True)                # the logo the launcher shows
     if req_text is not None:
@@ -134,7 +140,8 @@ def quick_tests():
     rc, out, _ = run_bat(bat, {"PETERPIPER_HOME": str(base / "h3"), "PATH": f"{fake};{SYS32}"},
                          "bat_badpython.log")
     check("Python 3.9 shim -> 'cannot run' message naming 3.9, exit 1",
-          rc == 1 and "cannot run PeterPiperV4.3" in out and "3.9.13" in out, f"rc={rc}")
+          # 4.4 one folder: the name in the message
+          rc == 1 and "cannot run PeterPiper:" in out and "3.9.13" in out, f"rc={rc}")
     check("... and says 3.15+ and 32-bit Python are not supported (V2.4, L3)",
           "3.15 and newer are not supported" in out and "32-bit Python does not work" in out)
     txt = BAT.read_text(encoding="utf-8")
@@ -145,94 +152,62 @@ def quick_tests():
     check("compatible-versions note says how to retry the exact versions (L3)",
           "To try the exact tested versions again later" in txt)
 
-    # 4. reuse of an earlier version's install (fake user folder, no PETERPIPER_HOME)
+    # 4. 4.4 one folder: an earlier version's install is never used (fake user folder,
+    #    no PETERPIPER_HOME). Until 4.3 an identical install of an earlier version was
+    #    reused in place; from 4.4 on there is ONE install, .PeterPiper, and the first
+    #    start installs once.
     prof = base / "profile"
     req = (REPO / "app" / "requirements.txt").read_bytes()
-    for ver, stamp in ((".PD4navV2.2", req), (".PD4navV2.1", req)):
+    olds = (".PeterPiperV4.3", ".PeterPiperV4.2", ".PeterPiperV1.2", ".PD4navV3.0", ".PD4navV2.2")
+    for ver in olds:
         v = prof / ver / "venv"
-        # a real (empty) private Python: the launcher checks that it still starts
+        # a real (empty) private Python that starts, with an identical stamp
         subprocess.run([sys.executable, "-m", "venv", "--without-pip", str(v)], check=True)
-        (v / "installed_requirements.txt").write_bytes(stamp)
+        (v / "installed_requirements.txt").write_bytes(req)
     env = {"USERPROFILE": str(prof), "PATH": SYS32}
-    rc, out, _ = run_bat(bat, env, "bat_reuse_v22.log", drop=("PETERPIPER_HOME",))
-    check("identical V2.2 install is reused (fast path)",
-          rc == 0 and "Already installed" in out and ".PD4navV2.2\\venv" in out, f"rc={rc}")
-    # its base Python uninstalled (pyvenv.cfg points nowhere): not reused
-    cfg = prof / ".PD4navV2.2" / "venv" / "pyvenv.cfg"
-    good_cfg = cfg.read_text(encoding="utf-8")
-    cfg.write_text(re.sub(r"(?m)^home\s*=.*$", r"home = C:\\no such python", good_cfg),
-                   encoding="utf-8")
-    rc, out, _ = run_bat(bat, env, "bat_reuse_v22_broken.log", drop=("PETERPIPER_HOME",))
-    check("V2.2 install whose Python no longer starts is not reused (V2.1's is)",
-          rc == 0 and ".PD4navV2.1\\venv" in out, f"rc={rc}")
+    rc, out, _ = run_bat(bat, env, "bat_noreuse.log", drop=("PETERPIPER_HOME",))
+    # 4.4 one folder: was "identical V2.2 install is reused (fast path)" and the checks
+    # after it (V2.1's, 4.2's, 4.1's, 4.0's, 1.2's, 1.1's, 1.0's reused in that order)
+    check("4.4: identical installs of 4.3, 4.2, 1.2 and PD4nav are NOT used - first-time "
+          "setup (here: no Python -> the install instructions)",
+          rc == 1 and "first-time setup" in out and "Python is not installed" in out
+          and "Already installed" not in out and not any(o + "\\venv" in out for o in olds),
+          f"rc={rc}")
+    # 4.4 one folder: was "fake user folder: .PeterPiperV4.3 created there"
+    check("4.4: the one install folder .PeterPiper is made in the (fake) user folder, and "
+          "nothing is written into the older versions' folders",
+          (prof / ".PeterPiper").is_dir()
+          and all(sorted(p.name for p in (prof / o).iterdir()) == ["venv"] for o in olds))
+    check("4.4: the first-time text says that this happens once and that later versions "
+          "keep this install",
+          "This happens only once" in out and "updates itself in this folder" in out
+          and "a new version does not install again" in out)
     # this version's own install, up to date but its Python gone: set up again
     # (here: no Python on PATH -> the install instructions), never 'Already installed'
     own = base / "h_broken"
     shutil.copytree(prof / ".PD4navV2.2" / "venv", own / "venv")
+    cfg = own / "venv" / "pyvenv.cfg"
+    cfg.write_text(re.sub(r"(?m)^home\s*=.*$", r"home = C:\\no such python",
+                          cfg.read_text(encoding="utf-8")), encoding="utf-8")
     rc, out, _ = run_bat(bat, {"PETERPIPER_HOME": str(own), "PATH": SYS32},
                          "bat_broken_own.log")
     check("own install whose Python no longer starts -> set up again, not opened",
           rc == 1 and "first-time setup" in out and "Already installed" not in out, f"rc={rc}")
-    cfg.write_text(good_cfg, encoding="utf-8")
-    (prof / ".PD4navV2.2" / "venv" / "installed_requirements.txt").write_bytes(req + b"x\n")
-    rc, out, _ = run_bat(bat, env, "bat_reuse_v21.log", drop=("PETERPIPER_HOME",))
-    check("V2.2 stamp differs -> identical V2.1 install is reused",
-          rc == 0 and ".PD4navV2.1\\venv" in out, f"rc={rc}")
-    (prof / ".PD4navV2.1" / "venv" / "installed_requirements.txt").write_bytes(b"numpy>=1.24\n")
-    rc, out, _ = run_bat(bat, env, "bat_reuse_none.log", drop=("PETERPIPER_HOME",))
-    check("no identical earlier install -> not reused, goes to setup",
-          rc == 1 and "first-time setup" in out and "Python is not installed" in out, f"rc={rc}")
-    check("fake user folder: .PeterPiperV4.3 created there, not in the real profile",
-          (prof / ".PeterPiperV4.3").is_dir())
-    # 1.2: an identical earlier PeterPiper install comes before PD4nav's (newest first)
-    prof2 = base / "profile2"
-    for ver in (".PD4navV3.0", ".PeterPiperV1.0", ".PeterPiperV1.1", ".PeterPiperV1.2",
-                ".PeterPiperV4.0", ".PeterPiperV4.1", ".PeterPiperV4.2"):
-        v = prof2 / ver / "venv"
-        subprocess.run([sys.executable, "-m", "venv", "--without-pip", str(v)], check=True)
-        (v / "installed_requirements.txt").write_bytes(req)
-    env2 = {"USERPROFILE": str(prof2), "PATH": SYS32}
-    # 4.3: PeterPiper 4.2's identical install first (the newest)
-    rc2, out2, _ = run_bat(bat, env2, "bat_reuse_pp42.log", drop=("PETERPIPER_HOME",))
-    check("4.3: identical PeterPiper 4.2 install is reused first (before 4.1, 4.0, 1.2, 1.1, "
-          "1.0, PD4nav's)", rc2 == 0 and ".PeterPiperV4.2\\venv" in out2
-          and "Already installed" in out2, f"rc={rc2}")
-    check("4.3: ... and the install folder is still 4.3's own (.PeterPiperV4.3 made, nothing "
-          "written into 4.2's)", (prof2 / ".PeterPiperV4.3").is_dir()
-          and sorted(p.name for p in (prof2 / ".PeterPiperV4.2").iterdir()) == ["venv"])
-    shutil.rmtree(prof2 / ".PeterPiperV4.2", ignore_errors=True)
-    # 4.2: then PeterPiper 4.1's identical install
-    rc2, out2, _ = run_bat(bat, env2, "bat_reuse_pp41.log", drop=("PETERPIPER_HOME",))
-    check("4.3: then PeterPiper 4.1's identical install (before 4.0, 1.2, 1.1, 1.0, PD4nav's)",
-          rc2 == 0 and ".PeterPiperV4.1\\venv" in out2 and "Already installed" in out2,
-          f"rc={rc2}")
-    check("4.3: ... and nothing written into 4.1's folder",
-          sorted(p.name for p in (prof2 / ".PeterPiperV4.1").iterdir()) == ["venv"])
-    shutil.rmtree(prof2 / ".PeterPiperV4.1", ignore_errors=True)
-    # 4.1: then PeterPiper 4.0's identical install
-    rc2, out2, _ = run_bat(bat, env2, "bat_reuse_pp40.log", drop=("PETERPIPER_HOME",))
-    check("4.3: then PeterPiper 4.0's identical install (before 1.2, 1.1, 1.0, PD4nav's)",
-          rc2 == 0 and ".PeterPiperV4.0\\venv" in out2 and "Already installed" in out2,
-          f"rc={rc2}")
-    check("4.3: ... and nothing written into 4.0's folder",
-          sorted(p.name for p in (prof2 / ".PeterPiperV4.0").iterdir()) == ["venv"])
-    shutil.rmtree(prof2 / ".PeterPiperV4.0", ignore_errors=True)
-    # 4.0: then PeterPiper 1.2's identical install
-    rc2, out2, _ = run_bat(bat, env2, "bat_reuse_pp12.log", drop=("PETERPIPER_HOME",))
-    check("4.0: identical PeterPiper 1.2 install is reused first (before 1.1, 1.0, PD4nav's)",
-          rc2 == 0 and ".PeterPiperV1.2\\venv" in out2, f"rc={rc2}")
-    shutil.rmtree(prof2 / ".PeterPiperV1.2", ignore_errors=True)
-    rc2, out2, _ = run_bat(bat, env2, "bat_reuse_pp11.log", drop=("PETERPIPER_HOME",))
-    check("1.2: identical PeterPiper 1.1 install is reused first (before 1.0 and PD4nav's)",
-          rc2 == 0 and ".PeterPiperV1.1\\venv" in out2, f"rc={rc2}")
-    shutil.rmtree(prof2 / ".PeterPiperV1.1", ignore_errors=True)
-    rc2, out2, _ = run_bat(bat, env2, "bat_reuse_pp10.log", drop=("PETERPIPER_HOME",))
-    check("1.2: ... then PeterPiper 1.0's, still before PD4nav 3.0's",
-          rc2 == 0 and ".PeterPiperV1.0\\venv" in out2, f"rc={rc2}")
+    # its own install, up to date and its Python starts: the fast path
+    own2 = base / "h_ok"
+    shutil.copytree(prof / ".PD4navV2.2" / "venv", own2 / "venv")
+    rc, out, _ = run_bat(bat, {"PETERPIPER_HOME": str(own2), "PATH": SYS32}, "bat_own_ok.log")
+    check("own install, same package list, its Python starts -> 'Already installed' (fast path)",
+          rc == 0 and "Already installed" in out and "h_ok\\venv" in out, f"rc={rc}")
+    rc, out, _ = run_bat(bat, env, "bat_noreuse2.log", drop=("PETERPIPER_HOME",))
     head = out[:out.index("first-time setup")].splitlines()
     check("first-time setup starts with the PeterPiper logo (its block-character lines, not "
           "the plain heading)", sum(1 for s in head if len(s.strip()) > 30) >= 8
-          and "  PeterPiper 4.3" not in head, f"{len(head)} lines before the setup text")
+          # 4.4 one folder: the version comes from the program, not from the file's text
+          and f"  PeterPiper {XY}" not in head,
+          f"{len(head)} lines before the setup text")
+    check("4.4: the heading shows the version read from app\\peterpiper\\__init__.py",
+          f"PeterPiper {XY} - first-time setup" in out, XY)
     shutil.rmtree(base, ignore_errors=True)
 
 
@@ -335,7 +310,7 @@ def main() -> int:
         print("Windows only")
         return 1
     crlf = BAT.read_bytes()
-    check("PeterPiperV4.3.bat has CRLF line endings only",
+    check("PeterPiper.bat has CRLF line endings only",        # 4.4 one folder: the name
           crlf.count(b"\r\n") == crlf.count(b"\n") > 0)
     quick_tests()
     if a.install:

@@ -1,31 +1,45 @@
 """
 Check for updates (PeterPiper 1.2) - the ONLY place PeterPiper uses the network,
-and only when you press "Check for updates".
+and only when you press "Check for updates" (4.3: or once a day, a quiet look for
+a new version number - updatecheck.py).
 
 What it sends: one HTTPS request to GitHub's public release list of this project
 (api.github.com/repos/<owner>/PeterPiper/releases/latest), and - only when you
 choose to update - the download of that release's file. No name, file, path or
 result of yours is sent; the request carries only a generic User-Agent.
 
-What it changes (never your data: profiles, settings, run lists, saved files,
-logs and results live in "PeterPiper data" and next to your movies - outside the
-program folder - and are never touched):
-4.0: ONE release zip (PeterPiperV<x.y>.zip) for Windows AND macOS - the same
-files, started with the .bat (Windows) or the .command (Mac). So a zip install
-updates the same way on both systems:
-- a release of the same program folder (e.g. 4.3.0 -> 4.3.1, same
-  PeterPiperV4.3 and the same package list): only the program files that differ
-  from the release zip are replaced; each replaced file is first copied to
-  <program folder>/_update_backup/<old version>_<time>/. Nothing outside the
-  zip's own file list is touched. The file permissions stored in the zip are
-  kept (the Mac launcher stays double-clickable).
-- a release with a new program folder or new packages (e.g. 4.0.x - 4.2.x ->
-  4.3.0: PeterPiperV4.0 / V4.1 / V4.2 -> PeterPiperV4.3): the release is unpacked into its
-  own new
-  folder next to this one (never over an existing folder) - start it with its
-  own .bat / .command; this version stays as it is (the new one then offers to
-  take it in, absorb.py).
-- (4.3: there is no separate Mac app any more - the zip is the only download.)
+What it changes (4.4): PeterPiper updates itself in this folder. Your data is
+never touched (profiles, settings, run lists, saved files, logs and results live
+in "PeterPiper data" and next to your movies - outside the program folder). The
+files that were replaced are kept in _update_backup.
+
+- ONE program folder, "PeterPiper", for every version from 4.4 on, started with
+  PeterPiper.bat (Windows) or PeterPiper.command (Mac). The release file keeps
+  the version in its name (PeterPiperV<x.y>.zip - PeterPiper 4.0 - 4.3 look for
+  exactly that name); the folder inside it is always "PeterPiper".
+- An update (4.4.0 -> 4.4.1, 4.4 -> 4.5 ... any newer release):
+    1. every new or changed file is unpacked into a staging folder and checked;
+    2. every file that will be replaced or removed is copied to
+       <program folder>/_update_backup/<old version>_<time>/;
+    3. the files are moved into place, files the old release had and the new one
+       no longer has are removed, and the two launchers come last.
+  Until step 3 nothing of the program has changed. Step 3 only moves files; if
+  it is stopped, the old version is put back or the next start finishes it
+  (updatefinish.py says exactly how). The file permissions stored in the zip
+  are kept (the Mac launcher stays double-clickable).
+- Which files are removed: only those named in the OLD release's list
+  (app/RELEASE_FILES.txt, written by build/build_zip.py) and not in the new
+  release's list or zip. Never anything else: no file of yours, no shortcut, no
+  folder such as _out, logs or _update_backup (PROTECTED), nothing outside the
+  program folder.
+- Packages: when the new release needs other Python packages, the launcher sees
+  it at the next start (its stamp of the package list differs) and gets them
+  into the same private Python - a few minutes, once.
+- A release whose zip holds another folder name (not "PeterPiper"; none is
+  planned) is unpacked into its own new folder next to this one, never over an
+  existing folder. That is also what PeterPiper 4.0 - 4.3 do with a 4.4 zip: a
+  new folder "PeterPiper" next to their PeterPiperV4.x, which 4.4 then offers to
+  take in (absorb.py).
 - A developer copy (a git checkout) is never changed.
 """
 from __future__ import annotations
@@ -41,10 +55,16 @@ from datetime import datetime
 from pathlib import Path
 from typing import Callable, Dict, List, Optional
 
-from . import APP_NAME, PROJECT_URL, __version__, platforms
+from . import APP_TITLE, PROJECT_URL, __version__, platforms, updatefinish
 
 API = "https://api.github.com/repos/{repo}/releases/latest"
 TIMEOUT_S = 20
+# 4.4: the program folder in the release zip and the two launchers carry no version
+FOLDER = APP_TITLE                                  # "PeterPiper"
+LAUNCHERS = (f"{FOLDER}.bat", f"{FOLDER}.command")
+# the list of a release's files, written into the zip by build/build_zip.py
+MANIFEST = "app/RELEASE_FILES.txt"
+REQUIREMENTS = ("app/requirements.txt", "app/requirements-compatible.txt")
 # never written by an update, whatever a zip contains
 PROTECTED = re.compile(r"(^|/)(_out|_work|_home|out|logs?|_update_backup|\.git|__pycache__)(/|$)"
                        r"|\.lnk$|\.pyc$", re.I)
@@ -145,23 +165,26 @@ def download(url: str, dest: Path, size: int = 0,
 
 # ------------------------------------------------------------------ this installation
 def program_folder() -> Path:
-    """The folder holding PeterPiperVx.y.bat / .command and app/ (a zip install)."""
+    """The folder holding PeterPiper.bat / PeterPiper.command and app/ (a zip install)."""
     return Path(__file__).resolve().parents[2]
 
 
 def launcher_name(sysn: Optional[str] = None) -> str:
-    """4.0: the file that starts PeterPiper on this system (the same zip holds both)."""
-    return f"{APP_NAME}.command" if platforms._mac(sysn) else f"{APP_NAME}.bat"
+    """The file that starts PeterPiper on this system (the same zip holds both).
+    4.4: PeterPiper.bat / PeterPiper.command - no version in the name."""
+    return LAUNCHERS[1] if platforms._mac(sysn) else LAUNCHERS[0]
 
 
 def kind_of_install(folder: Optional[Path] = None) -> str:
     """'developer' (git checkout) | 'zip' (the release zip, Windows or Mac) |
-    'unknown'."""
+    'unknown'. A zip install has app/peterpiper and a launcher: PeterPiper.bat /
+    .command (4.4), or PeterPiperV<x.y>.bat / .command (4.0 - 4.3)."""
     f = folder or program_folder()
     if (f / ".git").exists():
         return "developer"
-    if (f / "app" / "peterpiper").is_dir() and (any(f.glob("PeterPiperV*.bat"))
-                                                 or any(f.glob("PeterPiperV*.command"))):
+    if (f / "app" / "peterpiper").is_dir() and (
+            any((f / n).is_file() for n in LAUNCHERS)
+            or any(f.glob("PeterPiperV*.bat")) or any(f.glob("PeterPiperV*.command"))):
         return "zip"
     return "unknown"
 
@@ -206,15 +229,52 @@ def read_zip(zpath: Path) -> tuple:
     return tops.pop(), files
 
 
+def read_manifest(text: str) -> List[str]:
+    """The relative paths named in a release's list of files (one per line; lines
+    starting with # are notes). Unsafe lines (absolute, '..', a drive) are left out."""
+    out = []
+    for line in str(text).splitlines():
+        rel = line.strip().replace("\\", "/")
+        if not rel or rel.startswith("#"):
+            continue
+        parts = rel.split("/")
+        if rel.startswith("/") or ".." in parts or "" in parts or ":" in rel:
+            continue
+        out.append(rel)
+    return out
+
+
+def _removed(z: zipfile.ZipFile, files: dict, folder: Path) -> List[str]:
+    """Files of the installed release that the new release no longer has: named
+    in the OLD list (in the folder), not in the NEW list (in the zip) and not in
+    the zip itself. Without both lists nothing is ever removed."""
+    old_list = folder / MANIFEST
+    if MANIFEST not in files or not old_list.is_file():
+        return []
+    try:
+        old = read_manifest(old_list.read_text(encoding="utf-8", errors="replace"))
+        new = set(read_manifest(z.read(files[MANIFEST]).decode("utf-8", "replace")))
+    except (OSError, KeyError):
+        return []
+    out = []
+    for rel in old:
+        if rel in new or rel in files or PROTECTED.search(rel):
+            continue
+        dst = updatefinish.inside(folder, rel)
+        if dst is not None and dst.is_file():
+            out.append(rel)
+    return sorted(set(out))
+
+
 def plan(zpath: Path, folder: Path) -> dict:
     """What an update from this zip would do: {"mode": "in_place" | "new_folder",
-    "top", "changed": [...], "new": [...], "why"}."""
+    "top", "changed": [...], "new": [...], "removed": [...], "packages": bool, "why"}.
+    4.4: in place whenever the zip holds the folder "PeterPiper" (or this folder's
+    own name); "packages" says that the package lists differ - the launcher then
+    gets the new packages at the next start."""
     top, files = read_zip(zpath)
     z = zipfile.ZipFile(zpath)
-    same_folder = top == folder.name or top == APP_NAME
-    req = "app/requirements.txt"
-    same_req = (req in files and (folder / req).exists()
-                and z.read(files[req]) == (folder / req).read_bytes())
+    same_folder = top == folder.name or top == FOLDER
     changed, new = [], []
     for rel, zi in files.items():
         if PROTECTED.search(rel):
@@ -224,41 +284,86 @@ def plan(zpath: Path, folder: Path) -> dict:
             new.append(rel)
         elif hashlib.sha256(z.read(zi)).hexdigest() != _sha(local):
             changed.append(rel)
-    if same_folder and same_req:
+    packages = any(r in changed or r in new for r in REQUIREMENTS)
+    if same_folder:
         return {"mode": "in_place", "top": top, "changed": sorted(changed), "new": sorted(new),
-                "why": ""}
-    why = ("its program folder is new" if not same_folder else "it needs other packages")
+                "removed": _removed(z, files, folder), "packages": packages, "why": ""}
     return {"mode": "new_folder", "top": top, "changed": sorted(changed), "new": sorted(new),
-            "why": why}
+            "removed": [], "packages": packages, "why": "its program folder is new"}
 
 
-def apply_in_place(zpath: Path, folder: Path, p: dict) -> dict:
-    """Replace the changed program files and add new ones (backups first)."""
+def _is_launcher(rel: str) -> bool:
+    return "/" not in rel and rel.lower().endswith((".bat", ".command"))
+
+
+def apply_in_place(zpath: Path, folder: Path, p: dict,
+                   _hook: Optional[Callable[[str], object]] = None) -> dict:
+    """Update the program folder from the zip, as planned by plan(): backups first,
+    the launchers last (the order and what a stop in the middle leaves: see the
+    top of this file and updatefinish.py). Returns {"replaced": [...], "removed":
+    [...], "backup": folder or ""}."""
+    folder = Path(folder)
     _top, files = read_zip(zpath)
     z = zipfile.ZipFile(zpath)
-    stamp = datetime.now().strftime("%Y-%m-%d_%H-%M-%S")
-    backup = folder / "_update_backup" / f"{__version__}_{stamp}"
-    done = []
-    for rel in p["changed"] + p["new"]:
-        if PROTECTED.search(rel):
-            continue
-        dst = folder / rel
-        root = str(folder.resolve())
-        if not (str(dst.resolve()) + os.sep).startswith(root.rstrip(os.sep) + os.sep):
-            continue
-        old_mode = None
-        if dst.exists():
-            old_mode = dst.stat().st_mode
-            b = backup / rel
-            b.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copy2(dst, b)
-        dst.parent.mkdir(parents=True, exist_ok=True)
-        tmp = dst.with_name(dst.name + ".update-tmp")
-        tmp.write_bytes(z.read(files[rel]))
-        _set_mode(tmp, files[rel], old_mode)
-        os.replace(tmp, dst)
-        done.append(rel)
-    return {"replaced": done, "backup": str(backup) if backup.exists() else ""}
+    if updatefinish.journal_path(folder).exists():
+        raise RuntimeError("An earlier update of this folder has not finished. Close "
+                           "PeterPiper, start it again, then update.")
+
+    def usable(rel: str) -> bool:
+        return not PROTECTED.search(rel) and updatefinish.inside(folder, rel) is not None
+
+    put = [rel for rel in list(p["changed"]) + list(p["new"]) if rel in files and usable(rel)]
+    remove = [rel for rel in p.get("removed", []) if rel not in files and usable(rel)
+              and (folder / rel).is_file()]
+    if not put and not remove:
+        return {"replaced": [], "removed": [], "backup": ""}
+    last = ([r for r in put if r == MANIFEST] + sorted(r for r in put if _is_launcher(r)))
+    first = [r for r in put if r not in last]
+    name = f"{__version__}_{datetime.now().strftime('%Y-%m-%d_%H-%M-%S')}"
+    backup = folder / updatefinish.BACKUP_DIR / name
+    staging = folder / updatefinish.BACKUP_DIR / (name + ".new")
+    sums = {}
+    try:
+        # 1. every new file, complete and checked, in the staging folder
+        for rel in put:
+            data = z.read(files[rel])                  # (checks the zip's own checksum)
+            sums[rel] = hashlib.sha256(data).hexdigest()
+            tmp = staging / rel
+            tmp.parent.mkdir(parents=True, exist_ok=True)
+            with open(tmp, "wb") as f:
+                f.write(data)
+                f.flush()
+                os.fsync(f.fileno())
+            if tmp.stat().st_size != files[rel].file_size:
+                raise RuntimeError(f"{rel} was not written completely.")
+            dst = folder / rel
+            _set_mode(tmp, files[rel], dst.stat().st_mode if dst.exists() else None)
+        # 2. a copy of every file that will be replaced or removed
+        for rel in put + remove:
+            dst = folder / rel
+            if dst.is_file():
+                b = backup / rel
+                b.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copy2(dst, b)
+        # 3. the list of what is left to do (from here the next start can finish it)
+        jp = updatefinish.journal_path(folder)
+        jp.parent.mkdir(parents=True, exist_ok=True)
+        tmp = jp.with_name(jp.name + ".tmp")
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump({"from": __version__, "backup": name, "staging": name + ".new",
+                       "put": first, "new": [r for r in put if not (folder / r).exists()],
+                       "remove": remove, "last": last, "sha": sums}, f, indent=1)
+            f.flush()
+            os.fsync(f.fileno())
+        os.replace(tmp, jp)
+    except Exception:
+        shutil.rmtree(staging, ignore_errors=True)     # nothing of the program was changed
+        raise
+    # 4. move everything into place - the launchers last (puts the old version
+    #    back and raises if a file cannot be replaced)
+    updatefinish.finish(folder, _hook)
+    return {"replaced": first + last, "removed": remove,
+            "backup": str(backup) if backup.exists() else ""}
 
 
 def zip_mode(zi: zipfile.ZipInfo) -> int:
@@ -280,7 +385,8 @@ def _set_mode(path: Path, zi: zipfile.ZipInfo, old_mode: Optional[int] = None) -
 
 
 def unpack_new_folder(zpath: Path, folder: Path) -> Path:
-    """Unpack into <parent of this folder>/<zip's top folder>; never over an existing one."""
+    """Unpack into <parent of this folder>/<zip's top folder>; never over an existing one.
+    (Only for a release whose folder is not "PeterPiper" - see the top of this file.)"""
     top, files = read_zip(zpath)
     dest = folder.parent / top
     if dest.exists():

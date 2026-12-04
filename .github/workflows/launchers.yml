@@ -1,5 +1,10 @@
-# PeterPiper 4.0 - 4.3: ONE zip for Windows AND macOS. This checks that the very zip a
-# user downloads works on both, start to finish, on fresh machines:
+# PeterPiper 4.0 - 4.4: ONE zip for Windows AND macOS. This checks that the very zip a
+# user downloads works on both, start to finish, on fresh machines.
+# 4.4: the zip is PeterPiperV<x.y>.zip, the folder in it is always "PeterPiper" with
+# PeterPiper.bat / PeterPiper.command, the packages go to ~/.PeterPiper, and PeterPiper
+# updates itself in that folder - so this also checks, with the real launchers, that
+# a start after "an update brought another package list" gets the packages into the
+# SAME install and then is up to date (step 3b), and runs dev_tests/test_v44_onefolder.py.
 #   1. build the zip once (build/build_zip.py) - both launchers inside, the Mac
 #      launcher with its executable bit;
 #   2. on Windows and on Macs (Apple chip and Intel), unpack it the way a user
@@ -32,8 +37,10 @@ on:
     types: [published]
   push:
     paths:
-      - "PeterPiperV*.bat"
-      - "PeterPiperV*.command"
+      - "PeterPiper.bat"
+      - "PeterPiper.command"
+      - "app/peterpiper/updater.py"
+      - "app/peterpiper/updatefinish.py"
       - "app/install_progress.py"
       - "app/requirements*.txt"
       - "app/PeterPiper.py"
@@ -70,9 +77,16 @@ jobs:
         run: |
           python build/build_zip.py --out out --unzip "$RUNNER_TEMP/unz"
           python - <<'EOF'
-          import zipfile, re
-          name = re.search(r'^APP_NAME\s*=\s*"([^"]+)"', open("app/peterpiper/__init__.py").read(), re.M).group(1)
-          z = zipfile.ZipFile(f"out/{name}.zip")
+          import glob, re, zipfile
+          zips = glob.glob("out/*.zip")
+          assert len(zips) == 1 and re.fullmatch(r"PeterPiperV\d+\.\d+\.zip", zips[0][4:]), zips
+          name = "PeterPiper"        # 4.4: the folder and the launchers carry no version
+          z = zipfile.ZipFile(zips[0])
+          assert all(n.startswith(name + "/") for n in z.namelist()), "another top folder"
+          listed = [l for l in z.read(f"{name}/app/RELEASE_FILES.txt").decode().splitlines()
+                    if l and not l.startswith("#")]
+          files = [n[len(name) + 1:] for n in z.namelist() if not n.endswith("/")]
+          assert sorted(listed) == sorted(files), "app/RELEASE_FILES.txt does not list the zip's files"
           cmd = z.getinfo(f"{name}/{name}.command")
           assert (cmd.external_attr >> 16) & 0o111, "the .command is not executable in the zip"
           assert b"\r" not in z.read(cmd), "the .command has CR characters"
@@ -130,12 +144,29 @@ jobs:
           if [ "${{ matrix.mode }}" = "uv" ]; then
             grep -q "SHA-256 checked" "$RUNNER_TEMP/install.txt"
           fi
-          cat "$HOME/.PeterPiperV4.3/venv/installed_versions.txt"
+          cat "$HOME/.PeterPiper/venv/installed_versions.txt"
+          grep -q "SHA-256 of that list" "$HOME/.PeterPiper/venv/installed_versions.txt"
       - name: 3. Second start takes the fast path
         run: |
           export HOME="$RUNNER_TEMP/fresh home"
           PETERPIPER_INSTALL_ONLY=1 "$LAUNCHER" </dev/null | tee "$RUNNER_TEMP/again.txt"
           grep -q "Already installed" "$RUNNER_TEMP/again.txt"
+      - name: 3b. (4.4) After an update with another package list - packages into the same install
+        run: |
+          export HOME="$RUNNER_TEMP/fresh home"
+          STAMP="$HOME/.PeterPiper/venv/installed_requirements.txt"
+          APPDIR="$(dirname "$LAUNCHER")/app"
+          cmp "$STAMP" "$APPDIR/requirements.txt"
+          echo "# as if the installed packages came from an older list" >> "$STAMP"
+          PETERPIPER_INSTALL_ONLY=1 "$LAUNCHER" </dev/null | tee "$RUNNER_TEMP/updated.txt"
+          grep -q "PeterPiper was updated - getting the packages it needs" "$RUNNER_TEMP/updated.txt"
+          grep -q "Setup finished" "$RUNNER_TEMP/updated.txt"
+          if grep -q "first-time setup" "$RUNNER_TEMP/updated.txt"; then
+            echo "::error::an update was shown as a first-time setup"; exit 1
+          fi
+          cmp "$STAMP" "$APPDIR/requirements.txt"
+          PETERPIPER_INSTALL_ONLY=1 "$LAUNCHER" </dev/null | tee "$RUNNER_TEMP/again2.txt"
+          grep -q "Already installed" "$RUNNER_TEMP/again2.txt"
       - name: 4. Self-test through the launcher
         run: |
           export HOME="$RUNNER_TEMP/fresh home"
@@ -144,19 +175,22 @@ jobs:
         run: |
           export HOME="$RUNNER_TEMP/fresh home"
           mkdir -p "$HOME/Desktop"
-          VPY="$HOME/.PeterPiperV4.3/venv/bin/python"
+          VPY="$HOME/.PeterPiper/venv/bin/python"
           unset PETERPIPER_NO_SHORTCUTS
           "$VPY" "$(dirname "$LAUNCHER")/app/peterpiper/platforms.py" shortcuts "$LAUNCHER"
           plutil -lint "$HOME/Applications/PeterPiper.app/Contents/Info.plist"
           test -x "$HOME/Applications/PeterPiper.app/Contents/MacOS/PeterPiper"
           test -L "$HOME/Desktop/PeterPiper"
           PETERPIPER_HOME="$RUNNER_TEMP/home_v40" "$VPY" dev_tests/test_v40_launch.py
+          # 4.4: one folder, updated in place (also runs the .command's own steps with a
+          # stand-in Python, on this Mac's own bash)
+          PETERPIPER_NO_SHORTCUTS=1 PETERPIPER_HOME="$RUNNER_TEMP/home_v44" "$VPY" dev_tests/test_v44_onefolder.py
       - name: 6. The developer tests on this Mac (with the install the launcher made)
         if: matrix.mode == 'python'
         run: |
           set -o pipefail
           export HOME="$RUNNER_TEMP/fresh home"
-          VPY="$HOME/.PeterPiperV4.3/venv/bin/python"
+          VPY="$HOME/.PeterPiper/venv/bin/python"
           SUM="$GITHUB_STEP_SUMMARY"
           echo "### Developer tests on macOS ${{ matrix.label }}" >> "$SUM"
           echo "" >> "$SUM"
@@ -240,8 +274,29 @@ jobs:
           call "%LAUNCHER%" < nul | findstr /c:"Already installed" || exit /b 1
           set "PETERPIPER_INSTALL_ONLY="
           call "%LAUNCHER%" --selftest "%RUNNER_TEMP%\selftest" < nul
+      - name: 3b. (4.4) After an update with another package list - packages into the same install
+        shell: cmd
+        run: |
+          set "PETERPIPER_INSTALL_ONLY=1"
+          set "STAMP=%PETERPIPER_HOME%\venv\installed_requirements.txt"
+          for %%F in ("%LAUNCHER%") do set "APPDIR=%%~dpF"
+          set "APPDIR=%APPDIR%app"
+          fc /b "%STAMP%" "%APPDIR%\requirements.txt" >nul || exit /b 1
+          >> "%STAMP%" echo # as if the installed packages came from an older list
+          call "%LAUNCHER%" < nul > "%RUNNER_TEMP%\updated.txt" 2>&1
+          set RC=%errorlevel%
+          type "%RUNNER_TEMP%\updated.txt"
+          if not "%RC%"=="0" exit /b 1
+          findstr /c:"PeterPiper was updated - getting the packages it needs" "%RUNNER_TEMP%\updated.txt" || exit /b 1
+          findstr /c:"Setup finished" "%RUNNER_TEMP%\updated.txt" || exit /b 1
+          findstr /c:"first-time setup" "%RUNNER_TEMP%\updated.txt" && exit /b 1
+          fc /b "%STAMP%" "%APPDIR%\requirements.txt" >nul || exit /b 1
+          call "%LAUNCHER%" < nul | findstr /c:"Already installed" || exit /b 1
       - name: 4. The launcher / platform tests
         shell: cmd
         run: |
           set "PETERPIPER_HOME=%RUNNER_TEMP%\home_v40"
           "%RUNNER_TEMP%\fresh home\venv\Scripts\python.exe" dev_tests\test_v40_launch.py
+          if errorlevel 1 exit /b 1
+          set "PETERPIPER_HOME=%RUNNER_TEMP%\home_v44"
+          "%RUNNER_TEMP%\fresh home\venv\Scripts\python.exe" dev_tests\test_v44_onefolder.py

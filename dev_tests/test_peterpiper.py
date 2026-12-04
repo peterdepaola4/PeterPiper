@@ -104,9 +104,13 @@ def part_a():
                 stray.append(f"{p.relative_to(REPO)}:{i}: {line.strip()[:80]}")
     ok("A no 'PD4nav' left in the app's own text (only where it means PD4nav)",
        not stray, "; ".join(stray[:6]))
-    bat = (REPO / "PeterPiperV4.3.bat").read_text(encoding="ascii")
-    ok("A the launcher: PeterPiperV4.3, its own install folder .PeterPiperV4.3",
-       'set "HOME_DIR=%USERPROFILE%\\.PeterPiperV4.3"' in bat and "title PeterPiper 4.3" in bat)
+    # 4.4 one folder: PeterPiper.bat, one install folder for every version, the version
+    # in the window title read from the program
+    bat = (REPO / "PeterPiper.bat").read_text(encoding="ascii")
+    ok("A the launcher: PeterPiper.bat, the one install folder .PeterPiper, the version "
+       "from the program",
+       'set "HOME_DIR=%USERPROFILE%\\.PeterPiper"' in bat and "title PeterPiper %PPVER%" in bat
+       and '"%%A"=="__version__"' in bat and not (REPO / "PeterPiperV4.3.bat").exists())
     q = (REPO / "READ ME.txt").read_text(encoding="utf-8")
     c = (REPO / "CITATION.cff").read_text(encoding="utf-8")
     ok("A quick start and citation: PeterPiper 4.3 (formerly PD4nav)",
@@ -252,7 +256,7 @@ def part_d():
     ok("D 'Who is using PeterPiper?' shows the logo", u.findChild(W.LogoLabel) is not None)
     u.grab().save(str(OUT / "who_is_using.png"))
     u.close()
-    bat = (REPO / "PeterPiperV4.3.bat").read_text(encoding="ascii")
+    bat = (REPO / "PeterPiper.bat").read_text(encoding="ascii")   # 4.4 one folder: the name
     launch = bat[bat.index(":launch"):bat.index(":installonly")]
     ok("D launcher: logo at every start, then the shortcuts; install-only stops before both",
        launch.index("if defined ONLY goto installonly") < launch.index("call :logo")
@@ -283,7 +287,8 @@ def part_e():
     if sys.platform != "win32":
         print("     (E: Windows only - skipped)")
         return
-    bat = (REPO / "PeterPiperV4.3.bat").read_text(encoding="ascii").replace("\r\n", "\n")
+    # 4.4 one folder: the name
+    bat = (REPO / "PeterPiper.bat").read_text(encoding="ascii").replace("\r\n", "\n")
     logo = bat[bat.index("\n:logo\n") + 1:bat.index("\n:logotext\n")]
     num = bat[bat.index("\n:modenum\n") + 1:]
     num = num[:num.index("exit /b 0\n", num.index("if not defined ROWS")) + len("exit /b 0\n")]

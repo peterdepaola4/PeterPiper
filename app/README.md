@@ -1,12 +1,16 @@
-# PeterPiperV4.3
+# PeterPiper
 
 Click-to-draw (plus 'auto-select the obvious ones') ROI tracking for Nikon .nd2
-fluorescence time series. See `READ ME.txt` next to `PeterPiperV4.3.bat` for how to use it.
+fluorescence time series. See `READ ME.txt` next to `PeterPiper.bat` for how to use it.
 
-Install: `PeterPiperV4.3.bat` (Mac: `PeterPiperV4.3.command`) makes a private Python
-environment in `%USERPROFILE%\.PeterPiperV4.3\venv` from the exact versions in
-`requirements.txt` (fallback: `requirements-compatible.txt`), or reuses an earlier
-PeterPiper install made from a byte-identical list (4.1, then 4.0, 1.2, 1.1, 1.0, then PD4nav's); what was really installed is
+Install: `PeterPiper.bat` (Mac: `PeterPiper.command`) makes a private Python
+environment in `%USERPROFILE%\.PeterPiper\venv` from the exact versions in
+`requirements.txt` (fallback: `requirements-compatible.txt`). 4.4: one program folder
+(`PeterPiper`) and one install for every version - PeterPiper updates itself in its folder
+(`peterpiper/updater.py`, `peterpiper/updatefinish.py`), and when an update brings another
+package list the launcher gets the changed packages into the same install at the next start
+(its stamps `venv\installed_requirements*.txt` are copies of the lists the packages came
+from). An install made by 4.3 or older is not used. What was really installed is
 written to `venv\installed_versions.txt`. While pip runs, `install_progress.py` (standard
 library only) adds a "still working" line whenever pip is quiet and checks the packages
 one by one. After that everything runs locally (see `SECURITY.md`).

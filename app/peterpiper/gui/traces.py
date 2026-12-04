@@ -357,9 +357,10 @@ class TracePanel(QWidget):
         ll.setContentsMargins(0, 0, 0, 0)
         ll.addWidget(self._build_baseline_row())
         ll.addWidget(self.table, 1)
-        self.btn_undo = W.button("Undo", self.undo_requested.emit,
+        from ..platforms import key_text
+        self.btn_undo = W.button("Undo", self.undo_requested.emit, key_text(
                                  "Take back the last change: including / excluding cells, "
-                                 "drawing, removing or changing an ROI (Ctrl+Z).")
+                                 "drawing, removing or changing an ROI (Ctrl+Z)."))
         self.btn_undo.setEnabled(False)
         ll.addWidget(W.row(W.button("Include all", lambda: self.include_all.emit(True)),
                            W.button("Exclude all", lambda: self.include_all.emit(False)),

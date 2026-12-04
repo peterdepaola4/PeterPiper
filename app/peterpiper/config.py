@@ -317,37 +317,101 @@ def _settings_file() -> Path:
     return base / "settings.json"
 
 
-def save_settings(settings: Settings, experiment: Optional[Experiment] = None) -> None:
-    """Best-effort save; never raise into the GUI."""
+# 4.3: a settings file that is there but could not be read is never written over
+# (before, the standard settings silently took its place at the next save), and a
+# damaged one is put aside. settings_note() is what to tell the user, once.
+_NO_SAVE: set = set()
+_note = ""
+DAMAGED_NAME = "settings (damaged).json"
+
+
+def _read_blob(p: Path) -> tuple[Optional[dict], str]:
+    """(the file's contents, 'ok') - or (None, 'missing' | 'locked' | 'damaged')."""
+    import time
+    text = None
+    for _ in range(3):
+        try:
+            text = p.read_text(encoding="utf-8")
+            break
+        except FileNotFoundError:
+            return None, "missing"
+        except OSError:                             # in use (a sync app, a scanner)
+            time.sleep(0.15)
+        except ValueError:                          # not text at all
+            return None, "damaged"
+    if text is None:
+        return None, "locked"
     try:
+        blob = json.loads(text)
+        if not isinstance(blob, dict):
+            raise ValueError("not a dict")
+    except ValueError:
+        return None, "damaged"
+    return blob, "ok"
+
+
+def settings_note(clear: bool = True) -> str:
+    """4.3: '' or what happened to the saved settings at the last load (plain
+    words, for the user). Asked once: clear empties it."""
+    global _note
+    n = _note
+    if clear:
+        _note = ""
+    return n
+
+
+def save_settings(settings: Settings, experiment: Optional[Experiment] = None) -> None:
+    """Best-effort save; never raise into the GUI. 4.3: the file is either fully
+    the old or fully the new one (safety.replace_own_file)."""
+    try:
+        p = _settings_file()
+        if str(p) in _NO_SAVE:                     # could not be read: left alone
+            return
         blob = {"settings": dataclasses.asdict(settings)}
         if experiment is None:                     # V2.9: keep the last folders
-            try:
-                old = json.loads(_settings_file().read_text(encoding="utf-8"))
-                for k in ("last_dir", "last_out"):
-                    if isinstance(old, dict) and k in old:
-                        blob[k] = old[k]
-            except (OSError, ValueError):
-                pass
+            old, _state = _read_blob(p)
+            for k in ("last_dir", "last_out"):
+                if old is not None and k in old:
+                    blob[k] = old[k]
         if experiment is not None:
             blob["last_dir"] = str(Path(experiment.nd2_path).parent) if experiment.nd2_path else ""
             blob["last_out"] = experiment.out_dir
-        _settings_file().write_text(json.dumps(blob, indent=2), encoding="utf-8")
+        from .safety import replace_own_file
+        with replace_own_file(p) as stream:
+            stream.write(json.dumps(blob, indent=2).encode("utf-8"))
     except Exception:
         pass
 
 
 def load_settings() -> tuple[Settings, dict]:
     """Return (settings, extras). Unknown / renamed keys are ignored."""
+    global _note
     s = Settings()
     extras: dict = {}
     try:
-        blob = json.loads(_settings_file().read_text(encoding="utf-8"))
+        p = _settings_file()
+        blob, state = _read_blob(p)
+        if state == "locked":
+            _NO_SAVE.add(str(p))
+            _note = ("Your saved settings could not be read just now (the file is in use by "
+                     "another program), so PeterPiper started with the standard settings. "
+                     "Your saved settings are untouched: close PeterPiper and open it again.")
+        else:
+            _NO_SAVE.discard(str(p))
+        if state == "damaged":
+            import os
+            try:
+                os.replace(p, p.with_name(DAMAGED_NAME))
+                _note = ("Your saved settings file was damaged, so PeterPiper started with "
+                         f"the standard settings. The damaged file is kept as '{DAMAGED_NAME}' "
+                         f"in {p.parent}.")
+            except OSError:
+                _NO_SAVE.add(str(p))
         known = {f.name for f in dataclasses.fields(Settings)}
-        for k, v in (blob.get("settings") or {}).items():
+        for k, v in ((blob or {}).get("settings") or {}).items():
             if k in known:
                 setattr(s, k, v)
-        extras = {k: v for k, v in blob.items() if k != "settings"}
+        extras = {k: v for k, v in (blob or {}).items() if k != "settings"}
     except Exception:
         pass
     if not s.bg_v25:                     # V2.5: the automatic background starts at 150 um

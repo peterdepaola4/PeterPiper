@@ -102,7 +102,8 @@ def key_text(keys: str, sysn: Optional[str] = None) -> str:
     "Ctrl+" shortcut into Cmd there by itself; only the words need changing)."""
     if not _mac(sysn):
         return keys
-    return keys.replace("Ctrl+", "Cmd+").replace("Alt+", "Option+")
+    return (keys.replace("Ctrl+", "Cmd+").replace("Alt+", "Option+")
+            .replace("Ctrl / ", "Cmd / "))        # 4.3: "Ctrl / Shift + click"
 
 
 # ------------------------------------------------------------------ places

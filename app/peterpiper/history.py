@@ -39,7 +39,7 @@ from typing import Dict, List, Optional
 
 from . import APP_NAME, users
 from .roifile import COMP_WORDS, read_summary
-from .safety import is_dir, long_path, plain_path, replace_own_file
+from .safety import is_dir, long_path, movie_stem, plain_path, replace_own_file
 from .safety import exists as _exists
 
 QUICK_BYTES = 4 * 1024 * 1024        # fingerprint: first and last 4 MiB
@@ -73,7 +73,7 @@ def session_dir(out_dir) -> Path:
 
 def session_path(out_dir, nd2_path, session_id: str) -> Path:
     """<results folder>/PeterPiper_sessions/<nd2 name[:40]>_session_<id>.npz"""
-    return session_dir(out_dir) / f"{Path(nd2_path).stem[:40]}_session_{session_id}.npz"
+    return session_dir(out_dir) / f"{movie_stem(nd2_path)[:40]}_session_{session_id}.npz"
 
 
 def new_session_id() -> str:
@@ -274,8 +274,10 @@ class _IndexLock:
     takes run_history.lock (created exclusively) around read + merge + write, so
     neither loses the other's run. Gives up after `wait` s (then no write)."""
 
-    def __init__(self, wait: float = 5.0):
-        self.path = _index_path().with_name("run_history.lock")
+    def __init__(self, wait: float = 5.0, folder: Optional[Path] = None):
+        # folder (4.3, profile sync): the run list of that folder, not the open one
+        self.path = (Path(folder) / "run_history.lock" if folder is not None
+                     else _index_path().with_name("run_history.lock"))
         self.wait = wait
         self.fd = None
 
@@ -332,11 +334,45 @@ def _add_move(old: str, new: str) -> None:
         pass
 
 
+# 4.3: a run recorded on Windows, looked for on a Mac (a profile kept in step
+# between the two): there "D:\lab\x.npz" is one single name to Python, so the
+# file's name and its folders are taken apart the Windows way.
+_POSIX = os.sep == "/"
+
+
+def _win_path_here(p) -> bool:
+    """True on a Mac / Linux for a path that was written on Windows."""
+    return _POSIX and re.match(r"[A-Za-z]:[\\/]|\\\\", str(p)) is not None
+
+
+def _leaf(p) -> str:
+    """The file's name, whichever system wrote the path."""
+    from pathlib import PureWindowsPath
+    return PureWindowsPath(str(p)).name if _win_path_here(p) else Path(str(p)).name
+
+
+def _parts_of(p) -> tuple:
+    from pathlib import PureWindowsPath
+    if _win_path_here(p):
+        return PureWindowsPath(str(p)).parts, PureWindowsPath
+    return Path(str(p)).parts, Path
+
+
 def resolve(path) -> str:
     """A run's path on this computer: as recorded, else under a place its data was
     moved to ('My data is in...': the remembered old -> new folder prefixes)."""
     p = str(path)
     if _exists(p):
+        return p
+    if _win_path_here(p):                      # 4.3: recorded on Windows, read on a Mac
+        lowp = p.lower()
+        for old, new in reversed(_moves()):
+            o = old.rstrip("\\/").lower()
+            if lowp.startswith(o + "\\") or lowp.startswith(o + "/"):
+                rest = [x for x in re.split(r"[\\/]+", p[len(o) + 1:]) if x]
+                cand = str(Path(new).joinpath(*rest))
+                if _exists(cand):
+                    return cand
         return p
     low = _norm(p)
     for old, new in reversed(_moves()):
@@ -367,13 +403,13 @@ def _common_move(old: str, new: str):
     """The folder prefixes that turn `old` into `new` (the longest common file-name
     tail removed): ('D:/lab/2026', 'E:/copy/2026') for D:/lab/2026/a/b.npz ->
     E:/copy/2026/a/b.npz."""
-    po, pn = Path(old).parts, Path(new).parts
+    (po, kind_o), (pn, kind_n) = _parts_of(old), _parts_of(new)
     k = 0
     while k < min(len(po), len(pn)) and po[-1 - k].lower() == pn[-1 - k].lower():
         k += 1
     if k == 0 or k >= len(po) or k >= len(pn):
         return None
-    return str(Path(*po[:len(po) - k])), str(Path(*pn[:len(pn) - k]))
+    return str(kind_o(*po[:len(po) - k])), str(kind_n(*pn[:len(pn) - k]))
 
 
 def relocate_runs(folder, progress=None) -> dict:
@@ -387,7 +423,7 @@ def relocate_runs(folder, progress=None) -> dict:
         return dict(found=0, still_missing=0, moves=[])
     want = {}
     for r in missing:
-        want.setdefault(Path(r["path"]).name.lower(), []).append(r)
+        want.setdefault(_leaf(r["path"]).lower(), []).append(r)
     found, moves = 0, []
     stack = [Path(plain_path(str(folder)))]
     spans = [(0.0, 1.0)]                       # 1.2: the share of the tree, for the bar
@@ -631,7 +667,7 @@ def find_previous_runs(nd2_path, out_dir, image_shape, n_timepoints: Optional[in
     found: Dict[str, RunInfo] = {}
     try:
         nd2 = Path(nd2_path)
-        name, stem = nd2.name, nd2.stem
+        name, stem = nd2.name, movie_stem(nd2)
         _say(progress, 0.0, f"Checking which movie this is\n{nd2}")
         fp = nd2_fingerprint(nd2)
         shape = tuple(int(v) for v in image_shape)[:2] if image_shape is not None else None

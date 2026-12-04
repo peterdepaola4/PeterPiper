@@ -542,6 +542,11 @@ def part_e_f(app):
         while (time.perf_counter() - t0) * 1000 < ms:
             app.processEvents()
             time.sleep(0.01)
+        # 4.3: once more after the time is up - on a slow computer one long redraw
+        # could use up the whole wait before the 150 ms timer of the rules was
+        # looked at (seen on the Intel Mac test machine)
+        app.processEvents()
+        app.processEvents()
     _set = lambda c, k: c.setCurrentIndex(c.findData(k))   # noqa: E731
     rds = [synth_run("U2OS dish1", 1, group="A"), synth_run("U2OS dish2", 2, group="A"),
            synth_run("HeLa dish1", 3, group="B")]

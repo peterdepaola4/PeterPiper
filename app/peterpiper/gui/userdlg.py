@@ -926,7 +926,10 @@ def create_lab_dialog(parent, admin: Optional[str]) -> bool:
         return False
     folder = Path(p)
     try:
-        if not lab.is_lab_folder(folder) and any(folder.iterdir()):
+        # 4.3: hidden files (a Mac's .DS_Store, Windows' desktop.ini) do not count
+        if not lab.is_lab_folder(folder) and any(
+                not (f.name.startswith(".") or f.name.lower() in ("desktop.ini", "thumbs.db"))
+                for f in folder.iterdir()):
             folder = folder / "PeterPiper lab"
     except OSError:
         pass

@@ -476,6 +476,7 @@ class SetupDialog(QDialog):
         body.addWidget(self._build_movie_box(), 3)
         body.addWidget(self._build_side(), 2)
         outer.addLayout(body, 1)
+        outer.addWidget(self._build_update_line())
         outer.addWidget(self._build_footer())
         self._show_movie(False)
         self._refresh_queue()
@@ -541,12 +542,13 @@ class SetupDialog(QDialog):
         lay = QHBoxLayout(w)
         lay.setContentsMargins(0, 0, 0, 0)
         lay.setSpacing(14)
+        from ..platforms import key_text            # 4.3: "Cmd / Shift" on a Mac
         self.btn_analyse = BigChoice(
             "Analyse movies", "Choose one .nd2 file - or several at once for a queue",
-            self._pick_files,
-            "Choose one movie, or several at once (Ctrl / Shift + click): they become your "
-            "queue, analysed one after another - draw or check the ROIs, SAVE, export, "
-            "then Next movie.")
+            self._pick_files, key_text(
+                "Choose one movie, or several at once (Ctrl / Shift + click): they become "
+                "your queue, analysed one after another - draw or check the ROIs, SAVE, "
+                "export, then Next movie."))
         self.btn_queue = BigChoice("Continue your queue", "", self._continue_queue,
                                    "Open the next movie of your queue that is still to do.")
         self.btn_compare = BigChoice(
@@ -697,6 +699,22 @@ class SetupDialog(QDialog):
         for b in (self.btn_recent_open, self.btn_recent_folder):
             b.setAutoDefault(False)
         rl.addWidget(W.row(self.btn_recent_open, self.btn_recent_folder))
+        # 4.3: one place for bringing earlier runs back into the list (findwork.py)
+        self.lbl_find = ElideLabel("Something missing from this list?", muted=True,
+                                   mode=Qt.ElideRight)
+        self.btn_find = W.button(
+            "Find my earlier work...", self._find_work,
+            "Analyses that are not in this list: you moved your movies or results, they are "
+            "in a folder or on another computer, you used an older PeterPiper, or you have "
+            "an exported profile. PeterPiper asks what happened and finds them.")
+        self.btn_find.setAutoDefault(False)
+        fr = QWidget()
+        fl = QHBoxLayout(fr)
+        fl.setContentsMargins(0, 0, 0, 0)
+        fl.setSpacing(6)
+        fl.addWidget(self.lbl_find, 1)
+        fl.addWidget(self.btn_find)
+        rl.addWidget(fr)
         self.tabs.addTab(rec, "Recent analyses")
         # the queue
         q = QWidget()
@@ -752,6 +770,115 @@ class SetupDialog(QDialog):
         pa.end()
         self.tabs.setTabIcon(2, QIcon(pm))
 
+    def _build_update_line(self) -> QWidget:
+        """4.3: one line above the footer when a newer version is out (hidden
+        otherwise): 'PeterPiper 4.4.0 is available ... Update now / Not now'."""
+        self.lbl_update = QLabel("")
+        self.lbl_update.setObjectName("updateLine")
+        self.lbl_update.setTextFormat(Qt.RichText)
+        self.lbl_update.setVisible(False)
+        self.lbl_update.linkActivated.connect(self._update_link)
+        self._update_info = {}
+        return self.lbl_update
+
+    def _update_found(self, info: dict) -> None:
+        """Show the line for this newer version ({"version", "url"})."""
+        v = str((info or {}).get("version") or "")
+        if not v:
+            return
+        self._update_info = dict(info)
+        self.lbl_update.setText(
+            f"<b>PeterPiper {v} is available</b> (you have {__version__}). Your data is never "
+            f"touched by an update. &nbsp; <a href='update'>Update now</a> &nbsp; "
+            f"<a href='later'>Not now</a>")
+        self.lbl_update.setVisible(True)
+
+    def _update_link(self, what: str) -> None:
+        if what == "update":
+            self._check_updates()
+        else:                                        # 'Not now': until the next start
+            self.lbl_update.setVisible(False)
+
+    def _update_notice_toggled(self, on: bool) -> None:
+        from .. import updatecheck as UC
+        UC.set_enabled(bool(on))
+        if not on:
+            self.lbl_update.setVisible(False)
+        else:
+            self._look_for_update()
+
+    def _look_for_update(self) -> None:
+        """4.3: a newer version seen before is shown at once; when it is time (once a
+        day, updatecheck.due) GitHub is asked in a background thread and the line
+        appears when the answer is there. Never raises, never waits."""
+        try:
+            import threading
+            from .. import updatecheck as UC
+            known = UC.newer_known()
+            if known:
+                self._update_found(known)
+            if not UC.due():
+                return
+            box: dict = {}
+            threading.Thread(target=lambda: box.__setitem__("got", UC.check_now()),
+                             daemon=True, name="PeterPiper update check").start()
+            timer = QTimer(self)
+            timer.setInterval(500)
+
+            def poll() -> None:
+                if "got" not in box:
+                    return
+                timer.stop()
+                timer.deleteLater()
+                if box["got"]:
+                    self._update_found(box["got"])
+            timer.timeout.connect(poll)
+            timer.start()
+        except Exception:                                          # noqa: BLE001
+            pass
+
+    # ------------------------------------------------ 4.3: find my earlier work
+    def _find_work(self) -> None:
+        from .findwork import FindWorkDialog
+        dlg = FindWorkDialog(self, getattr(self, "_missing_n", 0))
+        dlg.exec()
+        if dlg.changed:
+            self._fill_recent()
+        self._count_missing()
+
+    def _count_missing(self) -> None:
+        """How many earlier analyses are not on this computer - counted in a
+        background thread (a sleeping drive must not hold the window up); the line
+        next to 'Find my earlier work' says so."""
+        import threading
+        from . import findwork as FW
+        box: dict = {}
+        self._missing_seq = getattr(self, "_missing_seq", 0) + 1
+        seq = self._missing_seq
+        threading.Thread(target=lambda: box.__setitem__("n", FW.missing_movies()),
+                         daemon=True, name="PeterPiper missing analyses").start()
+        timer = QTimer(self)
+        timer.setInterval(200)
+
+        def poll() -> None:
+            if "n" not in box:
+                return
+            timer.stop()
+            timer.deleteLater()
+            if seq == self._missing_seq:
+                self._show_missing(int(box["n"]))
+        timer.timeout.connect(poll)
+        timer.start()
+
+    def _show_missing(self, n: int) -> None:
+        from . import findwork as FW
+        self._missing_n = int(n)
+        text = FW.missing_text(n) or "Something missing from this list?"
+        self.lbl_find.setText(text)
+        self.lbl_find.setToolTip(
+            (text + " They were moved, or their drive is not plugged in - press 'Find my "
+             "earlier work...'.") if n else "")
+
     def _build_footer(self) -> QWidget:
         w = QWidget()
         lay = QHBoxLayout(w)
@@ -767,10 +894,10 @@ class SetupDialog(QDialog):
             self.btn_storage = W.button("Storage && cloud", lambda: opener(self),
                                         "Where results are kept, and back-ups.")
             lay.addWidget(self.btn_storage)
-        self.btn_update = W.button(                  # 1.1: the only network use, on request
-            "Check for updates", self._check_updates,
-            "Asks GitHub whether a newer PeterPiper exists (only when you press this; nothing "
-            "of yours is sent). Your profiles, saved runs, logs and results are never touched.")
+        self.btn_update = W.button(                  # 1.1 (4.3: also asked at the start,
+            "Check for updates", self._check_updates,    # once a day - updatecheck.py)
+            "Asks GitHub whether a newer PeterPiper exists (nothing of yours is sent). Your "
+            "profiles, saved runs, logs and results are never touched by an update.")
         lay.addWidget(self.btn_update)
         self.btn_more = QToolButton()
         self.btn_more.setText("More")
@@ -783,11 +910,22 @@ class SetupDialog(QDialog):
                 ("templates", "Prism style templates...", self._templates),
                 (None, None, None),
                 ("export_profile", "Export my profile...", self._export_profile),
-                ("import_profile", "Import a profile...", self._import_profile)):
+                ("import_profile", "Import a profile...", self._import_profile),
+                (None, None, None),
+                ("find_work", "Find my earlier work...", self._find_work)):
             if key is None:
                 menu.addSeparator()
                 continue
             self._more_actions[key] = menu.addAction(text, fn)
+        from .. import updatecheck as UC             # 4.3: the switch for the line at start
+        act = menu.addAction("Tell me about new versions at the start")
+        act.setCheckable(True)
+        act.setChecked(UC.enabled())
+        act.setToolTip("When PeterPiper starts it asks GitHub, at most once a day, whether a "
+                       "newer version exists, and says so in one line. Nothing of yours is "
+                       "sent; nothing is installed without your click.")
+        act.toggled.connect(self._update_notice_toggled)
+        self._more_actions["update_notice"] = act
         self._more_actions["batch"].setToolTip(
             "Analyse many .nd2 files without clicking, with saved analysis settings. Each "
             "file is flagged for you to check.")
@@ -832,6 +970,20 @@ class SetupDialog(QDialog):
         if not getattr(self, "_absorb_asked", False):  # 1.2: older versions to take in
             self._absorb_asked = True
             QTimer.singleShot(500, self._offer_absorb)
+            QTimer.singleShot(300, self._settings_note)
+            QTimer.singleShot(800, self._look_for_update)   # 4.3: a new version is out?
+            QTimer.singleShot(900, self._count_missing)     # 4.3: analyses not found here
+
+    def _settings_note(self) -> None:
+        """4.3: say so once if the saved settings could not be read at the start
+        (config.settings_note) - never silently the standard settings."""
+        try:
+            from ..config import settings_note
+            note = settings_note()
+            if note:
+                QMessageBox.warning(self, "Your saved settings", note)
+        except Exception:                                          # noqa: BLE001
+            pass
 
     def _offer_absorb(self) -> None:
         """1.2: once per program start, if older PeterPiper versions can be taken in,

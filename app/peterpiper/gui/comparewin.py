@@ -259,33 +259,73 @@ def _colour_file() -> Path:
     return _settings_file().parent / "compare_colours.json"
 
 
-def load_remembered() -> Dict[str, str]:
-    """{name lower case: '#RRGGBB'} - colours chosen for cell lines / groups / runs."""
+def _read_json(p: Path, strict: bool = False) -> dict:
+    """One of this window's own small files; {} when it is not there. 4.3 strict
+    (before a write): OSError when the file is there but cannot be read just now,
+    so a file that is only briefly in use is never replaced by an almost empty
+    one; a damaged file is put aside first ('<name> (damaged).json')."""
     try:
-        d = json.loads(_colour_file().read_text(encoding="utf-8"))
-        return {str(k).lower(): str(v) for k, v in (d.get("names") or {}).items()}
-    except (OSError, ValueError, AttributeError):
+        text = p.read_text(encoding="utf-8")
+    except FileNotFoundError:
+        return {}
+    except OSError:
+        if strict:
+            raise
+        return {}
+    except ValueError:                               # not text at all
+        text = ""
+    try:
+        d = json.loads(text)
+        if not isinstance(d, dict):
+            raise ValueError("not a dict")
+        return d
+    except ValueError:
+        if strict:
+            try:
+                os.replace(p, p.with_name(f"{p.stem} (damaged){p.suffix}"))
+            except OSError:
+                pass
         return {}
 
 
-def _write_remembered(d: Dict[str, str]) -> None:
+def _write_json(p: Path, d: dict) -> None:
+    """4.3: a temporary file, then one os.replace - never a half-written file."""
+    p.parent.mkdir(parents=True, exist_ok=True)
+    tmp = p.with_name(p.name + ".pp-tmp")
+    tmp.write_text(json.dumps(d, indent=1), encoding="utf-8")
+    os.replace(tmp, p)
+
+
+def _names_of(d: dict) -> Dict[str, str]:
+    names = d.get("names")
+    return {str(k).lower(): str(v) for k, v in (names if isinstance(names, dict) else {}).items()}
+
+
+def load_remembered() -> Dict[str, str]:
+    """{name lower case: '#RRGGBB'} - colours chosen for cell lines / groups / runs."""
     try:
-        _colour_file().write_text(json.dumps({"names": d}, indent=1), encoding="utf-8")
+        return _names_of(_read_json(_colour_file()))
+    except OSError:
+        return {}
+
+
+def _change_remembered(change) -> None:
+    """Read (strictly), change, write: skipped when the file cannot be read now."""
+    try:
+        d = _names_of(_read_json(_colour_file(), strict=True))
+        if change(d) is not False:
+            _write_json(_colour_file(), {"names": d})
     except OSError:
         pass
 
 
 def remember(name: str, colour: str) -> None:
-    d = load_remembered()
-    d[str(name).strip().lower()] = colour
-    _write_remembered(d)
+    _change_remembered(lambda d: d.__setitem__(str(name).strip().lower(), colour))
 
 
 def forget(name: str) -> None:
     """Drop the colour remembered for this name (its cell line was changed)."""
-    d = load_remembered()
-    if d.pop(str(name).strip().lower(), None) is not None:
-        _write_remembered(d)
+    _change_remembered(lambda d: d.pop(str(name).strip().lower(), None) is not None)
 
 
 # ------------------------------------------------- window prefs (V2.5)
@@ -296,19 +336,19 @@ def _prefs_file() -> Path:
 def load_prefs() -> dict:
     """{'cell_lines': {run key: cell line}, 'table': {order, sort, widths}}."""
     try:
-        d = json.loads(_prefs_file().read_text(encoding="utf-8"))
-        return d if isinstance(d, dict) else {}
-    except (OSError, ValueError):
+        return _read_json(_prefs_file())
+    except OSError:
         return {}
 
 
 def update_prefs(**parts) -> None:
-    """Read, merge these top-level parts, write (another window may have written)."""
-    d = load_prefs()
-    d.update(parts)
+    """Read, merge these top-level parts, write (another window may have written).
+    4.3: not written when the file is there but cannot be read just now - the
+    remembered groups, cell lines and labels are never replaced by one part."""
     try:
-        _prefs_file().parent.mkdir(parents=True, exist_ok=True)
-        _prefs_file().write_text(json.dumps(d, indent=1), encoding="utf-8")
+        d = _read_json(_prefs_file(), strict=True)
+        d.update(parts)
+        _write_json(_prefs_file(), d)
     except OSError:
         pass
 
@@ -373,7 +413,7 @@ def output_folders(run_path: str) -> List[Tuple[str, Path]]:
         if not d.name.startswith("Export_"):
             continue
         try:
-            n = sum(1 for _f in d.rglob("*") if _f.is_file())
+            n = sum(1 for _f in d.rglob("*") if _f.is_file() and not _f.name.startswith("."))
         except OSError:
             n = 0
         when = _export_when(d.name)
@@ -2144,9 +2184,10 @@ class CompareWindow(QDialog):
         analysis of each (4.2: sorting them changes nothing that is plotted)."""
         paths = self._selected_paths()
         if not paths:
-            QMessageBox.information(self, "Move to an experiment", "Select movies in the list "
-                                    "first (click; Ctrl / Shift-click for more), then drag them "
-                                    "onto the experiment.")
+            from .. import platforms as PF
+            QMessageBox.information(self, "Move to an experiment", PF.key_text(
+                "Select movies in the list first (click; Ctrl / Shift-click for more), then "
+                "drag them onto the experiment."))
             return
         allp = []
         for q in paths:                          # a movie's analyses move together

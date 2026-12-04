@@ -285,7 +285,7 @@ def check_workbook(tag: str, path: str, s: Settings, T: int, prov, versions, ref
     # 5) every other sheet identical to the V2.2 code's workbook
     if ref_wb and ref_wb.get("v22"):
         w22 = load_workbook(ref_wb["v22"])
-        diffs, fixed, wrapped = [], [], [0]
+        diffs, fixed, wrapped, guarded = [], [], [0], [0]
         v25 = ("Area_px", "Area_um2")             # V2.5 adds these and Sum_<channel>
         if [x for x in w22.sheetnames] != [x for x in wb.sheetnames if x != "Methods"
                                            and x not in v25 and not x.startswith("Sum_")
@@ -323,6 +323,18 @@ def check_workbook(tag: str, path: str, s: Settings, T: int, prov, versions, ref
                         else:
                             wrapped[0] += 1
                         continue
+                    if (ws.title.startswith("BgSub_") and isinstance(fx, str)
+                            and isinstance(fy, str) and fx.startswith("=IF(AND(ISNUMBER(")):
+                        # 4.3 (on purpose): the V2.2 "raw - background", now only where
+                        # both are numbers (an empty Raw cell counted as 0 in Excel)
+                        inner = fx[:-4].rsplit(",", 1)[1]            # ...,<a>-<b>,"")
+                        a, b = inner.split("-", 1)
+                        if (fx != f'=IF(AND(ISNUMBER({a}),ISNUMBER({b})),{a}-{b},"")'
+                                or fy != f'=IFERROR({a}-{b},"")'):
+                            diffs.append(f"{ws.title}!{x0.coordinate}: {fx!r} vs {fy!r}")
+                        else:
+                            guarded[0] += 1
+                        continue
                     x, y = ws.cell(row=r, column=cidx), ws22.cell(row=r, column=cidx)
                     if (ws.title.startswith(("dFF_", "R_")) and isinstance(x.value, str)
                             and isinstance(y.value, str) and x.value != y.value
@@ -345,7 +357,9 @@ def check_workbook(tag: str, path: str, s: Settings, T: int, prov, versions, ref
             diffs.append(f"names {names} vs {n22}")
         check(f"{tag}: all sheets but the Settings record and Methods identical to V2.2 "
               f"({len(w22.sheetnames)} sheets; 4.1: {wrapped[0]} F/F0 and ratio formulas "
-              f"= the V2.2 formula again, nothing left out)", not diffs and wrapped[0] > 0,
+              f"= the V2.2 formula again, nothing left out; 4.3: {guarded[0]} background-"
+              f"subtracted cells = the V2.2 subtraction, empty when there is no value)",
+              not diffs and wrapped[0] > 0 and guarded[0] > 0,
               "; ".join(diffs[:5]))
         if fixed:
             print(f"      (V2.2 turned ROI_info text beginning with '=' into a formula at "

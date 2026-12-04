@@ -105,7 +105,7 @@ from ..roifile import (load_roi_file, load_roi_state, load_roi_track, read_summa
                        save_roi_file, session_blob, track_problem, write_session_blob)
 from ..rules import (HELP, MODE_HELP, MODE_LABELS, MODES, TrackRule, apply_and, default_rules,
                      gate_snr, guide_key, guide_plane, make_norm)
-from ..safety import error_text, exists, is_dir, plain_path
+from ..safety import error_text, exists, is_dir, movie_stem, plain_path
 from ..segment import Roi
 from . import widgets as W
 from .bgpicker import BgPicker
@@ -5543,7 +5543,7 @@ class ClickWindow(QMainWindow):
         dlg = ExportDialog(cat, chosen, std,
                            f"{Path(self.exp.out_dir).name} / Export_<date>_<time>", self,
                            template=self.settings.prism_template,
-                           prefix=getattr(self, "prefix", "") or Path(self.exp.nd2_path).stem[:40],
+                           prefix=getattr(self, "prefix", "") or movie_stem(self.exp.nd2_path)[:40],
                            graph_look=GS.style_summary(self.settings.graph_style),
                            graph_style=dict(self.settings.graph_style or {}),
                            folder=self._export_folder(), usual=str(self.exp.out_dir))
@@ -5569,7 +5569,7 @@ class ClickWindow(QMainWindow):
         return str(getattr(self, "_export_root", None) or self.exp.out_dir)
 
     def _run_export(self, comps: Dict[str, dict], keys: List[str]) -> None:
-        stem = clean_prefix(getattr(self, "prefix", "")) or Path(self.exp.nd2_path).stem[:40]
+        stem = clean_prefix(getattr(self, "prefix", "")) or movie_stem(self.exp.nd2_path)[:40]
         # 1.2: the long-path check knows the list and the folder; it may answer with
         # shorter names or another folder (self._path_fix)
         self._pending_export = dict(keys=list(keys), root=self._export_folder())
@@ -5920,7 +5920,7 @@ class ClickWindow(QMainWindow):
     def _export_stem(self) -> str:
         """Your name for the files (export dialog), else the .nd2 name (40 chars) -
         the same as the export uses."""
-        return clean_prefix(getattr(self, "prefix", "")) or Path(self.exp.nd2_path).stem[:40]
+        return clean_prefix(getattr(self, "prefix", "")) or movie_stem(self.exp.nd2_path)[:40]
 
     def _export_context(self) -> None:
         """The trace panel's graph title ({file}, {comp}) uses the export's names."""
@@ -5994,7 +5994,7 @@ class ClickWindow(QMainWindow):
                  f"{__version__}.").replace("±", "+/-")
         self._start(FuncJob(save_graph_files, folder, name, formats, x, y, names, style, xl, yl,
                             self.traces.current_title(), q, notes=notes,
-                            nd2_name=Path(self.exp.nd2_path).stem,
+                            nd2_name=movie_stem(self.exp.nd2_path),
                             template=tpl or None),
                     self._on_graph_saved, "Saving the graph...")
 
@@ -6494,6 +6494,11 @@ class ClickWindow(QMainWindow):
         if err:
             self.lbl_saved.setText(f"Could not save your work automatically ({err}). Use "
                                    f"SAVE.")
+            # 4.3: not on disk, so still to save - tried again shortly and when the
+            # window closes (before, a failed autosave was never tried again)
+            self._dirty = True
+            self._last_key = None
+            self._save_timer.start()
             return
         with_trk = "with the tracking" if self._save_log and self._save_log[-1].get("tracked") \
             else "ROIs only - not tracked yet"
@@ -6682,7 +6687,8 @@ class ClickWindow(QMainWindow):
         d.setWindowTitle("How to use this window")
         lay = QVBoxLayout(d)
         tb = QTextBrowser()
-        tb.setPlainText(self._help_text())
+        from ..platforms import key_text
+        tb.setPlainText(key_text(self._help_text()))    # 4.3: "Cmd+Z" on a Mac
         lay.addWidget(tb, 1)
         bb = QDialogButtonBox(QDialogButtonBox.Close)
         bb.rejected.connect(d.reject)

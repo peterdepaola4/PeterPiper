@@ -83,13 +83,33 @@ def _windows() -> Optional[tuple]:
     return int(st.ullTotalPhys), int(st.ullAvailPhys)
 
 
+_MAC_TOTAL: Optional[int] = None      # 4.3: the installed memory, asked once
+_MAC_LAST: tuple = (0.0, None)        # (when, the last answer): reused for MAC_KEEP_S
+MAC_KEEP_S = 0.5
+
+
+def _mac_tool(name: str, folder: str) -> str:
+    full = f"{folder}/{name}"
+    return full if os.path.exists(full) else name
+
+
 def _mac() -> Optional[tuple]:
+    """4.3: asked at most twice a second - on a Mac each answer starts a small
+    program, and the preload asks before every frame it reads."""
+    global _MAC_TOTAL, _MAC_LAST
     import re
     import subprocess
-    out = subprocess.run(["sysctl", "-n", "hw.memsize"], capture_output=True, text=True,
-                         timeout=5)
-    total = int(out.stdout.strip())
-    vm = subprocess.run(["vm_stat"], capture_output=True, text=True, timeout=5).stdout
+    import time
+    now = time.monotonic()
+    if _MAC_LAST[1] is not None and now - _MAC_LAST[0] < MAC_KEEP_S:
+        return _MAC_LAST[1]
+    if _MAC_TOTAL is None:
+        out = subprocess.run([_mac_tool("sysctl", "/usr/sbin"), "-n", "hw.memsize"],
+                             capture_output=True, text=True, timeout=5)
+        _MAC_TOTAL = int(out.stdout.strip())
+    total = _MAC_TOTAL
+    vm = subprocess.run([_mac_tool("vm_stat", "/usr/bin")], capture_output=True, text=True,
+                        timeout=5).stdout
     m = re.search(r"page size of (\d+) bytes", vm)
     page = int(m.group(1)) if m else os.sysconf("SC_PAGE_SIZE")
     pages = {}
@@ -101,7 +121,8 @@ def _mac() -> Optional[tuple]:
     # free + inactive + speculative + purgeable: what can be had without swapping
     avail = sum(pages.get(k, 0) for k in ("pages free", "pages inactive",
                                           "pages speculative", "pages purgeable")) * page
-    return total, min(total, avail)
+    _MAC_LAST = (now, (total, min(total, avail)))
+    return _MAC_LAST[1]
 
 
 def _linux() -> Optional[tuple]:

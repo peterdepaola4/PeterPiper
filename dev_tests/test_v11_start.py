@@ -244,8 +244,10 @@ def part_a():
        d.btn_compare.text().startswith("Compare / average"))
     ok("A 'Continue your queue' is hidden without a queue", not d.btn_queue.isVisible())
     acts = {k: a.text() for k, a in d._more_actions.items()}
-    ok("A More holds batch (automatic), Prism templates and the profiles",
-       set(acts) == {"batch", "templates", "export_profile", "import_profile"}
+    ok("A More holds batch (automatic), Prism templates and the profiles (4.3: also Find "
+       "my earlier work and the switch for the 'new version' line)",
+       set(acts) == {"batch", "templates", "export_profile", "import_profile", "find_work",
+                     "update_notice"}
        and "automatic" in acts["batch"].lower(), str(acts))
     ok("A Saved files and the theme list are there; the theme list = available_names()",
        d.btn_saved.isVisible() and

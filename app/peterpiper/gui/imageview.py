@@ -112,6 +112,54 @@ def _fmt(v: float) -> str:
 # ==========================================================================
 #  The scale bar
 # ==========================================================================
+class WheelNotches:
+    """4.3: wheel events -> whole notches, so a trackpad is as gentle as a mouse.
+
+    A mouse wheel is unchanged: an event of one notch or more (angleDelta >= 120)
+    gives round(delta / 120) notches at once, as always. A trackpad (a Mac's, a
+    Magic Mouse, a Windows precision touchpad) sends many tiny events; each one
+    used to count as a whole notch, so an ROI jumped in size. Now the small
+    movements are added up and one notch is given per 120. The glide after the
+    fingers lift (momentum) is left out, and with macOS "natural" scrolling the
+    direction is turned back, so up always means bigger."""
+
+    def __init__(self) -> None:
+        self._acc = 0.0
+        self._last = 0.0
+
+    def notches(self, ev) -> int:
+        import time
+        dy = ev.angleDelta().y()
+        try:
+            phase = ev.phase()
+        except Exception:                                          # noqa: BLE001
+            phase = Qt.NoScrollPhase
+        if phase == Qt.ScrollMomentum:
+            return 0
+        if phase == Qt.ScrollBegin:
+            self._acc = 0.0
+        if not dy:
+            return 0
+        try:
+            if ev.inverted():
+                dy = -dy
+            fine = (phase != Qt.NoScrollPhase or abs(dy) < 120
+                    or not ev.pixelDelta().isNull())
+        except Exception:                                          # noqa: BLE001
+            fine = abs(dy) < 120
+        if not fine:                              # a mouse wheel: exactly as before
+            self._acc = 0.0
+            return int(round(dy / 120.0))
+        now = time.monotonic()
+        if now - self._last > 0.6 or (self._acc and (self._acc > 0) != (dy > 0)):
+            self._acc = 0.0                       # a new movement, or the other way
+        self._last = now
+        self._acc += dy
+        n = int(self._acc / 120.0)
+        self._acc -= n * 120.0
+        return n
+
+
 class ScaleBar(QWidget):
     """
     A log-scaled intensity bar with one draggable white-point handle.
@@ -273,7 +321,13 @@ class ScaleBar(QWidget):
         self.auto_requested.emit()
 
     def wheelEvent(self, ev) -> None:                        # noqa: N802
-        step = 1.0 if ev.angleDelta().y() > 0 else -1.0
+        if not hasattr(self, "_wheel"):
+            self._wheel = WheelNotches()
+        n = self._wheel.notches(ev)
+        if not n:               # 4.3: a sideways swipe, a Mac trackpad's "start / end
+            ev.accept()         # of scrolling" event, or not a whole notch yet: nothing
+            return
+        step = 1.0 if n > 0 else -1.0
         x = self._x_of(self._white) - step * self._track().width() * 0.03
         self._set_from_x(x)
         ev.accept()
@@ -519,6 +573,7 @@ class ImageView(QWidget):
         self.glw._pd4_bg = True                    # follows a theme change
         lay.addWidget(self.glw, 1)
         self.wheel_adjust = False                 # True: the wheel sizes an ROI, not zoom
+        self._wheel_notches = WheelNotches()
         self.glw.viewport().installEventFilter(self)
         self.vb = self.glw.addViewBox(row=0, col=0, lockAspect=True, invertY=True)
         self.vb.setMenuEnabled(False)
@@ -780,9 +835,9 @@ class ImageView(QWidget):
                 QEvent.MouseButtonDblClick):
             return self._freehand_event(ev)
         if self.wheel_adjust and ev.type() == QEvent.Wheel:
-            dy = ev.angleDelta().y()
-            if dy:
-                self.wheel_steps.emit(int(round(dy / 120.0)) or (1 if dy > 0 else -1))
+            n = self._wheel_notches.notches(ev)     # 4.3: a trackpad adds up to notches
+            if n:
+                self.wheel_steps.emit(n)
             return True
         return super().eventFilter(obj, ev)
 

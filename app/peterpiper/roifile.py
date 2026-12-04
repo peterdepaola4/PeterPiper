@@ -61,7 +61,8 @@ _V1_ROWS = {"Nuclei": "nucleus", "Whole cell": "cell", "Cytoplasm": "cytoplasm",
 
 
 def roi_path(out_dir: str, image_path: str) -> Path:
-    return Path(out_dir) / f"{Path(image_path).stem[:40]}_ROIs.npz"
+    from .safety import movie_stem
+    return Path(out_dir) / f"{movie_stem(image_path)[:40]}_ROIs.npz"
 
 
 def _json_default(o):

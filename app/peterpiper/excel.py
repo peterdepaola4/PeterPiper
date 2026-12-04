@@ -299,8 +299,12 @@ def write_workbook(path: str, exp: Experiment, s: Settings, M: Measurements,
             ws.cell(row=r, column=2, value=f"='{raw}'!B{r}")
             for j in range(N):
                 col = get_column_letter(first_cell_col + j)
+                # 4.3: an empty Raw cell (no value at this timepoint) stays empty -
+                # Excel counts an empty cell as 0, so plain "raw - background" gave
+                # minus the background there
+                a, b = f"'{raw}'!{col}{r}", f"'{raw}'!$B{r}"
                 ws.cell(row=r, column=first_cell_col + j,
-                        value=f"=IFERROR('{raw}'!{col}{r}-'{raw}'!$B{r},\"\")")
+                        value=f"=IF(AND(ISNUMBER({a}),ISNUMBER({b})),{a}-{b},\"\")")
         time_column(ws)
         tick(f"Writing background-subtracted values - {ch}")
 

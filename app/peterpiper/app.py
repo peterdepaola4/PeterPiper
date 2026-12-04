@@ -301,6 +301,14 @@ def finish_background(ask=None, pump=None, limit: float = 6 * 3600.0) -> str:
     import time
     from . import tasks
     c = tasks.center()
+    # 4.3: the last autosaves first - each may start an upload or a second copy,
+    # and those must be seen below (before, they were started after the question
+    # and could be cut off without a word)
+    end = time.time() + 30.0
+    while any(t.kind == "autosave" for t in c.active()) and time.time() < end:
+        if pump is not None:
+            pump()
+        time.sleep(0.02)
     active = [t for t in c.active() if t.kind != "autosave"]
     if not active:
         c.wait_all(30)

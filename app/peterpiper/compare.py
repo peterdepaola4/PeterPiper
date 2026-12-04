@@ -775,23 +775,35 @@ def _write_csv(path: Path, rows) -> str:
     return str(used)
 
 
+# 4.3: columns of names - never read as numbers in the workbook (a group called
+# "007", "1e3" or "NaN" used to become 7, 1000 or an empty cell there)
+TEXT_COLUMNS = frozenset({"Group", "Run", "File", "Dish (run)", ".nd2 file", "Run file",
+                          "Statistic", "Compartment", "Quantity", "Parameter", "Unit",
+                          "Each dish"})
+
+
 def _write_xlsx(path: Path, sheets: Sequence[Tuple[str, List[list]]]) -> str:
-    """Numbers as numbers (the CSV text '1.234' -> 1.234; '' -> empty)."""
+    """Numbers as numbers (the CSV text '1.234' -> 1.234; '' -> empty); the columns
+    of names (TEXT_COLUMNS) stay text."""
+    import math
     from openpyxl import Workbook
     from openpyxl.styles import Font
     wb = Workbook()
     wb.remove(wb.active)
     for title, rows in sheets:
         ws = wb.create_sheet(title[:31])
+        head = rows[0] if rows else []
         for i, r in enumerate(rows):
             vals = []
-            for v in r:
+            for j, v in enumerate(r):
                 if isinstance(v, str) and i > 0 and title != "Methods":
                     if v == "":
                         v = None
-                    else:
+                    elif not (j < len(head) and head[j] in TEXT_COLUMNS):
                         try:
-                            v = float(v)
+                            x = float(v)
+                            if math.isfinite(x):
+                                v = x
                         except ValueError:
                             pass
                 vals.append(v)

@@ -104,10 +104,26 @@ def is_dir(path) -> bool:
     return bool(path) and os.path.isdir(long_path(path))
 
 
+_NOT_IN_NAMES = '<>:"/\\|?*'
+
+
+def plain_name(text) -> str:
+    """4.3: text for use inside a file name: the characters Windows does not allow
+    become '_'. macOS allows them, so a movie renamed on a Mac may hold : ? * " |
+    < > (a "/" typed in Finder is kept as ":") - and every file named after it
+    was refused. A name Windows allows comes back unchanged."""
+    return "".join("_" if (ord(ch) < 32 or ch in _NOT_IN_NAMES) else ch for ch in str(text))
+
+
+def movie_stem(nd2_path) -> str:
+    """The movie's name without '.nd2', safe inside a file name (plain_name)."""
+    return plain_name(Path(str(nd2_path)).stem)
+
+
 def validate_filename_part(value: str, label: str = "Name") -> str:
     """Reject Windows/path syntax rather than silently changing user labels."""
     if (not value or value in (".", "..") or value.endswith((" ", "."))
-            or any(ord(ch) < 32 or ch in '<>:"/\\|?*' for ch in value)):
+            or any(ord(ch) < 32 or ch in _NOT_IN_NAMES for ch in value)):
         raise ValueError(
             f"{label} must be a plain name without path separators, control "
             'characters, <>:"|?*, or a trailing space/period.')

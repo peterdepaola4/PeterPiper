@@ -16,7 +16,8 @@ from typing import Callable, List, Optional
 import numpy as np
 
 from .config import Experiment
-from .safety import long_path, make_dirs, new_output_file, validate_filename_part
+from .safety import (long_path, make_dirs, movie_stem, new_output_file,
+                     validate_filename_part)
 
 ProgressFn = Optional[Callable[[float, str], bool]]   # (fraction, message) -> keep_going
 
@@ -309,7 +310,7 @@ def _out_folder(exp: Experiment, sub: str) -> Path:
     if folder.is_symlink() or folder.resolve().parent != base:
         raise ValueError("The TIFF subfolder must remain inside the results folder.")
     make_dirs(folder)
-    stem = Path(exp.nd2_path).stem
+    stem = movie_stem(exp.nd2_path)
     validate_filename_part(stem, "Image filename stem")
     for name in exp.channels:
         validate_filename_part(name, "Channel name")
@@ -330,7 +331,7 @@ def export_tiffs(src: ImageSource, exp: Experiment, progress: ProgressFn = None)
     import tifffile
 
     folder = _out_folder(exp, exp.tiff_subdir)
-    stem = Path(exp.nd2_path).stem
+    stem = movie_stem(exp.nd2_path)
     total = exp.n_timepoints
     res = (1.0 / exp.um_per_px) if exp.um_per_px > 0 else None
     ranges = None
@@ -370,7 +371,7 @@ def export_view_copies(src: ImageSource, exp: Experiment, subdir: str = "Viewing
     from PIL import Image
 
     folder = _out_folder(exp, subdir)
-    stem = Path(exp.nd2_path).stem
+    stem = movie_stem(exp.nd2_path)
     total = exp.n_timepoints
     ranges = None
     for t in range(total):

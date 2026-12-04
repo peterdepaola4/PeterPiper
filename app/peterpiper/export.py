@@ -44,7 +44,7 @@ from .exportpaths import export_folder_name, file_tag
 from .graphstyle import describe
 from .measure import Measurements
 from .plots import _panels, export_prism, export_roi_images, preferred_sheets
-from .safety import exists, make_dirs, new_output_file
+from .safety import exists, make_dirs, movie_stem, new_output_file
 
 ProgressFn = Optional[Callable[[float, str], bool]]
 
@@ -243,7 +243,7 @@ def run_export(out_root: str, exp: Experiment, s: Settings, comps: Dict[str, dic
     Returns dict(folder, files).
     """
     keys = list(keys)
-    movie = Path(exp.nd2_path).stem
+    movie = movie_stem(exp.nd2_path)
     stem = clean_prefix(prefix) or movie[:40]     # your name for the files
     # V3.0 shorter paths: inside OUTPUT_<movie> the graphs, CSV, Prism graphs and ROI
     # pictures do not repeat the movie's name (the workbook, .pzfx and methods text
@@ -424,7 +424,7 @@ def longest_path(out_root, nd2_path, prefix: str, comps: Sequence[tuple]) -> int
     (comps: (label, file name) per compartment) - to warn before writing files
     Windows Explorer / Excel may not open (over 260 characters with long paths
     off)."""
-    movie = Path(str(nd2_path)).stem
+    movie = movie_stem(nd2_path)
     stem = clean_prefix(prefix) or movie[:40]
     short = "" if stem in (movie[:40], clean_prefix(movie), clean_prefix(movie)[:40]) else stem
     pre = short + "_" if short else ""             # (one character per path separator)
@@ -465,7 +465,7 @@ def path_plan(exp: Experiment, s: Settings, comps: Dict[str, dict], keys: Sequen
         qs = [q for q in (chosen or preferred_sheets(d["M"], s2)) if q in sheets] or \
             [q for q in sheets if q.startswith("dRR_")][:1] or sheets[:1]
         info[c] = dict(label=d["label"], name=d["name"], sheets=sheets, prism=qs)
-    movie = Path(exp.nd2_path).stem
+    movie = movie_stem(exp.nd2_path)
     chans = list(exp.channels)
 
     def rel(stem: str, tag: str) -> List[str]:
@@ -479,7 +479,7 @@ def export_names(out_root, exp: Experiment, s: Settings, comps: Dict[str, dict],
     dict(stem, tag, paths (full, with the usual names), bad (paths Explorer / Excel
     may not open), longest, fit (exportpaths.Fit: shorter names that fit), rel)."""
     from .exportpaths import full_paths, longest, shorter_names, too_long
-    movie = Path(exp.nd2_path).stem
+    movie = movie_stem(exp.nd2_path)
     stem = clean_prefix(prefix) or movie[:40]
     tag = file_tag(stem, movie)
     when = when or dt.datetime.now()

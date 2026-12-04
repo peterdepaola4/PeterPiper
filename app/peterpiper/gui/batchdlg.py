@@ -327,6 +327,8 @@ class BatchDialog(QDialog):
             def find(progress):                    # 1.2: a bar on a big folder
                 found = []
                 for p in Path(d).rglob("*.nd2"):
+                    if p.name.startswith("."):     # 4.3: "._movie.nd2" - a Mac's side
+                        continue                   # file on shared / USB drives
                     found.append(str(p))
                     progress(None, f"{len(found)} .nd2 file(s) found", detail=str(p))
                 return sorted(found)

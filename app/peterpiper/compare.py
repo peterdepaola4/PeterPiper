@@ -47,6 +47,13 @@ are never used. Saved runs of every earlier version store only that interval (no
 time axis), so nothing needs recomputing when they load. Every value is kept: a
 cell that is dim compared with the background is never left out of a line.
 
+4.4: a movie whose time step changes part-way (fast first, then slower) has PARTS
+(config.find_parts; Run.parts, saved in the run's state 'exp' -> 'parts' only for such
+a movie): its time is the sum of its steps from the baseline (config.part_minutes).
+A run without saved parts - every run of 4.3 or older, and every movie with one time
+step - is exactly as before. Runs with different time steps are never averaged
+silently: time_units() says so, and align() keeps only the times every dish has.
+
 same_nd2() (V2.5): which runs are analyses of the same .nd2 movie (same content
 fingerprint, else the same .nd2 path, else the same file name and size), so the
 window can warn before one dish is averaged as two.
@@ -70,7 +77,7 @@ from typing import Dict, List, Optional, Sequence, Tuple
 import numpy as np
 
 from . import graphstyle as GS
-from .config import Settings
+from .config import Settings, clean_parts, part_minutes, parts_words
 from .measure import Measurements
 from .roifile import COMPS, COMP_WORDS, MEAS_FIELDS
 from .safety import long_path, make_dirs, new_output_file
@@ -126,11 +133,26 @@ class Run:
     included: Dict[str, List[int]] = field(repr=False)
     saved: str = ""
     um_per_px: float = 0.0           # V2.8: for areas in um2 (0 = not known: px)
+    # 4.4: [(first timepoint, time step in s), ...] of a movie whose time step changes
+    # part-way (config.find_parts); [] = one time step (seconds_per_frame), as before
+    parts: List[tuple] = field(default_factory=list)
 
     def comps(self) -> List[str]:
         return [c for c in COMPS if c in self.meas and self.included.get(c) is not None]
 
+    def time_parts(self) -> List[tuple]:
+        """4.4: the parts when this run's movie has several time steps, else []."""
+        return clean_parts(self.parts) if self.seconds_per_frame > 0 else []
+
+    def min_step_s(self) -> float:
+        """4.4: the shortest time step of the run (its one interval when it has one)."""
+        p = self.time_parts()
+        return min(s for _f, s in p) if p else float(self.seconds_per_frame)
+
     def interval_text(self) -> str:
+        p = self.time_parts()
+        if p:                                # 4.4: 'timepoints 1-30 every 10 s, 31-50 every 2 min'
+            return parts_words(p, self.n_timepoints)
         s = self.seconds_per_frame
         return f"{s:g} s per frame" if s > 0 else "frame interval not known"
 
@@ -202,7 +224,8 @@ def load_run(path) -> Run:
                baseline=max(1, min(base, max(1, T))),
                seconds_per_frame=float(exp.get("seconds_per_frame") or 0.0),
                n_timepoints=T, channels=list(state.get("channels") or []), meas=meas,
-               included=included, saved=str(state.get("saved") or ""), um_per_px=um)
+               included=included, saved=str(state.get("saved") or ""), um_per_px=um,
+               parts=clean_parts(exp.get("parts")))    # 4.4: [] for every older run
 
 
 # 4.2: runs already read, by file (normalised path) -> (size, mtime_ns, Run)
@@ -428,6 +451,13 @@ def time_units(runs: Sequence[Run]) -> Tuple[bool, str]:
         unknown = [r.label for r in runs if r.seconds_per_frame <= 0]
         return False, ("The frame interval of " + ", ".join(unknown) + " is not known, so the "
                        "time axis is in timepoints from each run's baseline.")
+    if any(r.time_parts() for r in runs):           # 4.4: a movie with several time steps
+        if len({tuple(r.time_parts()) or r.seconds_per_frame for r in runs}) > 1:
+            return True, ("The runs were imaged with different time steps (" +
+                          "; ".join(f"{r.label}: {r.interval_text()}" for r in runs) +
+                          "). Each line uses its own interval, so the time points do not "
+                          "line up.")
+        return True, ""
     if max(sp) - min(sp) > 1e-3 * max(sp):
         return True, ("The runs were imaged at different frame intervals (" +
                       ", ".join(f"{r.label}: {r.seconds_per_frame:g} s" for r in runs) +
@@ -494,7 +524,10 @@ def series(run: Run, comp: str, quantity: str, baseline: Optional[int] = None,
     data, cells = measure_data(run, comp, quantity, b1)       # V2.8: every measure
     y = data[:, cells] if cells else np.zeros((M.n_timepoints, 0))
     steps = np.arange(M.n_timepoints, dtype=float) - (b1 - 1)
-    if minutes and run.seconds_per_frame > 0:
+    if minutes and run.time_parts():                 # 4.4: the sum of the movie's steps
+        x, xl = part_minutes(run.time_parts(), M.n_timepoints, b1 - 1), \
+            "Time from baseline (min)"
+    elif minutes and run.seconds_per_frame > 0:
         x, xl = steps * run.seconds_per_frame / 60.0, "Time from baseline (min)"
     else:
         x, xl = steps, "Timepoints from baseline"
@@ -551,8 +584,9 @@ def align(lines: Sequence[Series]) -> Tuple[np.ndarray, List[np.ndarray], str]:
         return np.zeros(0), [], ""
     minutes = lines[0].x_label.endswith("(min)")
     if minutes:
-        ivs = [s.run.seconds_per_frame / 60.0 for s in lines if s.run and
-               s.run.seconds_per_frame > 0]
+        ivs = [s.run.min_step_s() / 60.0 for s in lines if s.run and
+               s.run.seconds_per_frame > 0]          # 4.4: min_step_s = the interval, or
+                                                     # the shortest step of several
         tol = 1e-3 * (min(ivs) if ivs else 1.0)
     else:
         tol = 1e-9
@@ -581,6 +615,12 @@ def align(lines: Sequence[Series]) -> Tuple[np.ndarray, List[np.ndarray], str]:
         why = ("the dishes were imaged at different frame intervals (" +
                ", ".join(f"{v:g} s" for v in ivs) + ")") if minutes and len(ivs) > 1 else \
             "the dishes cover different times"
+        if minutes and any(s.run.time_parts() for s in lines if s.run):   # 4.4
+            kinds = {tuple(s.run.time_parts()) or s.run.seconds_per_frame
+                     for s in lines if s.run}
+            steps = sorted({s.run.interval_text() for s in lines if s.run})
+            why = ("the dishes were imaged with different time steps (" + "; ".join(steps) +
+                   ")") if len(kinds) > 1 else "the dishes cover different times"
         note = (f"Only the {len(x)} frame times that every dish has were averaged, because "
                 f"{why}; left out: " + ", ".join(f"{lab} {k}" for lab, k in lost) +
                 " timepoints. Nothing was interpolated.")
@@ -754,10 +794,25 @@ def dish_rows(groups: Sequence[GroupLine], quantity: str, comp: str) -> List[lis
             sm = GS.describe(s.y[r])
             for t in range(len(g.x)):
                 rows.append([g.label, s.label, s.run.nd2, Path(s.run.path).name, s.run.baseline,
-                             _f(s.run.seconds_per_frame) or "unknown",
+                             _steps_cell(s.run),
                              COMP_LABELS.get(comp, comp), quantity, int(r[t]) + 1, _f(g.x[t]),
                              _f(sm.mean[t]), _f(sm.sem[t]), _f(sm.sd[t]), int(sm.n[t]), s.n])
     return rows
+
+
+def _steps_cell(run: Run) -> str:
+    """The 'Frame interval (s)' cell of a dish: its interval - 4.4: or, for a movie with
+    several time steps, each step with its timepoints ('10 (timepoints 1-30); 120
+    (timepoints 31-50)')."""
+    p = run.time_parts()
+    if not p:
+        return _f(run.seconds_per_frame) or "unknown"
+    out = []
+    for k, (first, step) in enumerate(p):
+        a = 1 if k == 0 else first + 1
+        b = p[k + 1][0] if k + 1 < len(p) else max(int(run.n_timepoints), a)
+        out.append(f"{step:g} (timepoints {a}-{b})")
+    return "; ".join(out)
 
 
 def other_rows(groups: Sequence[GroupLine], quantity: str, comp: str) -> List[list]:
@@ -897,7 +952,9 @@ def save(folder, name: str, formats: Sequence[str], lines: Sequence,
         from . import kinetics as K
         items = K.items_for(lines, kinetics_same_window)
         xl = lines[0].x_label
-        knotes = (notes + "\n" + K.methods(kinetics_same_window) + " " +
+        steps = any(s.run is not None and s.run.time_parts() for ln in lines   # 4.4
+                    for s in (ln.dishes if isinstance(ln, GroupLine) else [ln]))
+        knotes = (notes + "\n" + K.methods(kinetics_same_window, steps=steps) + " " +
                   K.window_text(items, xl, kinetics_same_window))
         for key in kinetics:
             tag = K.FILE_TAGS[key]

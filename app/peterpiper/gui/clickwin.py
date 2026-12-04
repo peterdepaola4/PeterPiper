@@ -6256,6 +6256,9 @@ class ClickWindow(QMainWindow):
                      track_settings=self._track_settings(),
                      graph_style=dict(getattr(self.settings, "graph_style", None) or {}),
                      kind=kind)
+        tparts = getattr(e, "time_parts", lambda: [])()  # 4.4: a movie with several time
+        if tparts:                                       # steps keeps them with the run
+            state["exp"]["parts"] = [[int(f), float(st)] for f, st in tparts]
         if self._based_on:
             state["based_on"] = str(self._based_on)      # the earlier run you loaded
         if self.overrides:                               # 4.0: the troubleshooter's choices

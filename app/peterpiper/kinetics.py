@@ -308,11 +308,16 @@ def group_table(items: Sequence[Item], x_label: str, quantity: str, comp: str) -
     return rows
 
 
-def methods(same_window: bool = True) -> str:
+def methods(same_window: bool = True, steps: bool = False) -> str:
+    """steps (4.4): a dish shown comes from a movie whose time step changes part-way -
+    its times are the sum of its steps, and the text says so."""
     return (
         "Kinetics (per dish, from the dish mean curve = mean of its included cells at every "
         "timepoint, time from its own baseline = timepoint × the dish's stated frame "
-        "interval, the recorded time stamps not used; nothing smoothed or fitted): " +
+        "interval" + (" - for a movie that changes its time step part-way: the sum of its "
+                      "time steps (each step the median of that part's recorded time stamps) "
+                      "- single late timepoints" if steps else ", the recorded time stamps") +
+        " not used; nothing smoothed or fitted): " +
         ("every dish was measured over the same window, from time 0 to the end of the "
          "shortest dish shown; " if same_window else
          "each dish was measured from time 0 to its own last frame; ") +

@@ -110,6 +110,11 @@ def write_workbook(path: str, exp: Experiment, s: Settings, M: Measurements,
     idx = list(cells)
     N = len(idx)
     tags = short_tags(M.channels)
+    # 4.4: a movie whose time step changes part-way ([] = one time step: every formula
+    # below is exactly as before). Its times are the sum of its steps: the Settings
+    # sheet holds every timepoint's minutes from the first one (hidden column F)
+    from .config import part_times, parts_of
+    tparts = parts_of(exp)
     head_font = Font(bold=True)
     head_fill = PatternFill("solid", fgColor="DDE6F0")
     note_font = Font(italic=True, color="555555")
@@ -219,7 +224,9 @@ def write_workbook(path: str, exp: Experiment, s: Settings, M: Measurements,
         f = exp.seconds_per_frame / 60.0 if exp.seconds_per_frame > 0 else 1.0
         for t in range(T):
             ws.cell(row=t + 2, column=time_col,
-                    value=f"=ROUND(($A{t + 2}-Settings!$B$4)*{f!r},4)")
+                    value=f"=ROUND(($A{t + 2}-Settings!$B$4)*{f!r},4)" if not tparts else
+                    f"=ROUND(Settings!$F${t + 2}-INDEX(Settings!$F$2:$F${T + 1},"
+                    f"Settings!$B$4),4)")              # 4.4: this time - the baseline's time
         finish(ws)
 
     def finish(ws) -> None:
@@ -439,7 +446,7 @@ def write_workbook(path: str, exp: Experiment, s: Settings, M: Measurements,
 
     # ----------------------------------------------------------- Graphs
     if N and charts:
-        from openpyxl.chart import LineChart, Reference
+        from openpyxl.chart import LineChart, Reference, ScatterChart, Series
 
         gws = wb.create_sheet("Graphs", 1)          # right after Include
         gws.cell(row=1, column=1,
@@ -450,7 +457,7 @@ def write_workbook(path: str, exp: Experiment, s: Settings, M: Measurements,
         order = sorted(range(len(charts)), key=lambda i: (charts[i][2] not in wanted, i))
         for i, (title, ylabel, _q) in enumerate(charts[i] for i in order):
             src = wb[title]
-            ch = LineChart()
+            ch = LineChart() if not tparts else ScatterChart()   # 4.4: X at the real times
             ch.title = title
             ch.y_axis.title = ylabel
             ch.x_axis.title = ("Time from baseline (min)" if exp.seconds_per_frame > 0
@@ -461,12 +468,20 @@ def write_workbook(path: str, exp: Experiment, s: Settings, M: Measurements,
             ch.display_blanks = "gap"
             data = Reference(src, min_col=plot_col0, max_col=plot_col0 + N - 1,
                              min_row=1, max_row=T + 1)
-            ch.add_data(data, titles_from_data=True)
-            ch.add_data(Reference(src, min_col=mean_col, max_col=mean_col,
-                                  min_row=1, max_row=T + 1), titles_from_data=True)
             cats_col = time_col                    # 0 = baseline
-            ch.set_categories(Reference(src, min_col=cats_col, max_col=cats_col,
-                                        min_row=2, max_row=T + 1))
+            if tparts:                 # 4.4: a line chart spaces its points evenly; this
+                ch.scatterStyle = "lineMarker"     # movie's time steps are not even
+                xs = Reference(src, min_col=cats_col, max_col=cats_col, min_row=2,
+                               max_row=T + 1)
+                for col in list(range(plot_col0, plot_col0 + N)) + [mean_col]:
+                    ch.series.append(Series(Reference(src, min_col=col, max_col=col, min_row=1,
+                                                      max_row=T + 1), xs, title_from_data=True))
+            else:
+                ch.add_data(data, titles_from_data=True)
+                ch.add_data(Reference(src, min_col=mean_col, max_col=mean_col,
+                                      min_row=1, max_row=T + 1), titles_from_data=True)
+                ch.set_categories(Reference(src, min_col=cats_col, max_col=cats_col,
+                                            min_row=2, max_row=T + 1))
             for k, ser in enumerate(ch.series):
                 ser.smooth = False
                 ser.marker.symbol = "none"
@@ -557,7 +572,8 @@ def write_workbook(path: str, exp: Experiment, s: Settings, M: Measurements,
     ws.cell(row=BASE_ROW + 1, column=1, value="   -> spreadsheet row it refers to")
     ws.cell(row=BASE_ROW + 1, column=2, value=f"=B{BASE_ROW}+1")
     ws.cell(row=BASE_ROW + 2, column=1, value="   -> time of that baseline (min)")
-    ws.cell(row=BASE_ROW + 2, column=2, value=f"=(B{BASE_ROW}-1)*{exp.seconds_per_frame}/60")
+    ws.cell(row=BASE_ROW + 2, column=2, value=f"=(B{BASE_ROW}-1)*{exp.seconds_per_frame}/60"
+            if not tparts else f"=INDEX($F$2:$F${T + 1},B{BASE_ROW})")     # 4.4
     # 4.1: the low-vs-background flag (LowBgX): change it here and the Include sheet's
     # 'Low vs background' column follows. It flags only - no value is ever left out
     ws.cell(row=BASE_ROW, column=3,
@@ -571,6 +587,12 @@ def write_workbook(path: str, exp: Experiment, s: Settings, M: Measurements,
     for t in range(T):
         ws.cell(row=t + 2, column=5, value=t + 1)
     ws.column_dimensions["E"].hidden = True
+    if tparts:           # 4.4: every timepoint's time (the sum of the movie's steps before it)
+        ws.cell(row=1, column=6, value="Time_min from the first timepoint").font = note_font
+        mins = part_times(tparts, T) / 60.0
+        for t in range(T):
+            ws.cell(row=t + 2, column=6, value=float(mins[t]))
+        ws.column_dimensions["F"].hidden = True
 
     dv = DataValidation(type="list", formula1=f"=Settings!$E$2:$E${T + 1}",
                         allow_blank=False, showDropDown=False)

@@ -269,12 +269,19 @@ def open_source(path: str, position: int = 0) -> ImageSource:
 def describe(src: ND2Source, out_dir: str = "") -> Experiment:
     """Build an Experiment pre-filled from the file's own metadata (V3.0: with the
     uneven gaps between timepoints and the recorded span, from every time stamp)."""
-    from .config import uneven_gaps
+    from .config import find_parts, uneven_gaps
     times = src.frame_times() if hasattr(src, "frame_times") else None
     gaps = uneven_gaps(times) if times is not None else []
     span = float(times[-1] - times[0]) if times is not None and len(times) > 1 else 0.0
+    spf = src.seconds_per_frame()
+    # 4.4: a movie whose time step changes part-way: its parts, from every time stamp.
+    # [] = one time step - nothing changes. With several parts the interval shown at
+    # start-up is the FIRST part's step (no time uses it: the parts are used)
+    parts = find_parts(times) if times is not None else []
+    if parts:
+        spf = parts[0][1]
     return Experiment(
-        frame_gaps=gaps, span_s=span,
+        frame_gaps=gaps, span_s=span, parts=parts,
         nd2_path=src.path,
         out_dir=out_dir,
         channels=list(src.channels),
@@ -282,7 +289,7 @@ def describe(src: ND2Source, out_dir: str = "") -> Experiment:
         width=src.width,
         height=src.height,
         um_per_px=src.um_per_px,
-        seconds_per_frame=src.seconds_per_frame(),
+        seconds_per_frame=spf,
         bit_depth=src.bit_depth,
         objective=src.objective,
     )

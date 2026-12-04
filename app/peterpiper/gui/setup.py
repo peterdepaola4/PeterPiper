@@ -133,8 +133,11 @@ def metadata_problems(src, exp: Experiment) -> List[str]:
     # look - your interval is used everywhere; only a gap of more than twice the
     # interval (e.g. an acquisition paused for an hour) asks you to check it
     spf = float(exp.seconds_per_frame or 0)
-    if exp.step_warning():                     # 4.3: the time step itself changes
-        out.append(exp.step_warning())
+    parts = exp.time_parts()
+    if parts:        # 4.4: several time steps need no look any more (every time follows
+        from ..config import part_step         # them); only a gap of more than twice ITS step
+        if any(float(s) > 2 * part_step(parts, int(t)) for t, s in exp.late_gaps()):
+            out.append(exp.stamps_note())
     elif any(spf > 0 and float(s) > 2 * spf for _t, s in (exp.frame_gaps or [])):
         out.append(exp.stamps_note())
     n_pos = int(getattr(src, "n_positions", 1) or 1)
@@ -1050,6 +1053,9 @@ class SetupDialog(QDialog):
     def _set_enabled(self, on: bool) -> None:
         for w in (self.sp_um, self.sp_int, self.cmb_pos, self.btn_out):
             w.setEnabled(on)
+        e = getattr(self, "experiment", None)
+        if on and e is not None and e.time_parts():    # 4.4: several time steps: they come
+            self.sp_int.setEnabled(False)              # from the movie, not from this box
         for e in self._channel_edits:
             e.setEnabled(on)
 
@@ -1436,8 +1442,20 @@ class SetupDialog(QDialog):
         e = self.experiment
         spf = float(self.sp_int.value()) if hasattr(self, "sp_int") else 0.0
         txt = e.stamps_note(spf) if e is not None else ""
-        if e is not None and e.step_warning(interval_s=spf):   # 4.3: said plainly
-            txt = e.step_warning(interval_s=spf)
+        multi = e is not None and bool(e.time_parts())
+        if multi:                          # 4.4: the movie's time steps, in plain words
+            txt = (e.step_warning() + " " + txt).strip()
+        if hasattr(self, "sp_int"):        # ... and the box only shows the first step
+            from ..config import STAMPS_TIP, STEPS_TIP
+            from .tips import tip as _tip
+            if not hasattr(self, "_int_tip"):
+                self._int_tip = self.sp_int.toolTip()
+            self.sp_int.setToolTip(
+                "This movie changes its time step part-way, so the steps come from the movie "
+                "itself (see the line above). This box shows the first step and cannot be "
+                "changed for this movie." if multi else self._int_tip)
+            _tip(self.lbl_gaps, STEPS_TIP if multi else STAMPS_TIP,
+                 "The movie's own steps are used" if multi else "Your interval is used")
         self.lbl_gaps.setText(txt)
         self.lbl_gaps.setVisible(bool(txt))
         head = getattr(self, "_info_head", None)
@@ -1567,7 +1585,8 @@ class SetupDialog(QDialog):
         e = self.experiment
         e.channels = names
         e.um_per_px = float(self.sp_um.value())
-        e.seconds_per_frame = float(self.sp_int.value())
+        if not e.time_parts():                 # 4.4: several time steps: not from the box
+            e.seconds_per_frame = float(self.sp_int.value())
         e.export_tiffs = False                      # chosen next to Save instead
         fit_settings(self.settings, e)
         if not self._results_folder_ok():

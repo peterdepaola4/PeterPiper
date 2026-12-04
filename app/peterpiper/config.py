@@ -38,8 +38,17 @@ class Experiment:
     # t = the 1-based timepoint the gap starts at; span_s = first to last frame.
     # 4.1: INFORMATION ONLY - no number anywhere uses the time stamps: every time is
     # (timepoint - baseline) x seconds_per_frame, the interval you set at start-up.
+    # (4.4: a movie that changes its time step part-way is the one exception: `parts`.)
     frame_gaps: List[tuple] = field(default_factory=list)
     span_s: float = 0.0
+    # 4.4: the PARTS of a movie whose time step itself changes part-way (fast first,
+    # then slower ...): [(the 1-based timepoint the part's first step starts at, its
+    # time step in s), ...] - from the file's time stamps (find_parts() below, filled
+    # by nd2io.describe). [] = ONE time step: every time is timepoint x
+    # seconds_per_frame, number for number as before. With several parts the time of a
+    # timepoint is the sum of the steps before it (times_s). Saved with a run only
+    # when there are several parts (the run's state 'exp' -> 'parts').
+    parts: List[tuple] = field(default_factory=list)
 
     @property
     def n_channels(self) -> int:
@@ -49,13 +58,58 @@ class Experiment:
     def sat_level(self) -> int:
         return (1 << self.bit_depth) - 1
 
+    # ------------------------------------------------ 4.4: the time of every timepoint
+    def time_parts(self) -> List[tuple]:
+        """4.4: [(first timepoint, time step in s), ...] when this movie has SEVERAL
+        time steps; [] when it has one (or the interval is not known): then every
+        time is timepoint x seconds_per_frame, exactly as before."""
+        if float(self.seconds_per_frame or 0.0) <= 0:
+            return []
+        return clean_parts(self.parts)
+
+    def times_s(self, n_t: Optional[int] = None):
+        """4.4: the time of every timepoint in seconds (numpy array; the first
+        timepoint = 0): timepoint x the interval - or, for a movie with several time
+        steps, the sum of the steps before it. All 0 when the interval is not known."""
+        import numpy as np
+        n = max(0, int(self.n_timepoints if n_t is None else n_t))
+        p = self.time_parts()
+        if p:
+            return part_times(p, n)
+        return np.arange(n, dtype=float) * float(self.seconds_per_frame or 0.0)
+
+    def parts_text(self) -> str:
+        """4.4: '' or the parts in words: 'timepoints 1-30 every 10 s, 31-50 every
+        2 min' (timepoint 31 was taken 2 min after timepoint 30)."""
+        p = self.time_parts()
+        return parts_words(p, self.n_timepoints) if p else ""
+
+    def late_gaps(self) -> List[tuple]:
+        """4.4: the uneven gaps that are single late timepoints (ignored for every
+        number, as before): all of frame_gaps for a movie with one time step; with
+        several parts only the gaps that are off the step of their own part."""
+        g = list(self.frame_gaps or [])
+        p = self.time_parts()
+        if not p:
+            return g
+        return [(t, s) for t, s in g
+                if abs(float(s) - part_step(p, int(t))) > GAP_TOLERANCE * part_step(p, int(t))]
+
     def time_minutes(self, t: int) -> float:
         """Elapsed minutes at 0-based timepoint index t."""
+        p = self.time_parts()
+        if p:                                      # 4.4: the sum of the steps
+            return float(part_times(p, int(t) + 1)[int(t)]) / 60.0
         return t * self.seconds_per_frame / 60.0
 
     def total_minutes(self, interval_s: Optional[float] = None) -> float:
         """4.1: first to last timepoint = (timepoints - 1) x YOUR interval (the
-        file's time stamps are never used for a number). 0 when not known."""
+        file's time stamps are never used for a number). 0 when not known. 4.4: a
+        movie with several time steps: the sum of its steps (interval_s not used)."""
+        p = self.time_parts()
+        if p:
+            n = int(self.n_timepoints)
+            return float(part_times(p, n)[-1]) / 60.0 if n > 0 else 0.0
         spf = float(self.seconds_per_frame if interval_s is None else interval_s or 0.0)
         return max(0, int(self.n_timepoints) - 1) * spf / 60.0 if spf > 0 else 0.0
 
@@ -70,6 +124,16 @@ class Experiment:
         → 11: 41 s instead of 30 s). PeterPiper uses YOUR interval of 30 s for every
         timepoint in every graph and file.' interval_s: your interval (default the
         experiment's)."""
+        p = self.time_parts()
+        if p:                  # 4.4: several time steps - only the single late timepoints
+            g = self.late_gaps()
+            if not g:
+                return ""
+            ex = "; ".join(f"timepoint {int(t)} → {int(t) + 1}: {duration_text(s)} instead of "
+                           f"{duration_text(part_step(p, int(t)))}" for t, s in g[:limit])
+            ex += f"; and {len(g) - limit} more" if len(g) > limit else ""
+            return (f"The file's own time stamps vary (e.g. {ex}). PeterPiper uses the "
+                    f"movie's time steps for every timepoint in every graph and file.")
         g = list(self.frame_gaps or [])
         if not g:
             return ""
@@ -91,29 +155,27 @@ class Experiment:
         return step_change(self.frame_gaps, self.seconds_per_frame)
 
     def step_warning(self, short: bool = False, interval_s: Optional[float] = None) -> str:
-        """4.3: '' or the warning for a movie whose time step changes part-way (fast
-        first, then slow ...): PeterPiper uses ONE interval for every timepoint, so
-        the times after the change are not right in this version. The measured
-        values are. interval_s: your interval (default the experiment's)."""
-        spf = float(self.seconds_per_frame if interval_s is None else interval_s or 0.0)
-        sc = step_change(self.frame_gaps, spf)
-        if sc is None:
+        """'' or what to say about a movie whose time step changes part-way (fast
+        first, then slower ...). 4.3: a warning (one interval was used for every
+        timepoint, so the times after the change were not right). 4.4: no longer a
+        warning - the plain statement that every time follows the movie's own steps
+        (time_parts). interval_s: not used any more (kept for older callers)."""
+        p = self.time_parts()
+        if not p:
             return ""
-        t, step, n = sc
         if short:
-            return (f"Careful: this movie's time step changes at timepoint {t} - times after "
-                    f"it are not right here (the measured values are).")
-        every = f", not every {duration_text(spf)}" if spf > 0 else ""
-        return (f"The time step of this movie changes part-way: from timepoint {t} on, a "
-                f"picture was taken every {duration_text(step)}{every} ({n} steps in a row). "
-                f"PeterPiper uses ONE interval for every timepoint, so times, half-times and "
-                f"slopes after timepoint {t} are not right for this movie in this version. "
-                f"The measured values (intensity, F/F0, ratios) are right.")
+            at = [str(first) for first, _s in p[1:]]
+            where = at[0] if len(at) == 1 else ", ".join(at[:-1]) + " and " + at[-1]
+            return (f"This movie's time step changes at timepoint{'s' if len(at) > 1 else ''} "
+                    f"{where}: every time here follows the movie's own steps.")
+        return (f"This movie changes its time step: {self.parts_text()}. Every time (graphs, "
+                f"half-times, slopes, every file) uses these steps.")
 
     def gaps_text(self, limit: int = 4) -> str:
         """V3.0: the uneven gaps in words ('' if none): 'timepoint 1 → 2: 3 h 17 min;
-        10 → 11: 54.5 s'."""
-        g = list(self.frame_gaps or [])
+        10 → 11: 54.5 s'. 4.4: for a movie with several time steps only the single
+        late timepoints (late_gaps), not the steps of its parts."""
+        g = self.late_gaps()
         if not g:
             return ""
         parts = [f"{int(t)} → {int(t) + 1}: {duration_text(s)}" for t, s in g[:limit]]
@@ -124,6 +186,9 @@ class Experiment:
         """(x, label) with 0 at the baseline (0-based index `base`): earlier
         timepoints are negative. Minutes when the frame interval is known."""
         import numpy as np
+        p = self.time_parts()
+        if p:                          # 4.4: several time steps - the sum of the steps
+            return part_minutes(p, n_t, base), "Time from baseline (min)"
         steps = np.arange(n_t, dtype=float) - int(base)
         if self.seconds_per_frame > 0:
             return steps * self.seconds_per_frame / 60.0, "Time from baseline (min)"
@@ -133,6 +198,10 @@ class Experiment:
         """'-4.5 min' / '+3 min' / 'baseline' for the timepoint label."""
         if t == base:
             return "baseline"
+        p = self.time_parts()
+        if p:                                      # 4.4
+            v = float(part_minutes(p, max(int(t), int(base)) + 1, base)[int(t)])
+            return f"{v:+.4g} min"
         if self.seconds_per_frame > 0:
             v = (t - base) * self.seconds_per_frame / 60.0
             return f"{v:+.4g} min"
@@ -207,6 +276,186 @@ def step_change(gaps, interval_s: float = 0.0, min_run: int = STEP_RUN,
             best = (g[i][0], round(step, 3), n)
         i = j + 1
     return best
+
+
+# --------------------------------------------------------------------------
+# 4.4: a movie whose time step changes part-way - its PARTS and its times
+# --------------------------------------------------------------------------
+# 4.4: the hover of the start window's note for a movie with several time steps
+STEPS_TIP = ("Why these steps: this movie was recorded with more than one time step (for "
+             "example fast first, then slower). PeterPiper reads the steps from the movie's "
+             "own time stamps: a new step counts when at least 3 gaps in a row agree with "
+             "each other. The time of a timepoint is the sum of the steps before it - in "
+             "every graph, Excel, Prism and CSV file, every half-time and slope and every "
+             "average across movies. One picture taken a few seconds late (a drug added "
+             "between two timepoints) changes nothing, as before. The Methods name the steps.")
+
+
+def _clean_step(sec: float) -> float:
+    """4.4: a part's time step as a clean number: to 0.01 s, as the start window's
+    interval box holds it (to 0.001 s under 1 s, as read from the file)."""
+    sec = float(sec)
+    return round(sec, 2) if sec >= 1.0 else round(sec, 3)
+
+
+def find_parts(times_s, min_run: int = STEP_RUN, tolerance: float = GAP_TOLERANCE) -> List[tuple]:
+    """4.4: the PARTS of a movie from every timepoint's time stamp (seconds):
+    [(the 1-based timepoint the part's first step starts at, its time step in s), ...]
+    - or [] when the movie has ONE time step (or too few usable time stamps to tell).
+
+    A part is a run of at least `min_run` gaps IN A ROW that agree with each other
+    (within `tolerance`, the same rule as step_change). Shorter stretches - one late
+    timepoint, a drug added between two pictures - are no part: they stay with the
+    part before them and are ignored for every number, as before. Runs next to each
+    other (or with only such late timepoints between them) whose steps agree are one
+    part. A part's step = the median of its runs' gaps, as a clean number
+    (_clean_step). Example: 30 timepoints every 10 s, then 20 every 2 min ->
+    [(1, 10.0), (30, 120.0)]: the step from timepoint 30 to 31 is the first 2 min one."""
+    import numpy as np
+    try:
+        ts = np.asarray(times_s, dtype=float).ravel()
+    except (TypeError, ValueError):
+        return []
+    if ts.size < 2 * min_run + 1 or not np.all(np.isfinite(ts)):
+        return []
+    d = np.diff(ts)
+    runs = []                                  # (index of the first gap, its gaps)
+    i = 0
+    while i < d.size:
+        j = i
+        while j + 1 < d.size and abs(d[j + 1] - d[i]) <= tolerance * max(d[i], 1e-9):
+            j += 1
+        if j - i + 1 >= min_run:
+            runs.append((i, d[i:j + 1]))
+        i = j + 1
+    merged: List[list] = []                    # [index of the first gap, [gaps, ...]]
+    for start, gaps in runs:
+        if merged:
+            med = float(np.median(np.concatenate(merged[-1][1])))
+            if abs(float(np.median(gaps)) - med) <= tolerance * max(med, 1e-9):
+                merged[-1][1].append(gaps)
+                continue
+        merged.append([start, [gaps]])
+    if len(merged) < 2:
+        return []
+    out = []
+    for k, (start, gl) in enumerate(merged):
+        step = _clean_step(float(np.median(np.concatenate(gl))))
+        if not step > 0:
+            return []
+        out.append((1 if k == 0 else int(start) + 1, step))
+    return clean_parts(out)
+
+
+def clean_parts(parts) -> List[tuple]:
+    """4.4: parts as [(int first timepoint, float step), ...] when they are usable
+    (at least two, the first at timepoint 1, each starting later than the one before,
+    every step > 0 and finite); [] otherwise = one time step. Also reads the lists a
+    saved run holds."""
+    import math
+    out = []
+    try:
+        for first, step in parts or []:
+            first, step = int(first), float(step)
+            if not (step > 0 and math.isfinite(step)) or first < 1:
+                return []
+            if (not out and first != 1) or (out and first <= out[-1][0]):
+                return []
+            out.append((first, step))
+    except (TypeError, ValueError):
+        return []
+    return out if len(out) >= 2 else []
+
+
+def parts_of(exp) -> List[tuple]:
+    """4.4: exp.time_parts() - [] for an experiment object that has none (one time
+    step, or a stand-in object without the method)."""
+    f = getattr(exp, "time_parts", None)
+    try:
+        return list(f()) if callable(f) else []
+    except Exception:                                              # noqa: BLE001
+        return []
+
+
+def parts_words(parts, n_timepoints: int = 0) -> str:
+    """4.4: the parts in words: 'timepoints 1-30 every 10 s, 31-50 every 2 min'
+    (timepoint 31 was taken 2 min after timepoint 30). n_timepoints: the movie's
+    (0 = not known: the last part reads 'from 31 on')."""
+    T = int(n_timepoints or 0)
+    out = []
+    for k, (first, step) in enumerate(parts):
+        a = 1 if k == 0 else int(first) + 1
+        b = int(parts[k + 1][0]) if k + 1 < len(parts) else T
+        rng = f"{a}-{b}" if b > a else (f"{a}" if b == a else f"from {a} on")
+        out.append(f"{rng} every {step_text(step)}")
+    return "timepoints " + ", ".join(out)
+
+
+def step_text(sec: float) -> str:
+    """4.4: a time step in words, EXACT (duration_text rounds to 3 digits): '10 s',
+    '10.01 s', '0.125 s', '2 min', '2 min 30 s', '1 h', '150.5 s'."""
+    sec = float(sec)
+    if sec >= 120 and abs(sec - round(sec)) < 1e-9:
+        whole = int(round(sec))
+        if whole < 7200:
+            m, s = divmod(whole, 60)
+            return f"{m} min" + (f" {s} s" if s else "")
+        if whole % 60 == 0:
+            h, m = divmod(whole // 60, 60)
+            return f"{h} h" + (f" {m} min" if m else "")
+    return f"{sec:.10g} s"
+
+
+def part_step(parts, timepoint: int) -> float:
+    """4.4: the time step (s) from this 1-based timepoint to the next one."""
+    step = float(parts[0][1])
+    for first, s in parts:
+        if int(timepoint) >= int(first):
+            step = float(s)
+    return step
+
+
+def part_times(parts, n_t: int):
+    """4.4: the time (s) of timepoints 0 .. n_t - 1 of a movie with several parts:
+    the sum of the steps before each (the first timepoint = 0). The same parts
+    always give the same numbers, so movies recorded the same way share one time
+    axis. parts: clean_parts()."""
+    import numpy as np
+    n_t = max(0, int(n_t))
+    out = np.zeros(n_t, dtype=float)
+    t0 = 0.0
+    for k, (first, step) in enumerate(parts):
+        a = int(first) - 1                              # 0-based timepoint the part starts at
+        b = int(parts[k + 1][0]) - 1 if k + 1 < len(parts) else max(a, n_t - 1)
+        idx = np.arange(a, min(b, n_t - 1) + 1)
+        out[idx] = t0 + (idx - a) * float(step)
+        t0 = t0 + (b - a) * float(step)
+    return out
+
+
+def part_minutes(parts, n_t: int, base: int):
+    """4.4: minutes from the baseline (0-based timepoint index `base`; earlier
+    timepoints negative) for timepoints 0 .. n_t - 1 of a movie with several parts."""
+    n_t, b = max(0, int(n_t)), max(0, int(base))
+    ts = part_times(parts, max(n_t, b + 1))
+    return (ts[:n_t] - ts[b]) / 60.0
+
+
+def part_index(parts, n_t: int, base: int, minutes: float) -> int:
+    """4.4: the 0-based timepoint nearest to a time (minutes from the baseline) in a
+    movie with several parts; -1 / n_t when the time is more than half a step before
+    the first / after the last timepoint (as rounding does for one time step)."""
+    import numpy as np
+    n_t = int(n_t)
+    if n_t <= 0:
+        return -1
+    x = part_minutes(parts, n_t, base)
+    v = float(minutes)
+    if v < x[0] - part_step(parts, 1) / 120.0:
+        return -1
+    if v > x[-1] + part_step(parts, n_t) / 120.0:
+        return n_t
+    return int(np.argmin(np.abs(x - v)))
 
 
 # --------------------------------------------------------------------------

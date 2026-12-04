@@ -247,6 +247,11 @@ def _load_index(strict: bool = False) -> dict:
         except OSError:
             pass
         return {}
+    return _clean_index(data)
+
+
+def _clean_index(data: dict) -> dict:
+    """A run list as read from its file: only whole entries (runs with a path)."""
     out = {}
     for key, ent in data.items():
         if isinstance(key, str) and isinstance(ent, dict):
@@ -255,6 +260,26 @@ def _load_index(strict: bool = False) -> dict:
             paths = [q for q in _as_list(ent.get("paths")) if isinstance(q, str)]
             out[key] = dict(ent, runs=runs, paths=paths)
     return out
+
+
+def read_index_in(folder, strict: bool = False) -> dict:
+    """4.4 (an Admin looks at someone's analyses, the lab overview): the run list
+    kept in this profile folder, only READ. Unlike _load_index nothing is carried
+    over, put aside or written: a missing, locked or damaged file gives {} and
+    stays as it is. strict (before a hand-over is written into it): a file that is
+    there but cannot be read or understood raises IndexUnreadable."""
+    p = Path(folder) / INDEX_NAME
+    try:
+        data = json.loads(p.read_text(encoding="utf-8"))
+        if not isinstance(data, dict):
+            raise ValueError("not a dict")
+    except FileNotFoundError:
+        return {}
+    except (OSError, ValueError) as exc:
+        if strict:
+            raise IndexUnreadable(str(exc)) from exc
+        return {}
+    return _clean_index(data)
 
 
 def _as_list(v) -> list:
@@ -317,9 +342,12 @@ class _IndexLock:
 MOVED_NAME = "moved_data.json"          # in the user's folder: [[old prefix, new prefix]]
 
 
-def _moves() -> List[List[str]]:
+def _moves(folder=None) -> List[List[str]]:
+    """The remembered moves of the open profile (4.4: or of the profile in `folder`,
+    only read)."""
     try:
-        d = json.loads((home_dir() / MOVED_NAME).read_text(encoding="utf-8"))
+        d = json.loads(((Path(folder) if folder is not None else home_dir())
+                        / MOVED_NAME).read_text(encoding="utf-8"))
         return [[str(a), str(b)] for a, b in d if a and b] if isinstance(d, list) else []
     except (OSError, ValueError, TypeError):
         return []
@@ -358,15 +386,18 @@ def _parts_of(p) -> tuple:
     return Path(str(p)).parts, Path
 
 
-def resolve(path) -> str:
+def resolve(path, moves=None) -> str:
     """A run's path on this computer: as recorded, else under a place its data was
-    moved to ('My data is in...': the remembered old -> new folder prefixes)."""
+    moved to ('My data is in...': the remembered old -> new folder prefixes; 4.4:
+    `moves` = another profile's remembered moves, _moves(folder))."""
     p = str(path)
     if _exists(p):
         return p
+    if moves is None:
+        moves = _moves()
     if _win_path_here(p):                      # 4.3: recorded on Windows, read on a Mac
         lowp = p.lower()
-        for old, new in reversed(_moves()):
+        for old, new in reversed(moves):
             o = old.rstrip("\\/").lower()
             if lowp.startswith(o + "\\") or lowp.startswith(o + "/"):
                 rest = [x for x in re.split(r"[\\/]+", p[len(o) + 1:]) if x]
@@ -375,7 +406,7 @@ def resolve(path) -> str:
                     return cand
         return p
     low = _norm(p)
-    for old, new in reversed(_moves()):
+    for old, new in reversed(moves):
         o = _norm(old).rstrip("\\/")
         if low.startswith(o + os.sep) or low.startswith(o + "/"):
             cand = str(Path(new) / p[len(old.rstrip("\\/")) + 1:])
@@ -384,14 +415,17 @@ def resolve(path) -> str:
     return p
 
 
-def missing_runs() -> List[dict]:
+def missing_runs(folder=None) -> List[dict]:
     """Runs in the user's list whose file is not on this computer (not even under
-    a remembered new place): [{path, nd2_name, saved}]."""
+    a remembered new place): [{path, nd2_name, saved}]. 4.4: `folder` = another
+    person's profile folder - its list, only read (read_index_in)."""
     out = []
     try:
-        for key, ent in _load_index().items():
+        idx = _load_index() if folder is None else read_index_in(folder)
+        mv = None if folder is None else _moves(folder)
+        for key, ent in idx.items():
             for r in ent.get("runs", []):
-                if r.get("tracked") and not _exists(resolve(r["path"])):
+                if r.get("tracked") and not _exists(resolve(r["path"], mv)):
                     out.append(dict(path=str(r["path"]), nd2_name=str(ent.get("nd2_name") or ""),
                                     saved=str(r.get("saved") or ""), key=str(key)))
     except Exception:                                          # noqa: BLE001
@@ -795,15 +829,18 @@ def dedupe_runs(runs: List[RunInfo]) -> List[RunInfo]:
     return out
 
 
-def indexed_runs(limit: int = 300) -> List[dict]:
+def indexed_runs(limit: int = 300, folder=None) -> List[dict]:
     """V2.4 'Compare runs': every run in this computer's index whose file still
     exists and holds tracking, newest first: [{path, nd2_name, saved, kind,
-    n_cells}]. Never raises."""
+    n_cells}]. Never raises. 4.4: `folder` = another person's profile folder - its
+    list and its remembered moves, only read (read_index_in)."""
     out = []
     try:
-        for ent in _load_index().values():
+        idx = _load_index() if folder is None else read_index_in(folder)
+        mv = None if folder is None else _moves(folder)
+        for ent in idx.values():
             for r in ent.get("runs", []):
-                rp = resolve(r["path"])                 # V3.0: moved data found again
+                rp = resolve(r["path"], mv)             # V3.0: moved data found again
                 if r.get("tracked") and _exists(rp):
                     out.append(dict(path=str(rp), nd2_name=str(ent.get("nd2_name") or ""),
                                     saved=str(r.get("saved") or ""), kind=str(r.get("kind") or ""),

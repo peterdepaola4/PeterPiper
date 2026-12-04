@@ -2063,8 +2063,14 @@ class GraphBuilder(QWidget):
         no widget; the graph may change meanwhile). kind: 'picture' (.png as shown,
         .svg / .pdf drawn by matplotlib), 'table' (.xlsx / .csv) or 'prism' (.prism
         with the graph made); '' = by the file's ending. export_image / export_table /
-        export_prism run the same work at once, so both ways write the same file."""
+        export_prism run the same work at once, so both ways write the same file.
+        path_guard (set by Compare's view mode): path -> why a file must not go there
+        ('' = fine); a refused path raises ValueError."""
         from ..safety import new_output_file
+        guard = getattr(self, "path_guard", None)
+        why = guard(path) if guard is not None else ""
+        if why:
+            raise ValueError(why)
         p = Path(path)
         ext = p.suffix.lower()
         if not kind:

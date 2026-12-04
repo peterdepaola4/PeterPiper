@@ -291,6 +291,8 @@ def add_user(name: str) -> str:
     back = next((u for u in all_users() if u.lower() == n.lower()), None)
     if back is not None:                        # a removed user, brought back
         d["hidden"] = [h for h in d.get("hidden", []) if h.lower() != back.lower()]
+        if isinstance(d.get("left"), dict):     # 4.4: ... also one who had left the lab
+            d["left"].pop(back, None)
         merged = d.get("merged") or {}          # 1.1: a merged one becomes separate again
         for k in [k for k in merged if str(k).lower() == back.lower()]:
             kept = merged.pop(k)
@@ -360,6 +362,13 @@ def rename_user(old: str, new: str) -> str:
     for k, v in list((d.get("merged") or {}).items()):
         if v == old:
             d["merged"][k] = n
+    for key in ("left", "handed"):              # 4.4: who left, whose work was handed on
+        m = d.get(key)
+        if isinstance(m, dict) and old in m:
+            m[n] = m.pop(old)
+    for v in (d.get("handed") or {}).values() if isinstance(d.get("handed"), dict) else ():
+        if isinstance(v, dict) and v.get("to") == old:
+            v["to"] = n
     _save(d)
     global _current
     if _current == old:
@@ -376,6 +385,74 @@ def remove_user(name: str) -> None:
     d["hidden"] = list(dict.fromkeys(list(d.get("hidden", [])) + [name]))
     if d.get("last") == name:
         d["last"] = None
+    _save(d)
+
+
+# ------------------------------------------- 4.4: someone left the lab (labadmin.py)
+def left_users() -> Dict[str, dict]:
+    """{name: {'when': ISO time, 'by': the Admin}} - people marked as 'left the lab'.
+    They are hidden like a removed user (same list: 'hidden'), nothing of theirs is
+    deleted, and adding the name again (or mark_back) brings them back."""
+    d = _load().get("left")
+    return {str(k): dict(v) for k, v in d.items() if isinstance(v, dict)} \
+        if isinstance(d, dict) else {}
+
+
+def has_left(name: Optional[str]) -> bool:
+    return bool(name) and name in left_users() and name not in list_users()
+
+
+def mark_left(name: str, by: Optional[str] = None) -> None:
+    """This person left the lab: off the start list (remove_user - their folder,
+    settings, runs and results stay), remembered as 'left'. Refused (ValueError)
+    for the only Admin."""
+    if name not in all_users():
+        raise ValueError(f"No user '{name}'.")
+    if is_admin(name) and not [a for a in admins() if a != name]:
+        raise ValueError(f"'{name}' is the only Admin - make someone else Admin first.")
+    remove_user(name)
+    d = _load()
+    left = d.get("left") if isinstance(d.get("left"), dict) else {}
+    left[name] = dict(when=_now(), by=str(by or ""))
+    d["left"] = left
+    _save(d)
+
+
+def mark_back(name: str) -> str:
+    """The person is back: on the start list again, no longer 'left'."""
+    if name not in all_users():
+        raise ValueError(f"No user '{name}'.")
+    if name in list_users():
+        d = _load()
+        if isinstance(d.get("left"), dict) and d["left"].pop(name, None) is not None:
+            _save(d)
+        return name
+    return add_user(name)
+
+
+def handed_over() -> Dict[str, dict]:
+    """{person: {'to': who got their list of analyses, 'when', 'by', 'runs'}}."""
+    d = _load().get("handed")
+    return {str(k): dict(v) for k, v in d.items() if isinstance(v, dict) and v.get("to")} \
+        if isinstance(d, dict) else {}
+
+
+def handed_to(name: Optional[str]) -> Optional[str]:
+    """Who this person's analyses were handed to (an Admin's hand-over), or None."""
+    if not name:
+        return None
+    low = name.lower()
+    for k, v in handed_over().items():
+        if k.lower() == low:
+            return str(v.get("to")) or None
+    return None
+
+
+def note_handed(name: str, to: str, by: Optional[str] = None, runs: int = 0) -> None:
+    d = _load()
+    h = d.get("handed") if isinstance(d.get("handed"), dict) else {}
+    h[name] = dict(to=to, when=_now(), by=str(by or ""), runs=int(runs))
+    d["handed"] = h
     _save(d)
 
 
@@ -678,7 +755,10 @@ def is_mine(path, summary_user: Optional[str] = None) -> bool:
     who = owner_of(path, summary_user)
     if who is None:
         return _current == legacy_owner()
-    return who.lower() == _current.lower()
+    if who.lower() == _current.lower():
+        return True
+    to = handed_to(who)          # 4.4: the analyses of someone who left, handed to me
+    return bool(to) and to.lower() == _current.lower()
 
 
 # --------------------------------------------- V3.0 portable profiles (copy / zip)

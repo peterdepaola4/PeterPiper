@@ -694,9 +694,24 @@ class CompareWindow(QDialog):
     openRequested = Signal(dict)
 
     def __init__(self, style: Optional[dict] = None, nd2_path: str = "", out_dir: str = "",
-                 image_shape=None, n_timepoints: Optional[int] = None, parent=None) -> None:
+                 image_shape=None, n_timepoints: Optional[int] = None, parent=None,
+                 view=None) -> None:
+        # 4.4 view mode (view: labadmin.View): an Admin, after their password, LOOKS at
+        # another person's analyses. PermissionError for anyone else - checked here,
+        # so no menu or other code path can show somebody else's analyses.
+        self.view = view
+        if view is not None:
+            from .. import labadmin
+            labadmin.check_view(view)
+            nd2_path, out_dir, image_shape, n_timepoints = "", "", None, None
+        # this window's small files (compare_window.json, compare_colours.json): in
+        # view mode the PERSON's, read once into memory - every 'remember' below then
+        # changes only that copy, for this window; nothing is written to their folder
+        self._mem_prefs: dict = json.loads(json.dumps(view.prefs)) if view is not None else {}
+        self._mem_colours: Dict[str, str] = _names_of(view.colours) if view is not None else {}
         super().__init__(parent)
-        self.setWindowTitle("Compare / average runs")
+        self.setWindowTitle("Compare / average runs" if view is None else
+                            f"Viewing {view.name}'s analyses (view only)")
         self.setWindowFlag(Qt.WindowMaximizeButtonHint, True)
         self.resize(1400, 820)
         self.setWindowState(self.windowState() | Qt.WindowMaximized)   # 1.1: opens maximized
@@ -713,19 +728,19 @@ class CompareWindow(QDialog):
         self._app_ver: Dict[str, str] = {}                 # run path -> 'PD4navV2.7' / 'PeterPiperV1.0' ...
         self._folders: Dict[str, _RunItem] = {}            # movie key -> its folder row
         self._gfolders: Dict[str, _RunItem] = {}           # group name -> its folder row
-        gn = load_prefs().get("group_names")
+        gn = self._prefs().get("group_names")
         self._group_names: List[str] = [str(g) for g in (gn if isinstance(gn, list) else [])
                                         if isinstance(g, str) and g.strip()]
         # 4.3: the experiments' order is group_names' order; a locked experiment keeps
         # its place when others are moved ('group_locks' in compare_window.json)
-        gl = load_prefs().get("group_locks")
+        gl = self._prefs().get("group_locks")
         self._locked: set = {str(g) for g in (gl if isinstance(gl, list) else [])
                              if isinstance(g, str) and g.strip()}
         # 4.2: one row per movie - every analysis of one .nd2 is a set; the row shows
         # the set's current analysis (best, or one chosen with 'Use an older analysis')
         self._set_of: Dict[str, List[str]] = {}            # run path -> its movie's analyses
         self._shown: List[str] = []                        # the analyses shown (one per movie)
-        pins = load_prefs().get("analysis_pins")
+        pins = self._prefs().get("analysis_pins")
         self._pins: Dict[str, dict] = {str(k): dict(v) for k, v in pins.items()
                                        if isinstance(v, dict)} if isinstance(pins, dict) else {}
         # 4.2: background loading (never on the UI thread)
@@ -751,8 +766,8 @@ class CompareWindow(QDialog):
         self._line_override: Dict[str, str] = {}    # run path -> cell line chosen (dropdown)
         self._dups: Dict[str, List[Tuple[str, str]]] = {}   # run path -> [(twin, reason)]
         self._index_fp: Optional[Dict[str, Tuple[str, int]]] = None
-        self._remembered = load_remembered()
-        prefs = load_prefs()
+        self._remembered = self._load_remembered()
+        prefs = self._prefs()
         cl = prefs.get("cell_lines")
         self._saved_lines: Dict[str, str] = {str(k): str(v) for k, v in cl.items()} \
             if isinstance(cl, dict) else {}
@@ -795,6 +810,9 @@ class CompareWindow(QDialog):
         lay = QVBoxLayout(self)
         lay.setContentsMargins(10, 6, 10, 8)
         lay.setSpacing(4)
+        if self.view is not None:                 # 4.4: the banner that cannot be missed
+            self.lbl_view = self._build_view_banner()
+            lay.addWidget(self.lbl_view)
         self.lbl_dup = QLabel("")
         self.lbl_dup.setWordWrap(True)
         self.lbl_dup.setStyleSheet("QLabel { color: #FFFFFF; background: #B00020; "
@@ -904,6 +922,16 @@ class CompareWindow(QDialog):
             "untick all, open or close every experiment, and every file PeterPiper saved.",
             title="More")
         self._fill_more_menu(self.menu_more)
+        if self.view is not None:                 # 4.4: looking only
+            who = self.view.name
+            self.lbl_title.setText(f"{who}'s experiments")
+            self.lbl_help.setText(f"Tick movies to plot them. The experiments, names and "
+                                  f"colours are {who}'s - shown as they are, not changed.")
+            self.btn_new.setEnabled(False)
+            tip(self.btn_new, self._view_tip("a new experiment"), title="View only")
+            self.tree.setDragEnabled(False)
+            self.tree.setAcceptDrops(False)
+            self.tree.setDragDropMode(QAbstractItemView.NoDragDrop)
         head = W.row(self.lbl_title)
         head.layout().addStretch(1)
         head.layout().addWidget(self.btn_new)
@@ -1281,6 +1309,11 @@ class CompareWindow(QDialog):
         self._apply_timer.setSingleShot(True)
         self._apply_timer.setInterval(30)
         self._apply_timer.timeout.connect(self._apply_loaded)
+        if self.view is not None:         # 4.4: the graph panel's own exports too
+            self.builder.path_guard = lambda p: self.view_folder_problem(Path(str(p)).parent)
+            self.btn_close.setToolTip(
+                f"Close this view (the same as its X). Nothing of {self.view.name}'s was "
+                "changed; the ticks you made here are not kept.")
         self._restore_table_layout()
         self._fill_default_list(nd2_path, out_dir, image_shape, n_timepoints)
         self._missing_note()
@@ -1304,6 +1337,89 @@ class CompareWindow(QDialog):
         self._apply_split(self.page())
         self.refresh()
         self.open_ms = (time.perf_counter() - self._t_open) * 1000.0   # 4.2: measured
+
+    # ------------------------------------- 4.4: view mode (an Admin looks, view only)
+    def _prefs(self) -> dict:
+        """This window's remembered choices: the user's file, or - view mode - the
+        copy in memory of the viewed person's."""
+        if self.view is not None:
+            return json.loads(json.dumps(self._mem_prefs))
+        return load_prefs()
+
+    def _update_prefs(self, **parts) -> None:
+        if self.view is not None:
+            self._mem_prefs.update(json.loads(json.dumps(parts, default=str)))
+            return
+        update_prefs(**parts)
+
+    def _load_remembered(self) -> Dict[str, str]:
+        return dict(self._mem_colours) if self.view is not None else load_remembered()
+
+    def _remember(self, name: str, colour: str) -> None:
+        if self.view is not None:
+            self._mem_colours[str(name).strip().lower()] = colour
+            return
+        remember(name, colour)
+
+    def _forget(self, name: str) -> None:
+        if self.view is not None:
+            self._mem_colours.pop(str(name).strip().lower(), None)
+            return
+        forget(name)
+
+    def view_only(self, what: str = "", quiet: bool = False) -> bool:
+        """True in view mode - the caller then changes nothing. what: the thing that
+        stays as it is ('experiments', 'names' ...), said in the line at the bottom."""
+        if self.view is None:
+            return False
+        if not quiet and hasattr(self, "lbl_status"):
+            self.say(f"View only: {html.escape(self.view.name)}'s "
+                     f"{html.escape(what or 'analyses')} stay as they are.", "warn")
+        return True
+
+    def _view_tip(self, what: str) -> str:
+        return (f"Not in view mode: {what} would change {self.view.name}'s work. You are "
+                f"only looking.")
+
+    def view_folder_problem(self, folder) -> str:
+        """View mode: '' when files may be saved into `folder`, else why not - a
+        folder of the viewed person (their profile, their results) is never written."""
+        if self.view is None or not folder:
+            return ""
+        from .. import labadmin
+        f = str(folder)
+        mine = [results_folder(p) for p in list(self._cells)
+                + [q for qs in self._copies.values() for q in qs]]
+        if labadmin.belongs_to(self.view.name, f) or \
+                any(labadmin._inside(f, r) for r in mine):         # noqa: SLF001
+            return (f"That folder is {self.view.name}'s - nothing of theirs is changed. "
+                    f"Choose a folder of your own.")
+        return ""
+
+    def _build_view_banner(self) -> QLabel:
+        from . import theme as TH
+        t = TH.current()
+        v = self.view
+        gone = {"left": " (left the lab)", "removed": " (not on the start list)"}.get(
+            v.state, "")
+        lab = QLabel(f"Viewing <b>{html.escape(v.name)}</b>'s analyses{gone} - "
+                     "<b>view only</b>. Nothing of theirs is changed. What you save goes to "
+                     "your own folder.")
+        lab.setTextFormat(Qt.RichText)
+        lab.setWordWrap(True)
+        lab.setObjectName("viewBanner")
+        lab.setStyleSheet(f"QLabel#viewBanner {{ background: {t.accent}; color: "
+                          f"{t.accent_text}; padding: 7px 12px; border-radius: 4px; "
+                          f"font-weight: 600; }}")
+        from .. import labadmin
+        tip(lab, f"You ({html.escape(v.admin)}) are looking at {html.escape(v.name)}'s list "
+                 "of analyses as an Admin. You can tick movies, make graphs, star them and "
+                 "save graphs, tables and Prism files - they go to<br>"
+                 f"{html.escape(plain_path(labadmin.view_save_folder(v.name)))}<br>"
+                 f"Their experiments, names and colours are shown as {html.escape(v.name)} "
+                 "set them and cannot be changed here; nothing is written into their "
+                 "profile or next to their files.", title="View only")
+        return lab
 
     # ------------------------------------------------------ list layout
     def _restore_table_layout(self) -> None:
@@ -1366,7 +1482,7 @@ class CompareWindow(QDialog):
         if self.isVisible():
             self._table_prefs["splits11"] = [list(self.hsplit.sizes()),
                                              list(self.vsplit.sizes())]
-        update_prefs(table=self._table_prefs)
+        self._update_prefs(table=self._table_prefs)
 
     def _apply_split(self, page: str) -> None:
         """4.2: the left side's width on this page - as the user left it there; else
@@ -1439,26 +1555,26 @@ class CompareWindow(QDialog):
                 self._saved_groups[k] = g
             else:
                 self._saved_groups.pop(k, None)
-        d = load_prefs().get("groups")
+        d = self._prefs().get("groups")
         d = dict(d) if isinstance(d, dict) else {}
         for k in self._group_keys(path):
             if g:
                 d[k] = g
             else:
                 d.pop(k, None)
-        update_prefs(groups=d)
+        self._update_prefs(groups=d)
 
     def _remember_label(self, path: str) -> None:
         k = f"path:{self._norm(path)}"
         lab = self._labels.get(path, "")
-        d = load_prefs().get("labels")
+        d = self._prefs().get("labels")
         d = dict(d) if isinstance(d, dict) else {}
         if lab and lab != Path(self._nd2.get(path, path)).stem:
             d[k] = lab
         else:
             d.pop(k, None)
         self._saved_labels = d
-        update_prefs(labels=d)
+        self._update_prefs(labels=d)
 
     def _save_view_prefs(self) -> None:
         """Ticked runs, what is shown and the kinetics choices -> compare_window.json."""
@@ -1471,7 +1587,7 @@ class CompareWindow(QDialog):
             spec=(self.spec().to_dict() if self.spec() else None),
             kinetics=[k for k, cb in self.chk_kin.items() if cb.isChecked()],
             same_window=self.chk_window.isChecked(), error=self.style.error, kin_v40=True)
-        update_prefs(view=self._view_prefs)
+        self._update_prefs(view=self._view_prefs)
 
     def _restore_view(self) -> None:
         """Tick the runs ticked last time and show what was shown."""
@@ -1577,7 +1693,9 @@ class CompareWindow(QDialog):
             # files you saved (export ROI files, Save ROIs now) first: an autosaved
             # session with the same contents then joins that file's row (one analysis
             # = one row)
-            idx = history.indexed_runs()
+            # 4.4 view mode: the viewed person's list, only read (never the Admin's)
+            idx = history.indexed_runs() if self.view is None else \
+                history.indexed_runs(folder=self.view.folder)
             paths += [r["path"] for r in idx if r.get("kind") != "session"]
             paths += [r["path"] for r in idx if r.get("kind") == "session"]
             for i, p in enumerate(paths):           # each file read once (remembered)
@@ -1585,7 +1703,9 @@ class CompareWindow(QDialog):
                          detail=W.count_detail(i + 1, len(paths), "run", p))
                 read_summary(p)
             return paths
-        paths = W.run_with_progress(self.parent(), "Reading your saved runs", read_all)
+        paths = W.run_with_progress(
+            self.parent(), "Reading your saved runs" if self.view is None else
+            f"Reading {self.view.name}'s saved analyses", read_all)
         self._defer_tree = True               # 4.2: the list is made once, at the end
         try:
             for p in paths:
@@ -1667,7 +1787,9 @@ class CompareWindow(QDialog):
         if self._index_fp is None:
             self._index_fp = {}
             try:
-                for key, ent in history._load_index().items():     # noqa: SLF001 (read only)
+                idx = history._load_index() if self.view is None else \
+                    history.read_index_in(self.view.folder)        # noqa: SLF001 (read only)
+                for key, ent in idx.items():
                     for r in ent.get("runs", []):
                         self._index_fp[self._norm(r["path"])] = (str(key),
                                                                   int(ent.get("size") or 0))
@@ -1707,7 +1829,9 @@ class CompareWindow(QDialog):
         lab = self._saved_labels.get(f"path:{self._norm(path)}")
         from .. import users                       # V2.9: another user's run, opened on
         who = users.owner_of(path, s.get("user"))  # purpose, says whose it is
-        theirs = f" ({who}'s)" if who and users.current() and             who.lower() != users.current().lower() else ""
+        # (4.4 view mode: 'me' is the person whose list this is - the names are theirs)
+        me = self.view.name if self.view is not None else users.current()
+        theirs = f" ({who}'s)" if who and me and who.lower() != me.lower() else ""
         self._labels.setdefault(path, (str(lab) if lab else Path(nd2).stem) + theirs)
         g = next((self._saved_groups[k] for k in self._group_keys(path)
                   if self._saved_groups.get(k)), "")
@@ -1808,6 +1932,9 @@ class CompareWindow(QDialog):
         cb.textActivated.connect(lambda t, p=path: self._line_chosen(p, t, True))
         cb.lineEdit().editingFinished.connect(
             lambda p=path, w=cb: self._line_chosen(p, w.currentText(), False))
+        if self.view is not None:                 # 4.4: shown, not changed
+            cb.setEnabled(False)
+            cb.setToolTip(self._view_tip("another cell line"))
         self._combos[path] = cb
         self.tree.setItemWidget(self._items[path], COL_LINE, cb)
 
@@ -1895,6 +2022,8 @@ class CompareWindow(QDialog):
         return tip_html("<br>".join(lines), title=self._labels.get(path, Path(path).stem))
 
     def _add_clicked(self) -> None:
+        if self.view_only("list of analyses"):
+            return
         paths = self._paths
         folder = self.out_dir or (str(Path(paths[-1]).parent) if paths else "")
         paths, _f = QFileDialog.getOpenFileNames(self, "Add run file", folder,
@@ -1922,6 +2051,8 @@ class CompareWindow(QDialog):
     def _my_data_is_in(self) -> None:
         """V3.0 portable profiles: runs in your list whose files are elsewhere on this
         computer are found again under a folder you point to (history.relocate_runs)."""
+        if self.view_only("list of analyses"):
+            return
         n_missing = len(history.missing_runs())
         if not n_missing:
             QMessageBox.information(self, "My data is in...", "Every run in your list is where "
@@ -1948,17 +2079,22 @@ class CompareWindow(QDialog):
     def _missing_note(self) -> None:
         """V3.0: how many of your runs are not on this computer (a profile from
         another computer) - with what to do."""
-        miss = history.missing_runs()
+        miss = history.missing_runs() if self.view is None else \
+            history.missing_runs(folder=self.view.folder)       # 4.4: theirs, only read
         # 4.2: counted in movies (every analysis of one movie is one)
         n = len({(r.get("key") or r.get("path") or "") for r in miss})
         if hasattr(self, "lbl_missing"):
             self.lbl_missing.setText(
-                (f"{n} movie{' is' if n == 1 else 's are'} not on this computer - "
-                 f"<a href='find'>Find them…</a>") if n else "")
+                (f"{n} movie{' is' if n == 1 else 's are'} not on this computer"
+                 + (" - <a href='find'>Find them…</a>" if self.view is None else
+                    f" (only {html.escape(self.view.name)} can find them again)."))
+                if n else "")
             self.lbl_missing.setVisible(bool(n))
 
     def _find_in_folder(self) -> None:
         """V3.0: your runs anywhere under a folder (other computers, shared drives)."""
+        if self.view_only("list of analyses"):
+            return
         start = self.out_dir or (str(Path(self._paths[-1]).parent) if self._paths else "")
         folder = QFileDialog.getExistingDirectory(self, "Find my runs in a folder", start)
         if not folder:
@@ -1992,6 +2128,8 @@ class CompareWindow(QDialog):
     def _remove_clicked(self) -> None:
         """Take the selected movies off the list (4.2: every analysis of each; the
         files are not touched - they come back next time from your list of runs)."""
+        if self.view_only("list of analyses"):
+            return
         todo = []
         for p in self._selected_paths():
             todo += self._set_of.get(p, [p])
@@ -2047,8 +2185,8 @@ class CompareWindow(QDialog):
     def _save_group_names(self) -> None:
         self._group_names = self._all_groups()
         self._locked &= set(self._group_names)
-        update_prefs(group_names=self._group_names,
-                     group_locks=[g for g in self._group_names if g in self._locked])
+        self._update_prefs(group_names=self._group_names,
+                           group_locks=[g for g in self._group_names if g in self._locked])
 
     # ............................................ 4.3: order and lock of experiments
     def group_order(self) -> List[str]:
@@ -2063,7 +2201,7 @@ class CompareWindow(QDialog):
         """Lock / unlock experiment g's place in the list (remembered). Locked: it
         cannot be dragged or moved, and moving others never moves it. Renaming it
         and moving movies in / out still work."""
-        if not g or g not in self._all_groups():
+        if not g or g not in self._all_groups() or self.view_only("experiments"):
             return
         if on:
             self._locked.add(g)
@@ -2108,7 +2246,7 @@ class CompareWindow(QDialog):
         the side it moves towards) and the other unlocked ones close up around the
         locked ones. False: g is locked, unknown, or already there."""
         order = self._all_groups()
-        if g not in order or g in self._locked:
+        if g not in order or g in self._locked or self.view_only("experiments"):
             return False
         cur = order.index(g)
         to = max(0, min(len(order) - 1, int(to)))
@@ -2166,6 +2304,8 @@ class CompareWindow(QDialog):
 
     def _new_group(self) -> Optional[str]:
         """4.2 'New experiment': an empty experiment - drag movies into it."""
+        if self.view_only("experiments"):
+            return None
         name, ok = QInputDialog.getText(self, "New experiment", "Name of the experiment (e.g. "
                                         "the day or run - '30 Nov run 1'):")
         name = name.strip() if ok else ""
@@ -2181,6 +2321,8 @@ class CompareWindow(QDialog):
         return name
 
     def _rename_group(self) -> None:
+        if self.view_only("experiments"):
+            return
         g = self._panel_group()
         if not g:
             QMessageBox.information(self, "Rename experiment", "Click an experiment first.")
@@ -2196,7 +2338,7 @@ class CompareWindow(QDialog):
         name already used: the two experiments become one. 4.3: it keeps its place
         in the list (and its lock)."""
         new = new.strip()
-        if not old or not new or new == old:
+        if not old or not new or new == old or self.view_only("experiments"):
             return
         order = self._all_groups()               # 4.3: the full order, not only the
         if new in order:                         # names saved so far
@@ -2221,6 +2363,8 @@ class CompareWindow(QDialog):
 
     def _delete_group(self) -> None:
         """4.2: delete an EMPTY experiment (its movies are moved out first)."""
+        if self.view_only("experiments"):
+            return
         g = self._panel_group()
         if not g:
             QMessageBox.information(self, "Delete experiment", "Click an experiment first.")
@@ -2229,6 +2373,8 @@ class CompareWindow(QDialog):
 
     def delete_group(self, g: str) -> bool:
         """Delete experiment g if it holds no movie; False (and a note) if it does."""
+        if self.view_only("experiments"):
+            return False
         if self.group_members(g):
             QMessageBox.information(self, "Delete experiment",
                                     f"'{g}' still holds movies - drag them into another "
@@ -2252,6 +2398,8 @@ class CompareWindow(QDialog):
     def put_selected_in(self, group: str) -> None:
         """The selected movies go into this experiment ('' = none) - with every
         analysis of each (4.2: sorting them changes nothing that is plotted)."""
+        if self.view_only("experiments"):
+            return
         paths = self._selected_paths()
         if not paths:
             from .. import platforms as PF
@@ -2268,6 +2416,8 @@ class CompareWindow(QDialog):
         self.refresh()
 
     def _ungroup_selected(self) -> None:
+        if self.view_only("experiments"):
+            return
         allp = []
         for q in self._selected_paths():
             allp += self._set_of.get(q, [q])
@@ -2282,6 +2432,8 @@ class CompareWindow(QDialog):
             self._rename_group()
 
     def _group_colour_dialog(self, g: str) -> None:
+        if self.view_only("colours"):
+            return
         cur = self._current_colour_map().get(g, "#000000") if self.mode() != "runs" else \
             self._group_colours.get(g, "#000000")
         c = QColorDialog.getColor(QColor(cur), self, f"Colour of experiment {g}")
@@ -2343,6 +2495,8 @@ class CompareWindow(QDialog):
     def set_groups(self, by_path: Dict[str, str], ask: bool = True) -> None:
         """Put these runs (by path) into these experiments ('' = none); the list
         follows."""
+        if self.view_only("experiments", quiet=True):       # 4.4: theirs, as they are
+            return
         was, self._busy = self._busy, True
         try:
             for p, name in by_path.items():
@@ -2365,10 +2519,12 @@ class CompareWindow(QDialog):
     def _cell_clicked(self, item, col: int) -> None:
         """4.3: a click on an experiment's lock locks / unlocks its place."""
         g = item.data(0, GROUP_ROLE)
-        if g and col == COL_CELLS:
+        if g and col == COL_CELLS and self.view is None:
             self.set_locked(str(g), not self.is_locked(str(g)))
 
     def _cell_double(self, item, col: int) -> None:
+        if self.view_only("names, colours and analyses"):   # 4.4: no rename / colour / open
+            return
         if item.data(0, GROUP_ROLE) is not None:
             if item.data(0, GROUP_ROLE):
                 self.tree.setCurrentItem(item)
@@ -2415,6 +2571,8 @@ class CompareWindow(QDialog):
         return tip
 
     def _rename_current(self) -> None:
+        if self.view_only("names"):
+            return
         it = self.tree.currentItem()
         if it is not None and it.data(0, GROUP_ROLE):      # 4.2: an experiment
             self._rename_group()
@@ -2514,7 +2672,10 @@ class CompareWindow(QDialog):
     def open_in_analysis(self, path: Optional[str] = None) -> bool:
         """1.1: close this window and open the run's movie in the analysis window
         with this run loaded: sets open_request = {"nd2", "run"}, emits
-        openRequested(dict), accept(). False: no run, or no movie found."""
+        openRequested(dict), accept(). False: no run, or no movie found. 4.4: never
+        in view mode (working on it would save next to the person's files)."""
+        if self.view_only("analyses"):
+            return False
         p = self._pick_run(path, "Open in analysis")
         if p is None:
             return False
@@ -2604,6 +2765,19 @@ class CompareWindow(QDialog):
         m.addAction("Every saved file...", self._saved_files).setToolTip(
             "Every file PeterPiper saved (exports, comparisons, batch runs), newest first - "
             "click to open it or its folder.")
+        self._view_lock_menu(m, ("Untick all", "Open all", "Close all", "Every saved file"))
+
+    def _view_lock_menu(self, m: QMenu, keep: Sequence[str]) -> None:
+        """4.4 view mode: every entry of this menu that would change the person's
+        work is greyed, with a hover that says why; `keep`: the ones that only look
+        (by the start of their text)."""
+        if self.view is None:
+            return
+        for a in m.actions():
+            if a.isSeparator() or a.text().startswith(tuple(keep)):
+                continue
+            a.setEnabled(False)
+            a.setToolTip(self._view_tip(f"'{a.text().rstrip('.')}'"))
 
     def _fill_put_menu(self, m: QMenu) -> None:
         """'Move to experiment ▸': every experiment, 'Not in an experiment', a new one."""
@@ -2707,6 +2881,7 @@ class CompareWindow(QDialog):
         else:
             m.addAction("New experiment...", self._new_group)
             m.addAction("Untick all", lambda: self.set_checked([], wait=False))
+        self._view_lock_menu(m, ("Use an older analysis", "Show in folder", "Untick all"))
         return m
 
     def _tree_menu(self, pos) -> None:
@@ -2714,6 +2889,8 @@ class CompareWindow(QDialog):
         self.context_menu(self.tree.itemAt(pos)).exec(self.tree.viewport().mapToGlobal(pos))
 
     def _run_colour_dialog(self, p: str) -> None:
+        if self.view_only("colours"):
+            return
         key = self._group_of(p) if self.mode() != "runs" else None
         cur = self._current_colour_map().get(key or p, "#000000")
         c = QColorDialog.getColor(QColor(cur), self,
@@ -2770,19 +2947,25 @@ class CompareWindow(QDialog):
 
     def set_colour(self, p: str, colour: str) -> None:
         """This run's colour (remembered for its name)."""
+        if self.view_only("colours", quiet=True):
+            return
         self._colours[p] = colour
-        remember(self._labels.get(p, ""), colour)
-        self._remembered = load_remembered()
+        self._remember(self._labels.get(p, ""), colour)
+        self._remembered = self._load_remembered()
         self.refresh()
 
     def set_group_colour(self, group: str, colour: str) -> None:
         """This group's colour (remembered for its name)."""
+        if self.view_only("colours", quiet=True):
+            return
         self._group_colours[group] = colour
-        remember(group, colour)
-        self._remembered = load_remembered()
+        self._remember(group, colour)
+        self._remembered = self._load_remembered()
         self.refresh()
 
     def set_label(self, p: str, text: str) -> None:
+        if self.view_only("names", quiet=True):
+            return
         self._cells[p][COL_LABEL].setText(text)
 
     def _item_changed(self, item, col: int) -> None:
@@ -2799,7 +2982,13 @@ class CompareWindow(QDialog):
         p = str(item.data(0, PATH_ROLE) or "")
         if p not in self._cells:
             return
-        if col == COL_LABEL:
+        if col == COL_LABEL and self.view is not None:      # 4.4: the name is theirs
+            was, self._busy = self._busy, True
+            try:
+                item.setText(COL_LABEL, self._labels.get(p, item.text(COL_LABEL)))
+            finally:
+                self._busy = was
+        elif col == COL_LABEL:
             self._labels[p] = item.text(COL_LABEL).strip() or Path(self._nd2.get(p, p)).stem
             if p in self._runs:
                 self._runs[p].label = self._labels[p]
@@ -3068,8 +3257,8 @@ class CompareWindow(QDialog):
             self._pins[self._pin_key(path)] = dict(
                 newest=max((self._saved_at.get(q, "") for q in ps), default=""),
                 remember=bool(remember))
-        update_prefs(analysis_pins={k: v for k, v in self._pins.items()
-                                    if v.get("remember", True)})
+        self._update_prefs(analysis_pins={k: v for k, v in self._pins.items()
+                                          if v.get("remember", True)})
         if cur == path:
             return
         was_on = self._is_on(cur)
@@ -3210,7 +3399,7 @@ class CompareWindow(QDialog):
         """This run's cell line (as if chosen in the dropdown): wins over the
         name match, re-colours the run, remembered for its .nd2. 4.2: a property of
         the MOVIE - every analysis of it gets it."""
-        if path not in self._cells:
+        if path not in self._cells or self.view_only("cell lines", quiet=True):
             return
         for q in self._set_of.get(path, [path]):
             if q in self._cells:
@@ -3218,16 +3407,16 @@ class CompareWindow(QDialog):
                 self._saved_lines[self.run_key(q)] = name
         self._line_override[path] = name
         self._saved_lines[self.run_key(path)] = name
-        update_prefs(cell_lines=self._merged_lines())
+        self._update_prefs(cell_lines=self._merged_lines())
         self._colours.pop(path, None)                       # re-colour from the new family
-        forget(self._labels.get(path, ""))
-        self._remembered = load_remembered()
+        self._forget(self._labels.get(path, ""))
+        self._remembered = self._load_remembered()
         self._show_line(path)
         self._ask_unknown()
         self.refresh()
 
     def _merged_lines(self) -> Dict[str, str]:
-        cl = load_prefs().get("cell_lines")
+        cl = self._prefs().get("cell_lines")
         d = dict(cl) if isinstance(cl, dict) else {}
         d.update(self._saved_lines)
         return d
@@ -3499,8 +3688,8 @@ class CompareWindow(QDialog):
                                                  len(C.PLOT_PALETTE)]),
                                       self, f"Colour for '{label}' ({what})")
             if c.isValid():
-                remember(label, c.name().upper())
-                self._remembered = load_remembered()
+                self._remember(label, c.name().upper())
+                self._remembered = self._load_remembered()
 
     def chosen_colours(self) -> List[str]:
         cmap = self._current_colour_map()
@@ -4137,7 +4326,7 @@ class CompareWindow(QDialog):
         else:
             self.refresh()
         if not self._restoring:
-            update_prefs(page=self.page())
+            self._update_prefs(page=self.page())
 
     def builder_runs(self) -> list:
         """The ticked runs as graphbuilder.RunData (cached by path; names, conditions
@@ -4202,7 +4391,7 @@ class CompareWindow(QDialog):
 
     def _restore_builder(self) -> None:
         from .. import graphbuilder as GB
-        prefs = load_prefs()
+        prefs = self._prefs()
         try:                                       # 4.2: an odd remembered graph: the default
             sp = GB.GraphSpec.from_dict(prefs.get("builder_spec"))
             if sp is not None:
@@ -4210,7 +4399,7 @@ class CompareWindow(QDialog):
         except Exception:                                          # noqa: BLE001
             pass
         self.builder.spec_changed.connect(
-            lambda s: update_prefs(builder_spec=s.to_dict()) if not self._restoring else None)
+            lambda s: self._update_prefs(builder_spec=s.to_dict()) if not self._restoring else None)
         self._restoring = True
         try:
             self.tabs.setCurrentIndex(1 if prefs.get("page") == "average" else 0)
@@ -4300,6 +4489,9 @@ class CompareWindow(QDialog):
 
     # --------------------------------------------------------------- save
     def _default_folder(self) -> str:
+        if self.view is not None:        # 4.4: the Admin's OWN folder, never the person's
+            from .. import labadmin
+            return str(labadmin.view_save_folder(self.view.name))
         if self.out_dir:
             return str(Path(self.out_dir) / "Comparisons")
         runs = self.chosen()
@@ -4557,6 +4749,10 @@ class CompareWindow(QDialog):
         default: the ticked kinetics graphs)."""
         formats = list(formats) if formats is not None else \
             [k for k, cb in self.chk_fmt.items() if cb.isChecked()]
+        why = self.view_folder_problem(folder)       # 4.4: never into the person's folders
+        if why:
+            self.say(html.escape(why), "warn")
+            return []
         pl = self.pair_lines()
         lines, colours, comp, q, _w = self.current()
         if not lines or (pl is not None and not pl[0]):
@@ -4588,7 +4784,11 @@ class CompareWindow(QDialog):
         write(progress) -> the files written touches no widget, so it may run in a
         background job while the window is used and the graph changed. save_to and
         save_in_background both run it - the same functions with the same arguments,
-        so both write the same files. None: nothing is plotted."""
+        so both write the same files. None: nothing is plotted. 4.4 view mode: a
+        folder of the viewed person is refused (ValueError) - every save passes here."""
+        why = self.view_folder_problem(folder)
+        if why:
+            raise ValueError(why)
         formats = list(formats)
         if got is None:
             pl = self.pair_lines()
@@ -4661,6 +4861,10 @@ class CompareWindow(QDialog):
         on_done(task) hears of the end. Returns the task (None: nothing to save)."""
         formats = list(formats) if formats is not None else \
             [k for k, cb in self.chk_fmt.items() if cb.isChecked()]
+        why = self.view_folder_problem(folder)       # 4.4: never into the person's folders
+        if why:
+            self.say(html.escape(why), "warn")
+            return None
         try:
             job = self._save_job(folder, name, formats, kinetics)
         except (OSError, ValueError) as e:
@@ -4878,9 +5082,15 @@ class CompareWindow(QDialog):
             return None
         on_builder = self.page() == "graphs"
         movies = self._star_movies()
-        star = ST.new_star("builder" if on_builder else "averages", self.star_title(),
+        title = self.star_title()
+        # 4.4 view mode: the star is the ADMIN's own (stars.py writes into the profile
+        # of the user in use), named after the person whose movies it shows
+        star = ST.new_star("builder" if on_builder else "averages", title,
                            self.star_view(), movies,
+                           name=(f"{self.view.name}: {title}" if self.view is not None else ""),
                            group_colours=self._star_group_colours(movies))
+        if self.view is not None:
+            star["of"] = self.view.name
         kept, new, problem = ST.add(star, self._star_picture(
             self.builder.plot if on_builder else self.plot))
         if kept is None:
@@ -4922,7 +5132,8 @@ class CompareWindow(QDialog):
         for m in movies:
             p = str(m.get("path") or "")
             row = self._row_of(p) if p else None
-            if row is None and p and exists(p):
+            if row is None and p and exists(p) and self.view is None:   # (4.4: a view
+                # shows the person's list only - nothing is added to it)
                 try:
                     if self.add_run_file(p, quiet=True, check=False):
                         row = self._row_of(p)
@@ -4947,8 +5158,10 @@ class CompareWindow(QDialog):
                     other_analysis=newer, shown=0, note="")
         self.last_star_info = info
         if not rows:
-            self.say((f"None of the {n} movies of this star are on this computer"
-                      if n != 1 else "The movie of this star is not on this computer") +
+            where = "on this computer" if self.view is None else \
+                f"in {html.escape(self.view.name)}'s list"
+            self.say((f"None of the {n} movies of this star are {where}"
+                      if n != 1 else f"The movie of this star is not {where}") +
                      " - nothing was changed.", "warn")
             return info
         for m, row in rows:                     # names, experiments, cell lines: as starred
@@ -5130,6 +5343,10 @@ class CompareWindow(QDialog):
             fmt = Path(path).suffix.lower().lstrip(".")
         else:
             folder, fmt = self._starred_folder(), "prism"
+        why = self.view_folder_problem(folder)       # 4.4: never into the person's folders
+        if why:
+            self.say(html.escape(why), "warn")
+            return None
         if star.get("page") == "builder":
             from .. import graphbuilder as GB
             b = self.builder

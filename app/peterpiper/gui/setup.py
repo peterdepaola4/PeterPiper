@@ -529,10 +529,43 @@ class SetupDialog(QDialog):
         lay.addSpacing(10)
         self._smart = None
         self._refresh_smart()
-        if who:                                    # V2.9: whose data this is
-            lbl_who = QLabel(f"User: <b>{who}</b>")
-            lbl_who.setToolTip("Only your runs and settings are used.")
-            lay.addWidget(lbl_who)
+        self.btn_admin = None                      # 4.4: only an Admin has it
+        self.lbl_who = None
+        self.lbl_admins = None
+        if who:                                  # V2.9: whose data this is
+            from .. import labadmin, users
+            admin = labadmin.is_admin_now()
+            lbl_who = QLabel(f"User: <b>{who}</b>" + (f" ({users.role_label(who)})"
+                                                      if admin else ""))
+            note = labadmin.view_note_for(who)     # 4.4: said, not hidden
+            lbl_who.setToolTip("Only your runs and settings are used."
+                               + (f"\n{note} (view only: nothing of yours is changed)."
+                                  if note else ""))
+            self.lbl_who = lbl_who
+            self.lbl_admins = None
+            if note:                               # a small muted line under the name
+                col = QWidget()
+                cl = QVBoxLayout(col)
+                cl.setContentsMargins(0, 0, 0, 0)
+                cl.setSpacing(1)
+                cl.addStretch(1)
+                cl.addWidget(lbl_who, 0, Qt.AlignRight)
+                self.lbl_admins = QLabel(f"<small>{note}</small>")
+                self.lbl_admins.setProperty("muted", True)
+                self.lbl_admins.setToolTip(labadmin.VIEW_NOTE_TIP)
+                cl.addWidget(self.lbl_admins, 0, Qt.AlignRight)
+                cl.addStretch(1)
+                lay.addWidget(col)
+            else:
+                lay.addWidget(lbl_who)
+            if admin:
+                self.btn_admin = W.button(
+                    "Lab (Admin)", self._lab_admin,
+                    "For the lab's Admin, after your password: look at someone's analyses "
+                    "(view only), mark someone as left, the lab overview, share your "
+                    "settings with everyone, back up the lab, lab settings.")
+                self.btn_admin.setAutoDefault(False)
+                lay.addWidget(self.btn_admin)
             self.btn_switch = W.button("Switch user", self._switch_user,
                                        "Back to 'Who is using PeterPiper?'.")
             self.btn_switch.setAutoDefault(False)
@@ -1071,6 +1104,12 @@ class SetupDialog(QDialog):
     def _switch_user(self) -> None:
         self.switch_user = True
         self.reject()
+
+    def _lab_admin(self) -> None:
+        """4.4: the Admin's tools (gui/admindlg.py) - behind the Admin's password."""
+        from .admindlg import open_admin
+        open_admin(self, dict(getattr(self.settings, "graph_style", None) or {}))
+        self._fill_recent()                        # a hand-over may have added analyses
 
     # ----------------------------------------------------------- choosing
     def _pick_files(self) -> None:

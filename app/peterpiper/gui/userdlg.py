@@ -198,6 +198,11 @@ class UserDialog(QDialog):
         lay.addWidget(self.row_first)
         self.lbl_note = W.wrapped_label("", muted=True)
         lay.addWidget(self.lbl_note)
+        # 4.4: said, not hidden - shown for the picked name when the lab has another Admin
+        self.lbl_admins = QLabel("")
+        self.lbl_admins.setProperty("muted", True)
+        self.lbl_admins.setVisible(False)
+        lay.addWidget(self.lbl_admins)
 
         # ---- Profile & lab: compact, one place
         box = QGroupBox("Profile && lab")
@@ -375,6 +380,14 @@ class UserDialog(QDialog):
         u = self._picked()
         has = u is not None
         _set_target(u)
+        try:                                       # 4.4: 'Admins ... can view your analyses'
+            from .. import labadmin
+            note = labadmin.view_note_for(u)
+            self.lbl_admins.setText(note + "." if note else "")
+            self.lbl_admins.setToolTip(labadmin.VIEW_NOTE_TIP if note else "")
+            self.lbl_admins.setVisible(bool(note))
+        except Exception:                                          # noqa: BLE001
+            self.lbl_admins.setVisible(False)
         self.btn_go.setEnabled(has)
         self.act_rename.setEnabled(has)
         self.act_remove.setEnabled(has)

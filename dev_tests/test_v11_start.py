@@ -251,7 +251,8 @@ def part_a():
        and "automatic" in acts["batch"].lower(), str(acts))
     ok("A Saved files and the theme list are there; the theme list = available_names()",
        d.btn_saved.isVisible() and
-       [d.cmb_theme.itemData(i) for i in range(d.cmb_theme.count())] == TH.available_names())
+       [d.cmb_theme.itemData(i) for i in range(d.cmb_theme.count())
+        if d.cmb_theme.itemData(i)] == TH.available_names())     # 4.4: not the locked ones
     real = TH.available_names
     TH.available_names = lambda: list(real()) + ["sunset"]
     try:

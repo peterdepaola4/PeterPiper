@@ -515,6 +515,47 @@ def label(name: str) -> str:
     return LABELS.get(name) or name.replace("_", " ").title()
 
 
+LOCK = "🔒"
+
+
+def locked_names() -> list:
+    """4.4: the themes this user cannot choose yet. The theme lists show them with a
+    lock, greyed - and say nothing more (no hint, no hover)."""
+    have = set(available_names())
+    return [n for n in THEMES if n not in have]
+
+
+def locked_label(name: str) -> str:
+    return f"{LOCK} {label(name)}"
+
+
+def swatch(name: str, size: int = 14):
+    """A small colour dot for a theme list (QIcon): the theme's accent on its
+    background. Looks the same on a greyed (locked) row."""
+    from PySide6.QtCore import QRectF, Qt
+    from PySide6.QtGui import QIcon, QPainter, QPen, QPixmap
+    t = THEMES.get(name, THEMES[DEFAULT])
+    k = 3                                                # drawn bigger, then smooth
+    pm = QPixmap(size * k, size * k)
+    pm.fill(Qt.transparent)
+    p = QPainter(pm)
+    p.setRenderHint(QPainter.Antialiasing, True)
+    p.setPen(QPen(QColor(t.border), 1.2 * k))
+    p.setBrush(QColor(t.bg))
+    p.drawRoundedRect(QRectF(k, k, (size - 2) * k, (size - 2) * k), 3.5 * k, 3.5 * k)
+    p.setPen(Qt.NoPen)
+    p.setBrush(QColor(t.accent))
+    r = size * k * 0.24
+    c = size * k / 2.0
+    p.drawEllipse(QRectF(c - r, c - r, 2 * r, 2 * r))
+    p.end()
+    pm.setDevicePixelRatio(k)
+    icon = QIcon()
+    for mode in (QIcon.Normal, QIcon.Disabled, QIcon.Active, QIcon.Selected):
+        icon.addPixmap(pm, mode)
+    return icon
+
+
 def switch(name: str, settings=None) -> Theme:
     """Change the theme of the running app (and remember it in settings)."""
     from PySide6.QtWidgets import QApplication

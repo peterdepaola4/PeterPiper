@@ -2293,6 +2293,13 @@ class ClickWindow(QMainWindow):
             a.triggered.connect(lambda _c=False, k=key: self._set_theme(k))
             m.addAction(a)
             self._theme_acts[key] = a
+        locked = TH.locked_names()       # 4.4: there to see, with a lock - nothing more
+        if locked:
+            m.addSeparator()
+            for key in locked:
+                a = QAction(TH.swatch(key), TH.locked_label(key), m)
+                a.setEnabled(False)
+                m.addAction(a)
 
     def _file_menu_opens(self) -> None:
         """4.0: backups and the lab folder live on the start page only."""

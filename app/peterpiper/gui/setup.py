@@ -390,6 +390,7 @@ class ThemeCombo(QComboBox):
     def __init__(self, settings_fn: Callable[[], Settings]) -> None:
         super().__init__()
         self._settings = settings_fn
+        self.more: Optional["ThemeMore"] = None      # 4.4: the dots next to the list
         self.setToolTip("The look of every window - remembered.")
         self.refill()
         self.currentIndexChanged.connect(self._chosen)
@@ -400,10 +401,22 @@ class ThemeCombo(QComboBox):
         try:
             self.clear()
             for key in TH.available_names():
-                self.addItem(TH.label(key), key)
+                self.addItem(TH.swatch(key), TH.label(key), key)
+            # 4.4: the other colour themes are there to see - with a lock, greyed, and
+            # nothing else (no hover, no hint). They carry no data: never chosen.
+            locked = TH.locked_names()
+            if locked:
+                self.insertSeparator(self.count())
+                for key in locked:
+                    self.addItem(TH.swatch(key), TH.locked_label(key))
+                    it = self.model().item(self.count() - 1)
+                    if it is not None:
+                        it.setEnabled(False)
             self.setCurrentIndex(max(0, self.findData(TH.current().name)))
         finally:
             self.blockSignals(False)
+        if self.more is not None:
+            self.more.refresh()
 
     def _chosen(self, _i: int) -> None:
         from . import theme as TH
@@ -417,6 +430,53 @@ class ThemeCombo(QComboBox):
     def showPopup(self) -> None:                              # noqa: N802
         self.refill()
         super().showPopup()
+
+
+class ThemeMore(QToolButton):
+    """4.4: a few colour dots and a lock next to the theme list - there are more
+    colour themes, and they are locked. No words, no hover; a click opens the list.
+    Gone once the themes can be chosen."""
+    SHOW = ("rose", "mint", "lavender", "hot_pink", "ocean", "sunset")
+
+    def __init__(self, combo: "ThemeCombo") -> None:
+        super().__init__()
+        self._combo = combo
+        self.setAutoRaise(True)
+        self.setFocusPolicy(Qt.NoFocus)
+        self.setCursor(Qt.PointingHandCursor)
+        self.setToolButtonStyle(Qt.ToolButtonTextBesideIcon)
+        self.setAccessibleName("More colour themes (locked)")
+        self.setStyleSheet("QToolButton { border: none; background: transparent; "
+                           "padding: 0 2px; }")
+        self.clicked.connect(combo.showPopup)
+        combo.more = self
+        self.refresh()
+
+    def refresh(self) -> None:
+        from PySide6.QtGui import QColor, QIcon, QPainter, QPixmap
+        from . import theme as TH
+        locked = TH.locked_names()
+        self.setVisible(bool(locked))
+        if not locked:
+            return
+        names = [n for n in self.SHOW if n in locked] or locked[:6]
+        d, gap, k = 12, 3, 3
+        pm = QPixmap((len(names) * (d + gap) - gap) * k, d * k)
+        pm.fill(Qt.transparent)
+        p = QPainter(pm)
+        p.setRenderHint(QPainter.Antialiasing, True)
+        p.setPen(Qt.NoPen)
+        for i, n in enumerate(names):
+            p.setBrush(QColor(TH.THEMES[n].accent))
+            p.drawEllipse(i * (d + gap) * k, 0, d * k, d * k)
+        p.end()
+        pm.setDevicePixelRatio(k)
+        icon = QIcon()
+        for mode in (QIcon.Normal, QIcon.Active, QIcon.Disabled):
+            icon.addPixmap(pm, mode)
+        self.setIcon(icon)
+        self.setIconSize(QSize(len(names) * (d + gap) - gap, d))
+        self.setText(TH.LOCK)
 
 
 def _tree(headers: List[str], stretch: int) -> QTreeWidget:
@@ -975,6 +1035,8 @@ class SetupDialog(QDialog):
         lay.addWidget(QLabel("Theme"))
         self.cmb_theme = ThemeCombo(lambda: self.settings)
         lay.addWidget(self.cmb_theme)
+        self.theme_more = ThemeMore(self.cmb_theme)   # 4.4: more colours, locked
+        lay.addWidget(self.theme_more)
         return w
 
     # ------------------------------------------------------------- state

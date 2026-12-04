@@ -134,6 +134,25 @@ def part_a():
     ok("A before: only the basic themes", TH.available_names() == list(TH.BASIC),
        str(TH.available_names()))
     ok("A nothing found yet: no key watching either (no cost)", not W._WATCH)
+    # 4.4: the other colour themes are there to see - locked, greyed, not a word more
+    from peterpiper.gui.setup import ThemeCombo, ThemeMore
+    cmb = ThemeCombo(lambda: None)
+    more = ThemeMore(cmb)
+    rows = [(cmb.itemText(i), cmb.itemData(i), cmb.model().item(i).isEnabled(),
+             cmb.itemData(i, Qt.ToolTipRole)) for i in range(cmb.count())
+            if cmb.itemText(i)]
+    lock = [r for r in rows if not r[1]]
+    ok("A 4.4 the theme list also shows every other colour theme, locked and greyed",
+       TH.locked_names() == [n for n in TH.THEMES if n not in TH.BASIC]
+       and [r[0] for r in lock] == [TH.locked_label(n) for n in TH.locked_names()]
+       and len(lock) >= 18 and all(r[0].startswith(TH.LOCK) and not r[2] for r in lock)
+       and [r[1] for r in rows if r[1]] == list(TH.BASIC), str(len(lock)))
+    ok("A 4.4 ... with no explanation at all (no hover on them, none on the dots)",
+       all(not r[3] for r in lock) and not more.toolTip() and more.text() == TH.LOCK
+       and not more.isHidden() and not more.icon().isNull())
+    cmb.setCurrentIndex(cmb.count() - 1)                 # a locked row cannot be taken
+    ok("A 4.4 a locked theme cannot be chosen (the theme stays)",
+       TH.current().name == "midnight")
     got = clicks(logo, 19) or logo.logo_clicked(19 + 1.6)          # a pause, then one
     ok("A 19 clicks + a pause + 1: nothing found, nothing shown",
        got == "" and not A.unlocked("palettes") and logo.reveal is None
@@ -149,6 +168,11 @@ def part_a():
     names = TH.available_names()
     ok("A the theme list now holds every palette", names[:2] == list(TH.BASIC)
        and set(names) == set(TH.THEMES) and len(names) >= 18, str(len(names)))
+    cmb.refill()
+    ok("A 4.4 once found: no lock left in the list, the dots are gone",
+       not TH.locked_names() and more.isHidden()
+       and [cmb.itemData(i) for i in range(cmb.count())] == names
+       and all(cmb.model().item(i).isEnabled() for i in range(cmb.count())))
     d.close()
     ok("A found() has the date", "palettes" in A.found() and len(A.found()["palettes"]) >= 10)
     # real mouse clicks for another user

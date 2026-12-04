@@ -533,7 +533,8 @@ def part_f(saved_path):
 # ===================================================================== G
 def part_g():
     w = make_window("movie_g")
-    names = lambda: [a.text() for a in w._theme_menu.actions()]        # noqa: E731
+    names = lambda: [a.text() for a in w._theme_menu.actions()         # noqa: E731
+                     if a.isEnabled() and not a.isSeparator()]   # 4.4: not the locked ones
     w._theme_menu.aboutToShow.emit()
     before = names()
     ok("G View > Theme: the two basic themes", before == [TH.label(n) for n in TH.BASIC])

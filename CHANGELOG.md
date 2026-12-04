@@ -1,5 +1,62 @@
 # Changelog
 
+## PeterPiper 4.4.0 (not released yet)
+
+Tracking and the measured values are unchanged from 4.3: the same movie gives the same
+ROIs and the same numbers. Saved runs, ROI files and sessions of every earlier version
+open in 4.4.
+
+1. **Starred graphs in Compare.** *Star this graph* (top right of the graph) keeps the
+   graph you are looking at: the view AND its movies and experiments, with a small
+   picture. The third tab *Starred* shows them newest first. *Open* shows the same
+   graph again; *Use on the ticked movies* puts that view on what is ticked now; *Send
+   to Prism* writes a .prism file into "Starred graphs"; *Save picture...*, *Rename*,
+   *Remove*. A star whose movies are partly missing opens with the ones found and says
+   how many are missing. The same graph is not starred twice.
+2. **Saving does not make you wait.** Compare's *Save...* and the graph panel's exports
+   run in the background (the line under the graph says "Saved: ... - Show in
+   folder"); you can go on looking at other graphs. The graph panel can also save a
+   **Prism file** of the graph it shows.
+3. **Teach PeterPiper this kind of movie** (Track & check and Graphs & export pages,
+   once the cells are tracked): keeps how you did this movie under a name - what is
+   followed and on which channel, how the cells are picked, the outline you chose, the
+   checks, the baseline, the graph look and the export list. On the next movie with
+   those channels: Draw page > **Do it like ...** > that name, and the movie is set up
+   the same way. Nothing is ever applied by itself - only when you pick it - and
+   *Undo* puts your settings back. Kinds that do not fit the movie's channels are
+   greyed, with the reason on hover. *Rename or delete ...* is in the same menu. The
+   batch window's settings list offers the taught kinds too.
+4. **Quick mode: just pick** (Draw page): the whole movie by one click per question,
+   with zoomed pictures and two or three big choices (keys 1 / 2 / 3 work too; no
+   typing, no mouse wheel). *Which picture shows your cells best?* (one picture per
+   channel), *Where is the background?*, *Which outline fits best?*, *Keep this
+   cell?*, then the cells are followed by themselves, *Did it follow the cell?* and,
+   for a cell that was lost, *Which one follows it best?*. *Back* goes one step back,
+   *Stop here* keeps what was done. Every click does exactly what the buttons on the
+   pages do, so the numbers are the same as by hand.
+5. **Admin: the lab's tools** (start window, *Lab (Admin)* - only an Admin sees it, and
+   it opens only with the Admin's password):
+   - *Look at someone's analyses* - view only: tick their movies, make graphs, star
+     and save them. Nothing of theirs is changed; what the Admin saves goes to the
+     Admin's own folder. Everyone else sees the small line "Admins of this lab can
+     view your analyses" under their name.
+   - *Someone left the lab* - the name leaves the start list, nothing is deleted;
+     their list of analyses can be handed to another person. *Is back* undoes it.
+   - *Lab overview* - one row per person: movies analysed, last active, space used,
+     movies not found, back-up set or not; *Save as Excel...*.
+   - *Share with everyone* - give your saved settings, taught kinds of movie and Prism
+     style templates to everyone; a person's own file of the same name is never
+     replaced (yours is added as "... (shared)").
+   - *Back up the lab* - one zip of everyone's settings and lists (no movies, no result
+     files, no passwords); reset a forgotten password.
+   The password is kept only as a salted hash. Results are ordinary Excel and Prism
+   files next to the movies: real privacy is who may open the folder.
+6. **Colour themes.** Every user has the dark and the light theme and one colour theme
+   of their own. The other colour themes are shown in the Theme list with a lock.
+7. **Smaller things.** Compare no longer says "Not every movie has ..." for a channel
+   that none of the movies has. The choices in Compare's *Show* box are short enough
+   to be read whole. A rare crash just after the ROI troubleshooter closed is fixed.
+
 ## PeterPiper 4.3.0 (2026-12-04)
 
 Tracking and the measured values are unchanged from 4.2: the same movie gives the same

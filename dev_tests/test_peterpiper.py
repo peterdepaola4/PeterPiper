@@ -94,9 +94,9 @@ ALLOWED = re.compile(r"PD4nav (?:older|V\{|V2|profile - |saved settings|trained 
 
 
 def part_a():
-    ok("A APP_NAME PeterPiperV4.3, APP_TITLE PeterPiper, version 4.3.0",
+    ok("A APP_NAME PeterPiperV4.4, APP_TITLE PeterPiper, version 4.4.0",
        (peterpiper.APP_NAME, peterpiper.APP_TITLE, peterpiper.__version__)
-       == ("PeterPiperV4.3", "PeterPiper", "4.3.0"))
+       == ("PeterPiperV4.4", "PeterPiper", "4.4.0"))
     stray = []
     for p in sorted((REPO / "app").rglob("*.py")):
         for i, line in enumerate(p.read_text(encoding="utf-8").splitlines(), 1):
@@ -113,9 +113,9 @@ def part_a():
        and '"%%A"=="__version__"' in bat and not (REPO / "PeterPiperV4.3.bat").exists())
     q = (REPO / "READ ME.txt").read_text(encoding="utf-8")
     c = (REPO / "CITATION.cff").read_text(encoding="utf-8")
-    ok("A quick start and citation: PeterPiper 4.3 (formerly PD4nav)",
-       q.startswith("PeterPiper 4.3") and "PD4nav" in q
-       and "version: 4.3.0" in c and "formerly PD4nav" in c)
+    ok("A quick start and citation: PeterPiper 4.4 (formerly PD4nav)",
+       q.startswith("PeterPiper 4.4") and "PD4nav" in q
+       and "version: 4.4.0" in c and "formerly PD4nav" in c)
 
 
 # ===================================================================== B

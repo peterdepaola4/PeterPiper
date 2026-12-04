@@ -512,6 +512,12 @@ def disc(p, cx, cy, d, label):
     p.drawText(QRectF(cx - d / 2, cy - d / 2 - d * 0.03, d, d), Qt.AlignCenter, label)
 
 
+def _ver() -> str:
+    """The version on every page: '4.4' from the program's own 4.4.0."""
+    import peterpiper
+    return ".".join(peterpiper.__version__.split(".")[:2])
+
+
 def header(p, pg, page_no):
     p.fillRect(QRectF(0, 0, PW, PH), PAPER)
     x = 60
@@ -521,7 +527,7 @@ def header(p, pg, page_no):
     write(p, x, 42, 1200, pg["title"], 62, True)
     if pg.get("lead"):
         write(p, 60, 136, PW - 120, pg["lead"], 34, colour=MUTED)
-    write(p, PW - 660, PH - 46, 600, f"PeterPiper 4.3 - a first look   {page_no}", 20,
+    write(p, PW - 660, PH - 46, 600, f"PeterPiper {_ver()} - a first look   {page_no}", 20,
           colour=MUTED, align=Qt.AlignRight)
 
 

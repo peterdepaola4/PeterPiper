@@ -60,8 +60,8 @@ This puts the address in Help > About PeterPiper, `CITATION.cff`, the manual's c
 
 1. Build and check the zip: `python build/build_zip.py --out release --unzip release`
    (it says "byte-identical to the repository" when the zip matches the code).
-2. GitHub > **Releases > Draft a new release**: tag `v4.3.0`, title `PeterPiper 4.3`, paste the
-   PeterPiper 4.3.0 part of `CHANGELOG.md`, attach `release\PeterPiperV4.3.zip` (one zip for
+2. GitHub > **Releases > Draft a new release**: tag `v4.4.0`, title `PeterPiper 4.4`, paste the
+   PeterPiper 4.4.0 part of `CHANGELOG.md`, attach `release\PeterPiperV4.4.zip` (one zip for
    Windows and Mac; the file is always named `PeterPiperV<x.y>.zip` - the folder inside it
    is always `PeterPiper`), **Publish**. That zip is the only download (4.3: there is no separate
    Mac app / `.dmg` any more). Publishing starts the *Launchers (one zip)* check

@@ -696,6 +696,20 @@ def part_l():
     ok("L ... at about two in three of your picks (mean F1 >= 0.6)", f1 >= 0.6, f"{f1:.2f}")
 
 
+def settle(limit=120.0):
+    """End cleanly (4.3): a job thread that is still running when Python exits makes
+    Qt stop the program ("QThread: Destroyed while thread is still running") after
+    every check has passed - seen on a slow Mac. Wait for the jobs; stop what is left."""
+    from peterpiper.gui import workers as WK
+    end = time.time() + limit
+    while WK.running() and time.time() < end:
+        app.processEvents()
+        time.sleep(0.02)
+    for r in WK.running():
+        r.stop_and_wait(30.0, app.processEvents)
+    pump(0.2)
+
+
 def main():
     for part in (part_a, part_b, part_c, part_d, part_e, part_f, part_g, part_h, part_i,
                  part_l):
@@ -708,6 +722,7 @@ def main():
     print(f"\n{N[0]} / {N[0] + len(FAILS)} checks passed")
     for f in FAILS:
         print("  FAILED:", f)
+    settle()
     return 1 if FAILS else 0
 
 

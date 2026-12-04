@@ -10,13 +10,13 @@ open in 4.4.
    graph you are looking at: the view AND its movies and experiments, with a small
    picture. The third tab *Starred* shows them newest first. *Open* shows the same
    graph again; *Use on the ticked movies* puts that view on what is ticked now; *Send
-   to Prism* writes a .prism file into "Starred graphs"; *Save picture...*, *Rename*,
-   *Remove*. A star whose movies are partly missing opens with the ones found and says
+   to Prism* writes a .prism file into `Comparisons\Starred graphs` and opens it in
+   Prism; *Save picture...*, *Rename*, *Remove*. A star whose movies are partly missing opens with the ones found and says
    how many are missing. The same graph is not starred twice.
 2. **Saving does not make you wait.** Compare's *Save...* and the graph panel's exports
-   run in the background (the line under the graph says "Saved: ... - Show in
-   folder"); you can go on looking at other graphs. The graph panel can also save a
-   **Prism file** of the graph it shows.
+   run in the background and a line under the graph says where the files went (in
+   Compare with *Show in folder*); you can go on looking at other graphs. The graph
+   panel's *Export table* can also write a **Prism file** with the graph made.
 3. **Teach PeterPiper this kind of movie** (Track & check and Graphs & export pages,
    once the cells are tracked): keeps how you did this movie under a name - what is
    followed and on which channel, how the cells are picked, the outline you chose, the
@@ -38,8 +38,8 @@ open in 4.4.
    it opens only with the Admin's password):
    - *Look at someone's analyses* - view only: tick their movies, make graphs, star
      and save them. Nothing of theirs is changed; what the Admin saves goes to the
-     Admin's own folder. Everyone else sees the small line "Admins of this lab can
-     view your analyses" under their name.
+     Admin's own folder. In a lab with an Admin, everyone else sees the small line
+     "Admins of this lab can view your analyses" under their name.
    - *Someone left the lab* - the name leaves the start list, nothing is deleted;
      their list of analyses can be handed to another person. *Is back* undoes it.
    - *Lab overview* - one row per person: movies analysed, last active, space used,

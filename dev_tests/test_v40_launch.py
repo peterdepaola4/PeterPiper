@@ -24,8 +24,8 @@ A) platforms.py with a faked system (TEST_HOOKS / arguments): names (Recycle Bin
 B) absorb.py on a Mac: an older PeterPiper.app (from a .dmg) is found and goes
    whole to the (fake) Trash; the launcher's own wrapper app is never taken; a
    newer app -> nothing offered.
-C) updater.py: the one zip for zip installs on both systems; the Mac app takes its
-   .dmg (Apple chip / Intel), else the zip; a folder with only the .command is a
+C) updater.py: the one zip for zip installs on both systems (4.3: the only
+   download - a .dmg is never taken); a folder with only the .command is a
    zip install; the launcher's name per system; permissions from the zip are
    kept (posix only).
 D) the .bat: CRLF; the uv pin (version + 64-hex SHA-256) and the question; the
@@ -56,8 +56,8 @@ H) 4.3 takes over 4.2, 4.1 AND 4.0 (as 4.2 took over 4.1 and 4.0): APP_NAME
    4.1 and 4.2 next to the program are left alone with the private Pythons
    they use (a wrapper app starting one is not re-pointed); a reused 4.2 venv
    is kept ("PeterPiper 4.3 uses it"); the updaters of 4.0.x, 4.1.x and 4.2.x
-   see PeterPiperV4.3.zip as a new program folder; a 4.3 release's dmg names
-   are picked per chip.
+   see PeterPiperV4.3.zip as a new program folder; a release that still carries
+   .dmg files gives the zip.
 """
 from __future__ import annotations
 
@@ -327,12 +327,13 @@ def part_c():
                       {"name": "PeterPiper-4.3.0-macOS-Intel.dmg"}]}
     ok("C a zip install (Windows OR Mac) takes the one zip",
        U.pick_asset(rel, "zip")["name"] == "PeterPiperV4.3.zip")
-    ok("C the Mac app takes its .dmg: Apple chip / Intel",
-       U.pick_asset(rel, "mac_app", "arm64")["name"].endswith("AppleChip.dmg")
-       and U.pick_asset(rel, "mac_app", "x86_64")["name"].endswith("Intel.dmg"))
-    ok("C ... a release without a .dmg -> the zip (dmg is optional)",
-       U.pick_asset({"assets": [{"name": "PeterPiperV4.3.zip"}]}, "mac_app")["name"]
-       == "PeterPiperV4.3.zip")
+    # 4.3 (changed on purpose): no separate Mac app any more - only the zip is taken
+    ok("C 4.3: a .dmg is never taken (the zip, whatever else a release carries)",
+       U.pick_asset(rel)["name"] == "PeterPiperV4.3.zip"
+       and U.pick_asset({"assets": rel["assets"][1:]}) is None)
+    ok("C 4.3: the kinds of install are zip / developer / unknown (no 'mac_app')",
+       U.kind_of_install(OUT / "no such folder") == "unknown"
+       and not hasattr(sys, "frozen"))
     f = OUT / "zip only command"
     mk(f / "app" / "peterpiper" / "__init__.py")
     mk(f / "PeterPiperV4.3.command", "#!/bin/bash\n")
@@ -849,11 +850,9 @@ def part_h():
     rel = {"assets": [{"name": "PeterPiper-4.3.0-macOS-Intel.dmg"},
                       {"name": "PeterPiper-4.3.0-macOS-AppleChip.dmg"},
                       {"name": "PeterPiperV4.3.zip"}]}
-    ok("H ... a 4.3 release: the one zip for zip installs, PeterPiper-4.3.0-macOS-<chip>.dmg "
-       "for the Mac app",
+    ok("H ... a release that still carries .dmg files: the one zip is what is taken",
        U.pick_asset(rel, "zip")["name"] == "PeterPiperV4.3.zip"
-       and U.pick_asset(rel, "mac_app", "arm64")["name"] == "PeterPiper-4.3.0-macOS-AppleChip.dmg"
-       and U.pick_asset(rel, "mac_app", "x86_64")["name"] == "PeterPiper-4.3.0-macOS-Intel.dmg")
+       and U.pick_asset(rel)["name"] == "PeterPiperV4.3.zip")
 
 
 def _same_path(a: Path, b: Path) -> bool:

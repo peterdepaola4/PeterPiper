@@ -1972,8 +1972,6 @@ def _default_procs() -> int:
 
 TRACK_PROCS = _env_int("PETERPIPER_TRACK_PROCS", _default_procs())
 PROC_MIN_CELLS = _env_int("PETERPIPER_TRACK_PROC_MIN", 48)  # fewer tracked ROIs: one by one
-PROCS_WHEN_FROZEN = False     # an app bundle (PyInstaller) must call
-                              # multiprocessing.freeze_support() first, then set this
 _PROCS = None
 _PROCS_FAILED = False
 _PROCS_LOCK = threading.Lock()
@@ -2034,8 +2032,6 @@ def worker_pool():
     without freeze support, or they could not start)."""
     global _PROCS, _PROCS_FAILED
     if TRACK_PROCS <= 1 or _PROCS_FAILED:
-        return None
-    if getattr(sys, "frozen", False) and not PROCS_WHEN_FROZEN:
         return None
     with _PROCS_LOCK:
         if _PROCS is None and not _PROCS_FAILED:

@@ -101,8 +101,6 @@ def default_places() -> Places:
         prog: Optional[Path] = program_folder()
     except Exception:                                              # noqa: BLE001
         prog = None
-    if getattr(sys, "frozen", False):                             # the Mac .app: nothing to absorb
-        prog = None
     dirs = [d for d in (_special_folder(0x10), _special_folder(0x02)) if d]  # Desktop, Programs
     apps = ([Path("/Applications"), Path.home() / "Applications"] if platforms.IS_MAC else [])
     in_use = [Path(sys.prefix), Path(sys.executable).parent]

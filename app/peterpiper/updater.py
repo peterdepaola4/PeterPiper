@@ -25,9 +25,7 @@ updates the same way on both systems:
   folder next to this one (never over an existing folder) - start it with its
   own .bat / .command; this version stays as it is (the new one then offers to
   take it in, absorb.py).
-- the self-contained Mac app (an optional .dmg): the .dmg for this Mac (Apple
-  chip or Intel) is saved in Downloads (never over an existing file) and opened;
-  a release without one: the zip is saved in Downloads and shown in Finder.
+- (4.3: there is no separate Mac app any more - the zip is the only download.)
 - A developer copy (a git checkout) is never changed.
 """
 from __future__ import annotations
@@ -35,10 +33,8 @@ from __future__ import annotations
 import hashlib
 import json
 import os
-import platform
 import re
 import shutil
-import sys
 import tempfile
 import zipfile
 from datetime import datetime
@@ -76,9 +72,10 @@ _CTX = None
 
 
 def _ssl_context():
-    """The certificates to trust. The Mac app carries its own Python, which may not
-    find the system's certificates: there the ones macOS itself trusts are used
-    (exported read-only with Apple's 'security' tool). Elsewhere: Python's default."""
+    """The certificates to trust. On a Mac, Python may not find the system's
+    certificates (python.org's Python brings none until its 'Install Certificates'
+    step is run): there the ones macOS itself trusts are used as well (exported
+    read-only with Apple's 'security' tool). Elsewhere: Python's default."""
     global _CTX
     if _CTX is not None:
         return _CTX
@@ -158,10 +155,8 @@ def launcher_name(sysn: Optional[str] = None) -> str:
 
 
 def kind_of_install(folder: Optional[Path] = None) -> str:
-    """'mac_app' (the self-contained app) | 'developer' (git checkout) | 'zip' (the
-    release zip, Windows or Mac) | 'unknown'."""
-    if getattr(sys, "frozen", False):
-        return "mac_app" if platforms.IS_MAC else "unknown"
+    """'developer' (git checkout) | 'zip' (the release zip, Windows or Mac) |
+    'unknown'."""
     f = folder or program_folder()
     if (f / ".git").exists():
         return "developer"
@@ -175,17 +170,11 @@ def _the_zip(names: List[dict]) -> Optional[dict]:
     return next((a for a in names if re.fullmatch(r"PeterPiperV[\d.]+\.zip", a["name"])), None)
 
 
-def pick_asset(rel: dict, kind: str, machine: Optional[str] = None) -> Optional[dict]:
-    """The release file for this install. 4.0: the ONE zip for Windows and Mac
-    zip installs; the self-contained Mac app takes its .dmg (Apple chip / Intel)
-    when the release has one, else the zip (saved for the user to unpack)."""
-    names = rel.get("assets", [])
-    if kind == "mac_app":
-        m = (machine or platform.machine()).lower()
-        tag = "AppleChip" if m in ("arm64", "aarch64") else "Intel"
-        dmg = next((a for a in names if a["name"].endswith(f"-macOS-{tag}.dmg")), None)
-        return dmg or _the_zip(names)
-    return _the_zip(names)
+def pick_asset(rel: dict, kind: str = "zip", machine: Optional[str] = None) -> Optional[dict]:
+    """The release file for this install: the ONE zip for Windows and Mac (4.3:
+    the only download - other files a release may carry, such as the .dmg files
+    of 4.0 - 4.2, are never taken). kind / machine are no longer used."""
+    return _the_zip(rel.get("assets", []))
 
 
 # ------------------------------------------------------------------ applying a zip

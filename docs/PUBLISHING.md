@@ -62,8 +62,11 @@ This puts the address in Help > About PeterPiper, `CITATION.cff`, the manual's c
    (it says "byte-identical to the repository" when the zip matches the code).
 2. GitHub > **Releases > Draft a new release**: tag `v4.2.0`, title `PeterPiper 4.2`, paste the
    PeterPiper 4.2.0 part of `CHANGELOG.md`, attach `release\PeterPiperV4.2.zip` (one zip for
-   Windows and Mac), **Publish**. The optional Mac workflow (`.github/workflows/mac-app.yml`)
-   attaches `PeterPiper-4.2.0-macOS-AppleChip.dmg` and `PeterPiper-4.2.0-macOS-Intel.dmg`.
+   Windows and Mac), **Publish**. That zip is the only download (4.3: there is no separate
+   Mac app / `.dmg` any more). Publishing starts the *Launchers (one zip)* check
+   (`.github/workflows/launchers.yml`): the zip is unpacked on Windows and on Apple-chip and
+   Intel Macs, installed, self-tested, and the developer tests are run on the Macs - look at
+   its Summary page before telling people about the release.
    *Check for updates* in the program reads this release list (the newest release's tag,
    notes and these files), so keep the file names in this form.
 3. Users download the zip from the release page, extract it and double-click

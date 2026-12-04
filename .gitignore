@@ -12,6 +12,6 @@ PeterPiper.lnk
 dev_tests/lab_paths.json
 # test logs (made by the tests; may hold local paths)
 dev_tests/logs/
-# the app builder's output (PyInstaller)
+# (4.0 - 4.2: the separate Mac app builder's output; kept ignored for old checkouts)
 build/dist/
 build/work/

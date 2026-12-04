@@ -177,7 +177,11 @@ def part_f():
                       {"name": "PeterPiper-1.2.0-macOS-Intel.dmg", "url": "https://x/i", "size": 1},
                       {"name": "PeterPiperV1.2.zip", "url": "https://x/z", "size": 1}]}
     ok("F Windows / zip install -> the zip", U.pick_asset(rel, "zip")["name"] == "PeterPiperV1.2.zip")
-    ok("F Mac -> a dmg", U.pick_asset(rel, "mac_app")["name"].endswith(".dmg"))
+    # 4.3 (changed on purpose): there is no separate Mac app - the zip is the only
+    # download; .dmg files an older release carries are never taken
+    ok("F 4.3: never a .dmg - the zip on every system (no kind needed)",
+       U.pick_asset(rel)["name"] == "PeterPiperV1.2.zip"
+       and U.pick_asset({"assets": rel["assets"][:2]}) is None)
     try:
         U.download("http://insecure/x", OUT / "x.bin")
         ok("F http refused", False)

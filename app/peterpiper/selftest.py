@@ -160,8 +160,7 @@ def run(folder: Path, movie: str = "") -> int:
     t_start = time.time()
     import peterpiper
     print(f"PeterPiper {peterpiper.__version__} ({peterpiper.APP_NAME}) self-test - "
-          f"Python {sys.version.split()[0]} on {sys.platform}"
-          f"{' (packaged app)' if getattr(sys, 'frozen', False) else ''}", flush=True)
+          f"Python {sys.version.split()[0]} on {sys.platform}", flush=True)
     _import_everything()
     _system_check()
     if movie:

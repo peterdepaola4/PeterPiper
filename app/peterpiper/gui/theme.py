@@ -23,6 +23,7 @@ Widgets can ask for a role with a Qt property instead of their own colours:
   button.setProperty("primary", True)   the main action of a window (accent)
   label.setProperty("muted", True)      a quieter, secondary text
   label.setProperty("role", "warn" | "danger" | "ok" | "title" | "subtitle")
+  widget.setProperty("small", True)     4.4: the small text size (widgets.set_small)
 """
 from __future__ import annotations
 
@@ -184,11 +185,28 @@ def _icons(t: Theme) -> Path:
     return d
 
 
+# 4.4: the three text sizes of a window - title (page / step titles), normal (buttons,
+# labels) and small (quiet notes). Everything else is one of these.
+TITLE_EXTRA = 5.0
+
+
+def small_pt(pt: Optional[float] = None) -> float:
+    """The 'small' size that goes with the normal size pt (None: the size in use):
+    one point less, never under 7."""
+    if pt is None:
+        from PySide6.QtWidgets import QApplication
+        app = QApplication.instance()
+        pt = app.font().pointSizeF() if app is not None else 10.0
+        if pt <= 0:
+            pt = 10.0
+    return max(7.0, float(pt) - 1.0)
+
+
 def style_sheet(t: Theme, pt: float) -> str:
     ic = _icons(t).as_posix()
     row = selected_row(t)          # 1.1: opaque, so stacked layers cannot change it
     chunk = progress_chunk(t)
-    small = max(7.0, pt - 1.0)
+    small = small_pt(pt)
     return f"""
 * {{ font-family: "{font_family()}"; font-size: {pt:g}pt; }}
 QWidget {{ color: {t.text}; background: {t.bg}; }}
@@ -198,8 +216,10 @@ QLabel[muted="true"] {{ color: {t.muted}; }}
 QLabel[role="warn"] {{ color: {t.warn}; }}
 QLabel[role="danger"] {{ color: {t.danger}; font-weight: 600; }}
 QLabel[role="ok"] {{ color: {t.ok}; }}
-QLabel[role="title"] {{ font-size: {pt + 5:g}pt; font-weight: 600; }}
-QLabel[role="subtitle"] {{ color: {t.muted}; font-size: {pt + 0.5:g}pt; }}
+QLabel[role="title"] {{ font-size: {pt + TITLE_EXTRA:g}pt; font-weight: 600; }}
+QLabel[role="subtitle"] {{ color: {t.muted}; }}
+QLabel[small="true"], QAbstractButton[small="true"], QProgressBar[small="true"] {{
+    font-size: {small:g}pt; }}
 QScrollArea, QScrollArea > QWidget > QWidget {{ background: transparent; border: none; }}
 
 QGroupBox {{

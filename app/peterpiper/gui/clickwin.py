@@ -78,7 +78,7 @@ from pathlib import Path
 from typing import Dict, List, Optional, Sequence
 
 import numpy as np
-from PySide6.QtCore import QObject, Qt, QTimer, QUrl, Signal
+from PySide6.QtCore import QEvent, QObject, Qt, QTimer, QUrl, Signal
 from PySide6.QtGui import QAction, QCursor, QDesktopServices, QKeySequence
 from PySide6.QtWidgets import (QApplication, QCheckBox, QComboBox, QDialog, QDockWidget,
                                QFileDialog, QHBoxLayout, QInputDialog, QLabel, QMainWindow, QMenu,
@@ -187,6 +187,12 @@ STEP_NAMES = ("Rules", "ROIs", "Track", "Check", "Export")   # before 4.0 (the s
 # 4.0: the pages (gui/pageflow.py); 0 = the start window, the window shows 1 - 3
 P_START, P_DRAW, P_TRACK, P_GRAPHS = 0, 1, 2, 3
 OLD_STEP_PAGE = (P_DRAW, P_DRAW, P_TRACK, P_TRACK, P_GRAPHS)   # _goto_step(old step)
+# 4.4: the tools always on the Draw page; the others are one click away in 'More tools'
+MAIN_TOOLS = ("add", "remove")
+MORE_TOOLS = ("draw", "resize", "split", "merge", "extend")
+# 4.4: on a small screen (1366 x 768) the text is this much of its normal size, not
+# less (0.85 before: too small to read comfortably; everything still fits)
+TEXT_SMALLEST = W.TEXT_FLOOR
 BADGE_MODES = (("all", "All channels"), ("main", "Main channel"),
                ("numbers", "Numbers only"), ("off", "Off"))
 NEXT_TIPS = {P_DRAW: "Follow every cell through the movie and measure every channel in every "
@@ -436,8 +442,18 @@ class _ElideButton(QPushButton):
         super().resizeEvent(ev)
         self._elide()
 
+    def _room(self) -> int:
+        """4.4: the width the words really have (the style's padding and border
+        taken off - 16 px was assumed before, which cut the first letter off)."""
+        from PySide6.QtWidgets import QStyle, QStyleOptionButton
+        opt = QStyleOptionButton()
+        self.initStyleOption(opt)
+        r = self.style().subElementRect(QStyle.SE_PushButtonContents, opt, self)
+        w = r.width() if r.isValid() and 0 < r.width() < self.width() else self.width() - 16
+        return max(24, w - (24 if self.menu() is not None else 2))
+
     def _elide(self) -> None:
-        room = max(24, self.width() - (40 if self.menu() is not None else 16))
+        room = self._room()
         fm = self.fontMetrics()
         txt = next((t for t in (self._full,) + self._short if fm.horizontalAdvance(t) <= room),
                    None)
@@ -623,6 +639,21 @@ class ClickWindow(QMainWindow):
         self._play = QTimer(self)
         self._play.timeout.connect(self._play_tick)
         self._rows: List[dict] = []
+        # 4.4: the first-time guide (gui/guidecard.py): on for this movie or not (set
+        # when the window is first shown), the pages where 'Got it' was pressed
+        self._guide_card = None
+        self._guide_on = False
+        self._guide_counted = False
+        self._guide_done: set = set()
+        self._guide_where = ""
+        self._guide_timer = QTimer(self)
+        self._guide_timer.setSingleShot(True)
+        self._guide_timer.setInterval(40)
+        self._guide_timer.timeout.connect(self._place_guide)
+        self._text_timer = QTimer(self)
+        self._text_timer.setSingleShot(True)
+        self._text_timer.setInterval(60)
+        self._text_timer.timeout.connect(self._text_size_changed)
         self._build_ui()
         self._set_rules(self._start_rules(), quiet=True)
         self._show_frame(autorange=True)
@@ -759,17 +790,13 @@ class ClickWindow(QMainWindow):
         self.bar_preload.setTextVisible(True)
         self.bar_preload.setAlignment(Qt.AlignCenter)
         self.bar_preload.setFormat("Preloading the movie ...")
-        fnt = self.bar_preload.font()
-        fnt.setPointSizeF(max(6.5, fnt.pointSizeF() * 0.72))
-        self.bar_preload.setFont(fnt)
-        self.bar_preload.setFixedHeight(max(11, int(self.bar_preload.fontMetrics().height())))
+        self.bar_preload.setProperty("small", True)   # 4.4: the theme's small text size
         # 4.3: 'Smaller previews' - only shown when the movie does not fit in memory at
         # full size: a smaller copy of every timepoint for the DISPLAY (never measured)
         self.btn_small = QPushButton("Smaller previews")
         self.btn_small.setObjectName("smallPreviews")
         self.btn_small.setCheckable(True)
-        self.btn_small.setFont(fnt)
-        self.btn_small.setFixedHeight(self.bar_preload.height() + 4)
+        self.btn_small.setProperty("small", True)
         self.btn_small.setCursor(Qt.PointingHandCursor)
         self.btn_small.setVisible(False)
         self.btn_small.toggled.connect(self._small_toggled)
@@ -876,8 +903,8 @@ class ClickWindow(QMainWindow):
         self._prow_timer.setSingleShot(True)
         self._prow_timer.setInterval(4000)
         self._prow_timer.timeout.connect(self._progress_idle)
-        # 4.0: what just happened - ONE line, in the status bar (the whole text on hover)
-        self.lbl_status = W.ElidedLabel("Ready.", Qt.ElideRight)
+        # 4.4: what just happened is line 2 of the message area under the page buttons
+        # (self.lbl_status, made with the page header in _build_toolbar)
         splitter.addWidget(left)
         self._splitter = splitter
 
@@ -900,12 +927,19 @@ class ClickWindow(QMainWindow):
         panel.setSizePolicy(QSizePolicy.Preferred, QSizePolicy.Minimum)
         self._build_toolbar()
         self._build_side()
+        # 4.4: three text sizes - the quiet notes of the side panel use the small one
+        for lab in panel.findChildren(QLabel):
+            if lab.property("muted") and lab.property("role") in (None, ""):
+                lab.setProperty("small", True)
+        scroll.viewport().installEventFilter(self)
+        self.view.installEventFilter(self)
         splitter.addWidget(scroll)
         splitter.setStretchFactor(0, 3)
         splitter.setStretchFactor(1, 1)
         splitter.setSizes([1060, 470])
         self._build_statusbar()
-        self._scaler = W.FontScaler(self, lambda: self.settings.ui_font_pt, (1600, 960))
+        self._scaler = W.FontScaler(self, lambda: self.settings.ui_font_pt, (1600, 960),
+                                    smallest=TEXT_SMALLEST)
         self._build_menu()
         # the live graph: its look is Settings.graph_style (the PNG export draws the
         # same); changing it is remembered and saved with the session
@@ -1064,6 +1098,10 @@ class ClickWindow(QMainWindow):
         self.flow.page_requested.connect(self._flow_page)
         self.btn_back = self.flow.btn_back           # (older name: back to the start window)
         self.lbl_next = self.flow.lbl_hint           # (older name: what to do now)
+        # 4.4: ONE message area - line 1 what to do now (lbl_next), line 2 the last
+        # result (lbl_status; set_status writes it, 'More about this' shows it whole)
+        self.lbl_status = self.flow.lbl_last
+        self.lbl_status.setText("Ready.")
         tb.addWidget(self.flow)
         self.btn_folder = W.button("Results folder", self._open_results_folder)
         tip(self.btn_folder, "Open this movie's results folder (exports, saved ROIs, "
@@ -1076,7 +1114,8 @@ class ClickWindow(QMainWindow):
                            f"cells, the compartment and the background chosen.", "Undo")
         self.btn_undo.setEnabled(False)
         for b in (self.btn_folder, self.btn_compare, self.btn_undo):
-            tb.addWidget(b)
+            self.flow.add_tool(b)                    # 4.4: in the buttons' row (the two
+            #                                          message lines run under all of it)
         # the movie queue (batchqueue.py) - shown only for a movie in the queue
         self.queue_box = QWidget()
         ql = QHBoxLayout(self.queue_box)
@@ -1098,16 +1137,25 @@ class ClickWindow(QMainWindow):
                            "running carry on in the background - this never waits for them.",
             "Next movie")
         ql.addWidget(self.btn_next)
-        self._queue_act = tb.addWidget(self.queue_box)
+        qhold = QWidget()                            # (4.4: level with the buttons' row)
+        qh = QVBoxLayout(qhold)
+        qh.setContentsMargins(0, 4, 0, 0)
+        qh.addWidget(self.queue_box)
+        qh.addStretch(1)
+        self._queue_act = tb.addWidget(qhold)
         self._update_queue()
 
     def _build_statusbar(self) -> None:
-        """4.0: the autosave line on the left, the background tasks on the right."""
+        """4.0: the autosave note and the background tasks, at the right. 4.4: no
+        messages here any more - they are in the message area under the page buttons."""
         sb = self.statusBar()
         sb.setSizeGripEnabled(False)
-        sb.addWidget(self.lbl_status, 1)              # what just happened (one line)
+        # (a lower bar now that it holds no message: the pages get the height)
+        sb.setStyleSheet("QStatusBar QToolButton, QStatusBar QPushButton "
+                         "{ padding: 2px 12px; min-height: 16px; }")
         self.lbl_saved = QLabel("")                   # 'Autosaved 16:25' (short)
         self.lbl_saved.setProperty("muted", True)
+        self.lbl_saved.setProperty("small", True)
         self.lbl_saved.setToolTip(self._saved_text() + chr(10) +
                                   str(history.session_dir(self.exp.out_dir)))
         sb.addPermanentWidget(self.lbl_saved)
@@ -1123,6 +1171,7 @@ class ClickWindow(QMainWindow):
         lay.setSpacing(4)
         self._pages[k] = w
         self.side.addWidget(w)
+        w.installEventFilter(self)                    # 4.4: the guide card's free place
         return lay
 
     @staticmethod
@@ -1238,51 +1287,14 @@ class ClickWindow(QMainWindow):
         # what to click (shown for the background; for cells it is the Add button's tip)
         self.lbl_hint = W.wrapped_label("", muted=True)
         form.addRow(self.lbl_hint)
-        tools = QWidget()
-        tl = QVBoxLayout(tools)                   # never too wide (1.2: 4 + 3, two rows)
-        tl.setContentsMargins(0, 0, 0, 0)
-        tl.setSpacing(4)
-        rows = []
-        for _r in TOOL_ROWS:
-            rl = QHBoxLayout()
-            rl.setSpacing(4)
-            tl.addLayout(rl)
-            rows.append(rl)
-        self._tool_btn = {}
-        for i, (key, (label, _col, _txt)) in enumerate(TOOLS.items()):
-            b = QPushButton(label)
-            b.setCheckable(True)
-            tip(b, TOOL_HELP[key] + "  Click again to turn it off.", label)
-            b.clicked.connect(lambda _c=False, k=key: self._tool_clicked(k))
-            b.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Fixed)   # never widens the panel
-            b.setMinimumWidth(40)
-            self._tool_btn[key] = b
-        # each button as wide as its longer text needs (plain or bold '● ...ING'), so
-        # every label fits whole in two rows
-        from PySide6.QtGui import QFontMetrics
-        bold = b.font()
-        bold.setWeight(bold.Weight.ExtraBold)
-        fm, fb = b.fontMetrics(), QFontMetrics(bold)
-        for r, keys in enumerate(TOOL_ROWS):
-            for key in keys:
-                label, _col, active = TOOLS[key]
-                need = max(fm.horizontalAdvance(label), fb.horizontalAdvance(active)) + 8
-                rows[r].addWidget(self._tool_btn[key], need)
-        form.addRow(tools)
-        self.chk_resize_all = QCheckBox("Resize all cells together")
-        tip(self.chk_resize_all, "Scrolling then redraws every ROI of this compartment at "
-                                 "once (each from its own pixels).", "Resize all")
-        self.chk_resize_all.toggled.connect(self._resize_all_toggled)
-        self.chk_resize_all.hide()
-        form.addRow(self.chk_resize_all)
-        self.lbl_tool = W.FitLabel("")
-        self.lbl_tool.setWordWrap(True)
-        form.addRow(self.lbl_tool)
+        # 4.4: a calmer page - AUTO-DETECT (the main button), then Add, Remove and
+        # 'More tools' (every other tool, one click away). The tools themselves, their
+        # keys and the mouse wheel are what they were: only where the buttons sit.
         self.btn_auto = W.button("AUTO-DETECT", self._auto_select, AUTO_TIP, strong=True)
         self.btn_auto.setMinimumHeight(34)         # V2.9: a primary button of the theme
         self.btn_auto.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Fixed)
-        # 1.1: Smart auto-select (smartselect.py) beside it - shown to everyone, locked until
-        # earned; kept enabled-looking so its directions always show on hover
+        # 1.1: an extra button (smartselect.py) beside it - where it is shown, and when,
+        # is unchanged (_refresh_smart)
         self.btn_smart = _ElideButton()
         self.btn_smart.setMinimumHeight(34)
         self.btn_smart.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Fixed)
@@ -1298,6 +1310,70 @@ class ClickWindow(QMainWindow):
         arl.addWidget(self.btn_auto, 1)
         arl.addWidget(self.btn_smart, 1)
         form.addRow(arow)
+        tools = QWidget()
+        self._tools_row = tools
+        tl = QHBoxLayout(tools)                   # one row: Add, Remove, More tools
+        tl.setContentsMargins(0, 0, 0, 0)
+        tl.setSpacing(4)
+        self._tool_btn = {}
+        for i, (key, (label, _col, _txt)) in enumerate(TOOLS.items()):
+            b = QPushButton(label, tools)
+            b.setCheckable(True)
+            tip(b, TOOL_HELP[key] + "  Click again to turn it off.", label)
+            b.clicked.connect(lambda _c=False, k=key: self._tool_clicked(k))
+            b.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Fixed)   # never widens the panel
+            b.setMinimumWidth(40)
+            self._tool_btn[key] = b
+        # each button as wide as its longer text needs (plain or bold '● ...ING')
+        from PySide6.QtGui import QFontMetrics
+        bold = b.font()
+        bold.setWeight(bold.Weight.ExtraBold)
+        fm, fb = b.fontMetrics(), QFontMetrics(bold)
+        for key in MAIN_TOOLS:
+            label, _col, active = TOOLS[key]
+            need = max(fm.horizontalAdvance(label), fb.horizontalAdvance(active)) + 8
+            tl.addWidget(self._tool_btn[key], need)
+        # ... the other tools: their buttons are kept (they hold each tool's state -
+        # on / off, its words and colour - for the rest of the window) but are not on
+        # the page; 'More tools' lists them and shows which one is on
+        for key in MORE_TOOLS:
+            self._tool_btn[key].hide()
+        self.btn_tools = QToolButton()
+        self.btn_tools.setObjectName("moreTools")
+        self.btn_tools.setText("More tools")
+        self.btn_tools.setPopupMode(QToolButton.InstantPopup)
+        self.btn_tools.setToolButtonStyle(Qt.ToolButtonTextOnly)
+        self.btn_tools.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Fixed)
+        self.btn_tools.setMinimumWidth(60)
+        tip(self.btn_tools, "The other drawing tools: " + ", ".join(
+            TOOLS[k][0] for k in MORE_TOOLS) + ". Pick one to turn it on (the button then "
+            "says which one is on); pick it again - or press Esc - to turn it off.",
+            "More tools")
+        self.tools_menu = QMenu(self.btn_tools)
+        self.tools_menu.setToolTipsVisible(True)
+        self._tool_act = {}
+        for key in MORE_TOOLS:
+            a = QAction(TOOLS[key][0], self.tools_menu)
+            a.setCheckable(True)
+            a.setToolTip(TOOL_HELP[key] + "  Pick it again to turn it off.")
+            a.triggered.connect(lambda _c=False, k=key: self._tool_clicked(k))
+            self.tools_menu.addAction(a)
+            self._tool_act[key] = a
+        self.tools_menu.aboutToShow.connect(self._sync_tools_menu)
+        self.btn_tools.setMenu(self.tools_menu)
+        self.btn_tools.installEventFilter(self)       # (see eventFilter)
+        longest = max((f"More tools: {TOOLS[k][0]}" for k in MORE_TOOLS), key=len)
+        tl.addWidget(self.btn_tools, fb.horizontalAdvance(longest) + 30)
+        form.addRow(tools)
+        self.chk_resize_all = QCheckBox("Resize all cells together")
+        tip(self.chk_resize_all, "Scrolling then redraws every ROI of this compartment at "
+                                 "once (each from its own pixels).", "Resize all")
+        self.chk_resize_all.toggled.connect(self._resize_all_toggled)
+        self.chk_resize_all.hide()
+        form.addRow(self.chk_resize_all)
+        self.lbl_tool = W.FitLabel("")
+        self.lbl_tool.setWordWrap(True)
+        form.addRow(self.lbl_tool)
         # V3.0: your trained auto-detects (only those that fit this movie's channels)
         self.det_box = QWidget()
         self._det_lay = QVBoxLayout(self.det_box)
@@ -1328,16 +1404,18 @@ class ClickWindow(QMainWindow):
         form.addRow(self.lbl_counts)
         W.make_foldable(box)                     # folded (and locked) until a background
         box._body.layout().setVerticalSpacing(3)
+        box._body.layout().setContentsMargins(8, 0, 8, 2)     # 4.4: fits 1366 x 700
         self._cells_gated = False
         lay.addWidget(box)
 
         # ---- tracking rules: folded ('advanced' - the defaults are usually right)
         box, form = W.group("Tracking rules (advanced)")
         self.rules_box = box
-        intro = W.wrapped_label("How each kind of ROI is found and followed: on its main "
-                                "channel, helped by any helper channels. Every channel is "
-                                "measured in every ROI - always.", muted=True)
-        tip(intro, self._rules_tip(), "Tracking rules")
+        intro = W.wrapped_label("How each kind of ROI is found and followed. Every channel "
+                                "is measured in every ROI - always.", muted=True)
+        tip(intro, "How each kind of ROI is found and followed: on its main channel, helped "
+                   "by any helper channels. Every channel is measured in every ROI - "
+                   "always.\n\n" + self._rules_tip(), "Tracking rules")
         form.addRow(intro)
         self._rows_box = QWidget()
         self._rows_lay = QVBoxLayout(self._rows_box)
@@ -1353,6 +1431,7 @@ class ClickWindow(QMainWindow):
         form.addRow(self.lbl_rows)
         W.make_foldable(box)
         box._body.layout().setVerticalSpacing(3)
+        box._body.layout().setContentsMargins(8, 0, 8, 2)     # 4.4: fits 1366 x 700
         box._on_open = self._rules_opened
         W.set_folded(box, True)
         lay.addWidget(box)
@@ -1541,11 +1620,13 @@ class ClickWindow(QMainWindow):
         al.setContentsMargins(0, 0, 0, 0)
         al.setSpacing(3)
         self.lbl_addons = W.wrapped_label(
-            "Optional: the baseline drift slope of every cell (a straight line through the "
-            "timepoints below) - in the graph builder ('drift' quantities) and, when you tick "
-            "it in the export list, as its own workbook. Nothing is corrected unless you "
-            "choose it.", muted=True)
-        drift_tip = ("Baseline drift slope: a straight line is fitted through these "
+            "Optional: the baseline drift slope of every cell. Nothing is corrected unless "
+            "you choose it.", muted=True)
+        drift_tip = ("Optional: the baseline drift slope of every cell (a straight line "
+                     "through the timepoints below) - in the graph builder ('drift' "
+                     "quantities) and, when you tick it in the export list, as its own "
+                     "workbook. Nothing is corrected unless you choose it.\n\n"
+                     "Baseline drift slope: a straight line is fitted through these "
                      "timepoints for every cell. Before 4.0 it was written with every export "
                      "(T2-T9); now it is an add-on: the graph builder offers it, and the "
                      "export list has it as 'Add-on: baseline drift slope'.")
@@ -2257,6 +2338,8 @@ class ClickWindow(QMainWindow):
         self._style_next_box()                  # colours made from the theme
         self._style_smart()
         self._style_preload_bar()
+        if self._guide_card is not None:
+            self._guide_card.restyle()
 
     def _style_preload_bar(self) -> None:
         """4.3: the thin preload bar - the theme's translucent accent (text stays
@@ -2277,7 +2360,15 @@ class ClickWindow(QMainWindow):
                 "border-radius: 4px; } "
                 f"QPushButton#smallPreviews:checked {{ background: {chunk}; }}")
             # (no bold when on: the wider letters were cut off)
-            btn.setMinimumWidth(btn.fontMetrics().horizontalAdvance(btn.text()) + 22)
+        # 4.4: both are as high as the theme's small text needs (again when it changes)
+        from PySide6.QtGui import QFont, QFontMetrics
+        fnt = QFont(bar.font())
+        fnt.setPointSizeF(TH.small_pt())
+        fm = QFontMetrics(fnt)
+        bar.setFixedHeight(max(11, int(fm.height())))
+        if btn is not None:
+            btn.setFixedHeight(bar.height() + 4)
+            btn.setMinimumWidth(fm.horizontalAdvance(btn.text()) + 22)
 
     def _fill_theme_menu(self) -> None:
         """View > Theme, built each time it opens (1.1: a palette found while the app
@@ -2393,6 +2484,12 @@ class ClickWindow(QMainWindow):
         a = QAction("How to use this window", self)
         a.triggered.connect(self._help)
         h.addAction(a)
+        self.act_guide = QAction("Show the guide again", self)     # 4.4: first-time guide
+        self.act_guide.setToolTip("The small card with the steps of each page ('First time "
+                                  "here?'), for this movie.")
+        self.act_guide.triggered.connect(self._show_guide_again)
+        h.addAction(self.act_guide)
+        h.setToolTipsVisible(True)
         a = QAction("About PeterPiper", self)                # V3.0: version, licence, how to cite
         a.triggered.connect(self._about)
         h.addAction(a)
@@ -2860,8 +2957,13 @@ class ClickWindow(QMainWindow):
         zw = "​"
         return text.replace("\\", "\\" + zw).replace("/", "/" + zw).replace("_", "_" + zw)
 
-    def set_status(self, text: str) -> None:
-        self.lbl_status.setText(self._breakable(text))
+    def set_status(self, text: str, short: Optional[str] = None) -> None:
+        """What just happened: line 2 of the message area under the page buttons - one
+        quiet line. A long message shows its first sentence (or `short`); the whole
+        text is on hover and behind 'More about this' (and in lbl_status.text())."""
+        if hasattr(self, "flow"):
+            self.flow.set_last(self._breakable(text),
+                               None if short is None else self._breakable(short))
 
     def _busy_now(self) -> bool:
         return self._runner is not None and self._runner.is_running()
@@ -3240,6 +3342,21 @@ class ClickWindow(QMainWindow):
     def _tool_clicked(self, key: str) -> None:
         self._set_tool(None if self.tool == key else key)
 
+    def _sync_tools_menu(self) -> None:
+        """4.4 'More tools': the menu's ticks and the button's words follow the tool
+        that is on ('More tools: Split', in that tool's colour) - never hidden."""
+        if not hasattr(self, "btn_tools"):
+            return
+        key = self.tool if self.tool in MORE_TOOLS else None
+        for k, a in self._tool_act.items():
+            a.setChecked(k == key)
+            a.setEnabled(self._tool_btn[k].isEnabledTo(self._tools_row))
+        self.btn_tools.setText(f"More tools: {TOOLS[key][0]}" if key else "More tools")
+        self.btn_tools.setProperty("toolOn", bool(key))
+        self.btn_tools.setStyleSheet(
+            f"QToolButton#moreTools {{ background: {TOOLS[key][1]}; color: white; "
+            f"font-weight: 800; border-radius: 4px; }}" if key else "")
+
     def _set_tool(self, key: Optional[str]) -> None:
         self._end_live()
         if key in ("remove", "resize", "split", "merge", "extend") and self.comp == "background":
@@ -3267,6 +3384,7 @@ class ClickWindow(QMainWindow):
             b.setStyleSheet(f"QPushButton {{ background: {col}; color: white; font-weight: 800; "
                             f"padding: 7px 2px; border-radius: 4px; }}" if on else
                             "QPushButton { padding: 6px 2px; }")     # 1.1: three in a row
+        self._sync_tools_menu()                       # 4.4: 'More tools: Split'
         self._link_from = None
         self._extend_k = None
         self._merge_k = None
@@ -3493,21 +3611,23 @@ class ClickWindow(QMainWindow):
                 f.set_next(f"Track {n} cell{'s' if n != 1 else ''}" if n else "Track cells",
                            n > 0 and bg)
             if not bg:
-                msg = ("Pick the background first: browse the green squares on the image "
-                       "(the slider on the right), then press +. Or draw your own.")
+                msg = ("Pick the background first: look at the green squares on the image, "
+                       "then press + on a dark, empty one. Or draw your own.")
             elif n == 0:
-                msg = ("Now the cells: pick the Compartment, turn on ADD and click each one - "
-                       "or press AUTO-DETECT.")
+                msg = ("Now the cells: press AUTO-DETECT - or turn on Add and click each "
+                       "cell.")
             elif not tracked and self._was_tracked:
                 what = "the tracking rules or settings" if self._stale_rules else "the ROIs"
                 msg = (f"You changed {what} - press Track {n} cells (TRACK & MEASURE again, "
                        f"about {eta} s).")
             elif not tracked:
-                msg = (f"{n} cell(s) outlined. Keep adding (switch Compartment for the others); "
-                       f"when done press Track {n} cells (about {eta} s).")
+                cells = f"{n} cell{'s' if n != 1 else ''}"
+                msg = (f"{cells} outlined. Remove any you don't want, then press "
+                       f"Track {cells}.")
             else:
-                msg = (f"{n} cells tracked. Changing an ROI here means tracking again; "
-                       f"Check {n} cells shows the traces.")
+                msg = (f"{n} cell{'s' if n != 1 else ''} tracked. Changing an outline here "
+                       f"means tracking again; Check {n} cell{'s' if n != 1 else ''} shows "
+                       f"the traces.")
         elif p == P_TRACK:
             f.set_next("Graphs & export", tracked)
             if not tracked and self._was_tracked:
@@ -3516,8 +3636,8 @@ class ClickWindow(QMainWindow):
             elif not tracked:
                 msg = f"Press TRACK & MEASURE (about {eta} s) to follow every cell."
             else:
-                msg = ("Press ▶ Play to check the outlines follow the cells; include / "
-                       "exclude cells and set the baseline in the list beside the traces.")
+                msg = ("Press ▶ Play to check the outlines follow the cells; untick the "
+                       "cells you don't want in the list beside the traces.")
         else:
             left = self._queue_left()
             if left is None:
@@ -3534,8 +3654,10 @@ class ClickWindow(QMainWindow):
             warn = self.exp.step_warning(short=True)    # 4.3: the time step changes
             if warn:
                 msg = warn
-        f.set_next_tip(NEXT_TIPS.get(p, ""))
+        f.set_next_tip(NEXT_TIPS.get(p, "") + (
+            f" About {eta} s for this movie." if p == P_DRAW and n and not tracked else ""))
         f.set_hint(msg)
+        self._guide_soon()                            # 4.4: its steps follow the work
 
     def _queue_left(self) -> Optional[int]:
         """Movies still to do in the queue after this one (None: not in a queue)."""
@@ -5136,8 +5258,9 @@ class ClickWindow(QMainWindow):
                   self._rows_box, self.btn_auto, self.det_box, self.btn_next, self.btn_skip,
                   self.picker, self.btn_bg_change, self.flow.btn_next,
                   self.btn_like, self.btn_quick, self.btn_like_undo,
-                  *self._tool_btn.values()):
+                  *self._tool_btn.values(), self.btn_tools):
             w.setEnabled(not on)
+        self._sync_tools_menu()                       # 4.4: its entries follow
         self.btn_export.setEnabled(not on and self.track is not None)
         self.btn_save.setEnabled(not on and any(self.cells))
         self._undo_state()
@@ -6751,6 +6874,113 @@ class ClickWindow(QMainWindow):
         super().showEvent(ev)
         if not self._offered:
             QTimer.singleShot(300, self._offer_previous_runs)
+        if not self._guide_counted:                   # 4.4: once per movie opened here
+            self._guide_counted = True
+            from . import guidecard as GC
+            self._guide_on = GC.movie_opened()
+        self._guide_soon()
+
+    def changeEvent(self, ev) -> None:                             # noqa: N802
+        super().changeEvent(ev)
+        from PySide6.QtCore import QEvent
+        if ev.type() in (QEvent.FontChange, QEvent.ApplicationFontChange) \
+                and hasattr(self, "_text_timer"):
+            self._text_timer.start()                  # 4.4: another text size
+
+    def _text_size_changed(self) -> None:
+        """4.4: what is sized from the text follows a new text size: the thin preload
+        bar, wrapped notes (their height), buttons that shorten their words, the guide
+        card. Once for the window, a moment after the change (not one call per label
+        while the whole program is restyled)."""
+        if self._closed:
+            return
+        self._style_preload_bar()
+        for lab in self.findChildren(W.FitLabel):
+            lab._fit()
+        for b in self.findChildren(_ElideButton):
+            b._elide()
+        self._guide_soon()
+
+    def eventFilter(self, obj, ev) -> bool:                        # noqa: N802
+        kind = ev.type()
+        if kind == QEvent.Resize and obj is getattr(self, "btn_tools", None):
+            for k in MORE_TOOLS:                      # (their old buttons, never shown,
+                self._tool_btn[k].resize(obj.size())  # stand in for 'More tools')
+        elif kind in (QEvent.Resize, QEvent.LayoutRequest) and getattr(
+                self, "_guide_on", False):
+            self._guide_soon()                        # the card keeps to a free place
+        return False
+
+    # ------------------------------------------------- 4.4 the first-time guide
+    def guide_shown(self) -> bool:
+        return self._guide_card is not None and not self._guide_card.isHidden()
+
+    def _guide_soon(self) -> None:
+        if (getattr(self, "_guide_on", False)
+                or getattr(self, "_guide_card", None) is not None) \
+                and not self._guide_timer.isActive():      # (never put off by more events)
+            self._guide_timer.start()
+
+    def _place_guide(self) -> None:
+        """The card 'First time here?  Step 2 of 4' for the page shown. It is never in
+        a layout (nothing moves, no scroll bar): it lies over the free bottom of the
+        side panel - or, when the panel is full, in the image's top right corner."""
+        from PySide6.QtCore import QPoint
+        card = self._guide_card
+        if self._closed or not self._guide_on or self._page in self._guide_done \
+                or not self.isVisible():
+            if card is not None:
+                card.hide()
+            return
+        from . import guidecard as GC
+        if card is None:
+            card = self._guide_card = GC.GuideCard(self)
+            card.got_it.connect(self._guide_got_it)
+            card.never.connect(self._guide_never)
+        n = sum(1 for c in self.cells if c)
+        card.set_steps(self._page, GC.steps(self._page, self.background is not None, n,
+                                            self.track is not None))
+        vp = self._side_scroll.viewport()
+        page = self._pages[self._page]
+        bottom = 0
+        for c in page.children():
+            if isinstance(c, QWidget) and not c.isHidden():
+                bottom = max(bottom, c.geometry().bottom())
+        bottom = page.mapTo(vp, QPoint(0, bottom)).y()
+        width = max(200, vp.width() - 12)
+        h = card.height_for(width)
+        bar = self._side_scroll.verticalScrollBar()
+        if vp.height() - bottom >= h + 16 and not (bar.isVisible() and bar.maximum() > 0):
+            pos, where = vp.mapTo(self, QPoint(6, vp.height() - h - 6)), "panel"
+        else:
+            width = int(min(330, max(220, self.view.width() * 0.45)))
+            h = card.height_for(width)
+            pos = self.view.mapTo(self, QPoint(self.view.width() - width - 10, 10))
+            where = "image"
+        self._guide_where = where
+        card.setGeometry(pos.x(), pos.y(), width, h)
+        card.show()
+        card.raise_()
+
+    def _guide_got_it(self) -> None:
+        """'Got it': gone on this page, for this movie."""
+        self._guide_done.add(self._page)
+        self._place_guide()
+
+    def _guide_never(self) -> None:
+        """'Don't show again' (Help > Show the guide again still brings it back)."""
+        from . import guidecard as GC
+        GC.never_again()
+        self._guide_on = False
+        self._place_guide()
+        self.set_status("The guide will not show by itself again. To see it: Help > "
+                        "Show the guide again.")
+
+    def _show_guide_again(self) -> None:
+        """Help > Show the guide again: back for this movie, on every page."""
+        self._guide_on = True
+        self._guide_done.clear()
+        self._place_guide()
 
     def _offer_previous_runs(self) -> None:
         """Once, right after the window opens: if this .nd2 was analysed before,
@@ -6935,7 +7165,8 @@ class ClickWindow(QMainWindow):
             "drawn and followed on), turn on ADD "
             "(it turns green; click it again to stop) and click each one: the ROI is drawn "
             "around your click (scroll right after to make it bigger / smaller). REMOVE (red) "
-            "deletes ROIs; DRAW BY HAND (orange) for awkward shapes; RESIZE (purple) any cell "
+            "deletes ROIs. Under MORE TOOLS: DRAW BY HAND (orange) for awkward shapes; "
+            "RESIZE (purple) any cell "
             "with the wheel, no limit; SPLIT (teal) - drag a line across an ROI to cut it into "
             "two cells; MERGE (blue) - click two ROIs next to each other that are one cell: "
             "they become one (it keeps the first one's number); ADD TO CELL (pink) - click "

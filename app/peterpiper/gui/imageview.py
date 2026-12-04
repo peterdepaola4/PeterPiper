@@ -276,7 +276,8 @@ class ScaleBar(QWidget):
 
         # ticks
         f = QFont(self.font())
-        f.setPointSizeF(max(7.0, f.pointSizeF() - 1.5))
+        from . import theme as TH                 # 4.4: the theme's small size
+        f.setPointSizeF(TH.small_pt(f.pointSizeF() if f.pointSizeF() > 0 else None))
         p.setFont(f)
         tc = QColor(text)
         tc.setAlpha(170)
@@ -750,6 +751,8 @@ class ImageView(QWidget):
         """Zoomed in past the display copy's resolution: show the full frame."""
         if getattr(self, "_showing_preview", False) and not self._use_preview():
             self._render()
+        if getattr(self, "_bg_items", None):          # 4.4: the 'BG n' names stay inside
+            self._place_bg_labels()
 
     def _render(self) -> None:
         if not self._planes:
@@ -1002,12 +1005,34 @@ class ImageView(QWidget):
             lab.setFont(f)
             lab.setZValue(30)
             lab.setPos(float(x0), float(y0))
+            lab._bg_xy = (float(x0), float(y0))
             plus = _PlusItem()
             plus.setPos(float(x1), (y0 + y1) / 2.0)
             for g in (rect, lab, plus):
                 self.vb.addItem(g)
             self._bg_items.append((rect, lab, plus))
+        self._place_bg_labels()
         self.set_bg_current(current)
+
+    def _place_bg_labels(self) -> None:
+        """4.4: a 'BG n' name sits above its square - or, when the square is so near
+        the top of the image that the name would be cut off there, inside the
+        square at its top left corner."""
+        try:
+            px_h = float(self.vb.viewPixelSize()[1])      # image pixels per screen pixel
+        except Exception:                                 # noqa: BLE001
+            return
+        if not np.isfinite(px_h) or px_h <= 0:
+            return
+        for _rect, lab, _plus in self._bg_items:
+            x0, y0 = getattr(lab, "_bg_xy", (None, None))
+            if x0 is None:
+                continue
+            need = float(lab.boundingRect().height()) * px_h
+            inside = y0 - need < 0.0
+            if getattr(lab, "_bg_inside", None) != inside:
+                lab._bg_inside = inside
+                lab.setAnchor((0.0, 0.0) if inside else (0.0, 1.0))
 
     def set_bg_current(self, i: int) -> None:
         """Emphasise candidate i (0-based): brighter fill, solid thick outline."""

@@ -2496,6 +2496,9 @@ class ClickWindow(QMainWindow):
                                   "here?'), for this movie.")
         self.act_guide.triggered.connect(self._show_guide_again)
         h.addAction(self.act_guide)
+        from .. import firstlook                    # 4.4: the picture guide and its movie
+        self._first_look_actions = firstlook.add_to_menu(h, self)   # (when the files are there)
+        h.addSeparator()
         h.setToolTipsVisible(True)
         a = QAction("About PeterPiper", self)                # V3.0: version, licence, how to cite
         a.triggered.connect(self._about)

@@ -103,6 +103,25 @@ def part_b(app):
         FL.FOLDER = real_folder
 
 
+def part_b2(app):
+    """The analysis window's Help menu holds the same two entries."""
+    src = (REPO / "app" / "peterpiper" / "gui" / "clickwin.py").read_text(encoding="utf-8")
+    i = src.index('addMenu("&Help")')
+    block = src[i:i + 1400]
+    ok("B Help (analysis window): the First look entries are added right after 'Show the "
+       "guide again'",
+       "firstlook.add_to_menu(h, self)" in block
+       and block.index("Show the guide again") < block.index("firstlook.add_to_menu")
+       < block.index("About PeterPiper"))
+    from PySide6.QtWidgets import QMenu
+    m = QMenu()
+    acts = FL.add_to_menu(m, None)
+    ok("B ... as two menu entries with a hover each",
+       [a.text() for a in acts] == ["First look: picture guide (PDF)",
+                                    "First look: 1-minute movie"]
+       and all(a.toolTip() for a in acts))
+
+
 def part_c():
     import build_zip as bz
     ship = [f for f in bz.files_to_ship() if f.startswith("docs/guide/")]
@@ -114,6 +133,7 @@ def main():
     app = QApplication.instance() or QApplication([])
     part_a()
     part_b(app)
+    part_b2(app)
     part_c()
     print(f"\n{N[0] - len(FAILS)} / {N[0]} checks passed")
     for f in FAILS:

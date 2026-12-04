@@ -161,7 +161,7 @@ class AdminDialog(QDialog):
              "much space their PeterPiper data uses, movies that are missing, and who has "
              "no back-up."),
             ("share", "Share with everyone",
-             "Give everyone your saved settings and Prism templates", self._share,
+             "Give everyone your settings, taught movies, Prism templates", self._share,
              "Copy saved settings and Prism style templates from your profile to every "
              "person. Nothing of theirs is replaced."),
             ("backup", "Back up the lab",
@@ -699,7 +699,7 @@ class ShareDialog(QDialog):
                                  "Copy the ticked things into every person's profile.",
                                  strong=True)
         lay.addLayout(_close_row(self, self.btn_give))
-        self.setMinimumWidth(720)
+        self.setMinimumWidth(940)
         self._update()
 
     def ticked(self) -> Dict[str, List[str]]:

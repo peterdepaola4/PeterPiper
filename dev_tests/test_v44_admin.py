@@ -904,12 +904,12 @@ def part_f():
     a_tpl.write_bytes(b"alex's own look")
     sam0 = snapshot(sam / "Saved settings", sam / "Prism style templates")
     ok("F the categories are a list (a new one is one more entry)",
-       [k.key for k in labadmin.SHARE_KINDS] == ["settings", "templates"])
+       [k.key for k in labadmin.SHARE_KINDS] == ["settings", "taught", "templates"])
     dlg = AD.ShareDialog()
     dlg.show()
     pump(3)
     ok("F the window: one box per category with Sam's files; 'Give' greyed until one is "
-       "ticked", list(dlg.lists) == ["settings", "templates"]
+       "ticked", list(dlg.lists) == ["settings", "taught", "templates"]
        and [dlg.lists["settings"].item(i).text() for i in range(2)] == ["Fast", "Slow"]
        and dlg.lists["templates"].item(0).text() == "Lab look" and not dlg.btn_give.isEnabled()
        and "Alex" in dlg.lbl_to.text() and "Jo" in dlg.lbl_to.text(), dlg.lbl_to.text())
@@ -957,6 +957,33 @@ def part_f():
     ok("F Sam's own files are untouched",
        not differences(sam0, snapshot(sam / "Saved settings", sam / "Prism style templates")))
     dlg.close()
+    # the kinds of movie Sam taught (teach.py) are a category too
+    from peterpiper import teach as TE
+    from peterpiper.config import Settings as _S
+    from peterpiper.rules import TrackRule
+    st = _S()
+    st.track_rules = [TrackRule("nucleus", 0, "only").to_dict(["Green", "Red"])]
+    kind = TE.save("Green nuclei", st, ["Green", "Red"], n_cells=12, n_out=2)
+    dlg = AD.ShareDialog()
+    dlg.show()
+    pump(2)
+    ok("F a taught kind of movie shows in its own box",
+       [dlg.lists["taught"].item(i).text() for i in range(dlg.lists["taught"].count())]
+       == ["Green nuclei"])
+    shot(dlg, "share_taught_midnight")
+    dlg.tick_all("taught")
+    dlg.btn_give.click()
+    pump(2)
+    there = alex / TE.FOLDER / kind.path.name
+    ok("F ... given: Alex and Jo have the same file", there.read_bytes() == kind.path.read_bytes()
+       and (jo / TE.FOLDER / kind.path.name).exists(), dlg.lbl_note.text())
+    dlg.close()
+    users.activate("Alex")
+    got = TE.listing(["Green", "Red"])
+    ok("F ... and Alex finds it under 'Do it like ...' (it fits a Green + Red movie)",
+       [k.name for k in got] == ["Green nuclei"] and got[0].fits(["Green", "Red"])
+       and not got[0].fits(["Blue"]), [k.name for k in got])
+    unlock_sam()
     # people who left get nothing
     labadmin.mark_left("Jo")
     setting(sam, "New one", speed=7)

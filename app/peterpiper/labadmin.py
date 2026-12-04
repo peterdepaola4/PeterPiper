@@ -40,10 +40,10 @@ LAB OVERVIEW.
     back-up or second copy set. Only reads. overview_rows(rows) -> a table for Excel.
 
 SHARE WITH EVERYONE.
-    SHARE_KINDS                    the categories: each is a folder of a profile and a
-                                   file pattern. A NEW CATEGORY IS ONE MORE ENTRY IN
-                                   THAT LIST (see the note there - e.g. the taught
-                                   kinds of movie of teach.py).
+    SHARE_KINDS                    the categories (saved settings, taught kinds of
+                                   movie, Prism style templates): each is a folder of
+                                   a profile and a file pattern. A NEW CATEGORY IS ONE
+                                   MORE ENTRY IN THAT LIST.
     share_items(kind) / give({kind: [file names]}, to=None)
                                    copies; a person's own file of the same name is
                                    never replaced: the shared one is added next to it
@@ -511,13 +511,15 @@ class ShareKind:
 
 
 # THE CATEGORIES. A new one is ONE MORE ENTRY HERE - the Share window, give() and
-# its summary read this list and need no other change. E.g. the taught kinds of
-# movie (module teach.py), once they are kept as files in a profile's sub-folder:
-#     ShareKind("taught", "Taught kinds of movie", "<their sub-folder>", "*.json",
-#               "What PeterPiper was taught about a kind of movie."),
+# its summary read this list and need no other change.
 SHARE_KINDS: List[ShareKind] = [
     ShareKind("settings", "Saved settings", "Saved settings", "*.json",
               "Analysis and plot settings you saved under a name.", _name_inside_json),
+    # the kinds of movie you taught (teach.py: one file each in teach.FOLDER) - the
+    # others then find them under 'Do it like ...' on a movie with those channels
+    ShareKind("taught", "Taught kinds of movie", "Taught movies", "*.json",
+              "How you did a kind of movie ('Teach PeterPiper this kind of movie') - "
+              "everyone can then pick it under 'Do it like ...'.", _name_inside_json),
     ShareKind("templates", "Prism style templates", "Prism style templates", "*.prism",
               "The Prism files that give every exported .prism its look."),
 ]

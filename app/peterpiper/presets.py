@@ -44,16 +44,23 @@ def safe_name(name: str) -> str:
     return keep[:80] or "settings"
 
 
-def save(path, name: str, analysis: Optional[Settings] = None,
-         plot: Optional[dict] = None) -> str:
-    """Write a settings file (never overwrites: adds _2, _3 ...). Returns its path."""
-    from .safety import new_output_file
+def make_blob(name: str, analysis: Optional[Settings] = None,
+              plot: Optional[dict] = None) -> dict:
+    """What a settings file holds (also the base of a taught kind of movie, teach.py)."""
     blob = {"kind": KIND, "name": str(name), "version": __version__,
             "saved": dt.datetime.now().isoformat(timespec="seconds")}
     if analysis is not None:
         blob["analysis"] = dataclasses.asdict(analysis)
     if plot is not None:
         blob["plot"] = dict(plot)
+    return blob
+
+
+def save(path, name: str, analysis: Optional[Settings] = None,
+         plot: Optional[dict] = None) -> str:
+    """Write a settings file (never overwrites: adds _2, _3 ...). Returns its path."""
+    from .safety import new_output_file
+    blob = make_blob(name, analysis, plot)
     with new_output_file(Path(path)) as (used, stream):
         stream.write(json.dumps(blob, indent=1).encode("utf-8"))
     return str(used)

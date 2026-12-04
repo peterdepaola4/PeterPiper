@@ -1,14 +1,22 @@
 """
 4.4 "Quick mode: just pick" - a whole movie by one click per question.
 
-One window over the analysis window: a short question on top, two or three big
-pictures (or two big buttons beside a picture) to click - keys 1 / 2 / 3 do the
+One window over the analysis window: a short question on top, two to four big
+pictures (or two big buttons beside a picture) to click - keys 1 / 2 / 3 / 4 do the
 same -, a thin progress line, "Back" (one step) and "Stop here" (keeps what was
 done; the normal pages show it). No typing, no mouse wheel, nothing to read.
 
 The questions, in this order (a step with nothing to ask is skipped):
 
-  1  Where is the background?   the proposed squares (bgpropose, the picker's own)
+  0  Which picture shows your cells best?   one picture per channel (at most 4: the
+                                ones with the most signal), the SAME busy area in
+                                each, each with its own contrast. The click sets
+                                the main channel of the first rule (the rule row's
+                                own dropdown). Not asked after "Do it like ..." (the
+                                taught rules decide) or when cells are drawn already.
+  1  Where is the background?   the proposed squares (bgpropose, the picker's own),
+                                shown on every channel together, with the picker's
+                                own line under each ("Empty", "2 dim cells")
   2  Which outline fits best?   AUTO-DETECT, then the same cells outlined tighter /
                                 as found / wider (the 'Resize all cells together'
                                 notches)
@@ -17,71 +25,152 @@ The questions, in this order (a step with nothing to ask is skipped):
                                 smallest and edge ones) - at most 8
   4  Did it follow the cell?    after TRACK & MEASURE, only the cells the checks
                                 flagged - at most 8; "Try to fix it" shows the ROI
-                                troubleshooter's ideas as pictures
+                                troubleshooter's ideas as pictures, each under its
+                                own name and on the channel it follows the cell on.
+                                A cell that leaves the picture: only Keep it /
+                                Leave it out.
 
-then "Done: N cells followed" - See the graphs / Teach PeterPiper this kind of movie.
+then "Done: N cells followed" (with the channel, and one line when many cells are
+dim against the background or something bright crossed the background) - See the
+graphs / Teach PeterPiper this kind of movie.
 
 EVERY answer calls the analysis window's own methods - the ones its buttons call
-(_accept_background, _auto_select / _use_detector, the Resize tool with 'Resize all'
-and the wheel's _on_wheel, _set_include, _track, _use_cell_overrides) - so a movie
-done here and the same choices made by hand give the same ROIs and numbers, and
-are written into the run and its Methods the same way. Nothing is computed here
-except which pictures to show and which cells to ask about.
+(the rule row's channel dropdown, _accept_background, _auto_select / _use_detector,
+the Resize tool with 'Resize all' and the wheel's _on_wheel, _set_include, _track,
+_use_cell_overrides) - so a movie done here and the same choices made by hand give
+the same ROIs and numbers, and are written into the run and its Methods the same
+way. Nothing is computed here except which pictures to show (and how bright) and
+which cells to ask about.
+
+Pictures: each one has its own brightness range - from the image's background level
+up to the brightest part of THAT picture, never less than FLOOR_SD x the noise (an
+empty picture stays dark) and never more than SUBJECT_X x the cell the question is
+about (a bright neighbour does not hide it).
 
     dlg = QuickPick(window); dlg.exec()      # dlg.want_teach: 'Teach ...' was pressed
-Tests: dlg.kind, dlg.question(), dlg.choices, dlg.press(i), dlg.back(), dlg.busy().
+Tests: dlg.kind, dlg.question(), dlg.hint(), dlg.choices, dlg.press(i), dlg.back(),
+dlg.busy(), dlg.pics (the pictures of the question), dlg.notes() (the end card).
 """
 from __future__ import annotations
 
+import dataclasses
 import threading
+import time
 from typing import Callable, List, Optional, Sequence
 
 import numpy as np
-from PySide6.QtCore import QRectF, Qt, QTimer, Signal
-from PySide6.QtGui import QColor, QImage, QPainter, QPainterPath, QPen
-from PySide6.QtWidgets import (QDialog, QFrame, QGridLayout, QHBoxLayout, QLabel,
-                               QProgressBar, QPushButton, QSizePolicy, QVBoxLayout, QWidget)
+from PySide6.QtCore import QEventLoop, QRectF, Qt, QTimer, Signal
+from PySide6.QtGui import QBrush, QColor, QPainter, QPainterPath, QPen
+from PySide6.QtWidgets import (QApplication, QDialog, QFrame, QGridLayout, QHBoxLayout,
+                               QLabel, QProgressBar, QPushButton, QSizePolicy, QVBoxLayout,
+                               QWidget)
 
 from .. import retrack as RT
 from .. import trouble as TB
 from ..manual import resize_roi
 from . import theme as TH
+from . import widgets as W
 from .tips import tip
 from .troubledlg import Thumb, _grey
 
 MARK = "#FFD23F"                 # the cell (or outline) the question is about
 OTHER = "#6FA8FF"                # the other cells in a wide picture
 SQUARE = "#34D399"               # a proposed background square
+EDGE = "#FF8A3D"                 # the edge of the image (a cell that leaves the picture)
 MAX_ASK = 8                      # at most this many keep / follow questions each
 FIX_IDEAS = 4                    # troubleshooter ideas tried for 'Try to fix it'
 OUTLINES = ((-2, "Tighter"), (0, "As found"), (2, "Wider"))
 WIDTH, HEIGHT = 1060, 620
+STRIP = 18                       # the caption's strip UNDER a picture (never on the cell)
+FLOOR_SD = 12.0                  # a picture's range reaches at least this many noise SDs
+SUBJECT_X = 4.0                  # ... and at most this many times the cell asked about
+BG_SD = 25.0                     # the background question: every channel up to this
+GAMMA = 0.8
+MAX_CHANNELS = 4                 # 'Which picture shows your cells best?': at most 4 cards
+AREA_UM = 150.0                  # ... each showing the same square of this side
+AREA_PCT, AREA_GAMMA = 99.5, 0.6 # ... a little softer than a cell's picture: with one very
+#                                  bright cell in it the dimmer ones still show
+SLOW_S = 0.3                     # an answer that took longer: clicks made meanwhile are dropped
+# the thin progress line is filled by stage, so it never jumps or goes backwards
+P_CHANNEL, P_BACKGROUND, P_FIND, P_OUTLINE, P_KEEP, P_TRACK, P_CHECK = \
+    0.0, 0.08, 0.16, 0.22, 0.30, 0.50, 0.75
 
 
 # ==========================================================================
 #  Pictures
 # ==========================================================================
-def levels(plane: np.ndarray) -> tuple:
-    """Display range of a whole image (1st - 99.7th percentile, every 4th pixel)."""
-    sub = np.asarray(plane)[::4, ::4]
-    lo, hi = (float(v) for v in np.percentile(sub, [1.0, 99.7]))
-    return lo, max(hi, lo + 1.0)
+def plane_stats(plane: np.ndarray) -> tuple:
+    """(lo, background, noise SD) of a whole image, from its darker half only (every
+    4th pixel): the 1st percentile, the median and (median - 1st percentile) / 2.33 -
+    bright cells do not move any of them."""
+    a = np.asarray(plane)
+    sub = a[::4, ::4] if min(a.shape) >= 400 else a
+    p1, p50 = (float(v) for v in np.percentile(sub, [1.0, 50.0]))
+    return p1, p50, max((p50 - p1) / 2.326, 0.5)
 
 
-def grey(a: np.ndarray, lo: float, hi: float, gamma: float = 1.0) -> QImage:
-    if gamma == 1.0:
-        return _grey(a, lo, hi)
-    v = np.clip((np.asarray(a, np.float32) - lo) / max(hi - lo, 1e-6), 0.0, 1.0) ** gamma
-    return _grey(v, 0.0, 1.0)
+def crop_levels(stats: tuple, crop: np.ndarray, subject: Optional[np.ndarray] = None,
+                floor: float = FLOOR_SD, cap: float = SUBJECT_X, pct: float = 99.8) -> tuple:
+    """The display range (lo, hi) of ONE picture: from the image's background level up
+    to the brightest part of this crop (its 99.8th percentile) - at least `floor`
+    noise SDs above the background, so an empty picture stays dark, and at most `cap`
+    times the brightness of the cell the question is about (`subject`: its pixels),
+    so a bright neighbour does not turn it black."""
+    lo, bg, sd = stats
+    c = np.asarray(crop)
+    top = float(np.percentile(c, pct)) if c.size else bg
+    if subject is not None and np.size(subject):
+        s = float(np.percentile(np.asarray(subject), 99.5))
+        top = min(top, bg + cap * max(s - bg, 0.0))
+    return lo, max(top, bg + floor * sd, lo + 1.0)
 
 
-def square(cy: float, cx: float, half: float, H: int, W: int) -> tuple:
+def to_grey(a: np.ndarray, lo: float, hi: float, gamma: float = GAMMA) -> tuple:
+    """(QImage, its 8-bit pixels) of an image shown from lo (black) to hi (white)."""
+    v = np.clip((np.asarray(a, np.float32) - lo) / max(hi - lo, 1e-6), 0.0, 1.0)
+    if gamma != 1.0:
+        v = v ** gamma
+    px = np.ascontiguousarray(np.round(v * 255.0).astype(np.uint8))
+    return _grey(px, 0.0, 255.0), px
+
+
+def square(cy: float, cx: float, half: float, H: int, W: int, clip: bool = True) -> tuple:
     """A square box (y0, x0, y1, x1) of side 2 x half around (cy, cx), moved inside
-    the image (smaller only when the image is)."""
+    the image (smaller only when the image is). clip=False: where it is, also when
+    it reaches beyond the image (a cell that leaves the picture)."""
+    if not clip:
+        side = int(max(8, round(2 * half)))
+        y0, x0 = int(round(cy - side / 2)), int(round(cx - side / 2))
+        return y0, x0, y0 + side, x0 + side
     side = int(max(8, min(2 * half, H, W)))
     y0 = int(np.clip(round(cy - side / 2), 0, H - side))
     x0 = int(np.clip(round(cx - side / 2), 0, W - side))
     return y0, x0, y0 + side, x0 + side
+
+
+def crop_of(plane: np.ndarray, box: tuple, fill: float) -> tuple:
+    """(plane[y0:y1, x0:x1], None) - or, for a box that reaches beyond the image, the
+    crop with `fill` outside and the part that IS image as (y0, x0, y1, x1) in crop
+    pixels."""
+    H, W = plane.shape[-2:]
+    y0, x0, y1, x1 = (int(v) for v in box)
+    a, b, c, d = max(0, y0), max(0, x0), min(H, y1), min(W, x1)
+    if (a, b, c, d) == (y0, x0, y1, x1):
+        return np.asarray(plane[y0:y1, x0:x1]), None
+    out = np.full((y1 - y0, x1 - x0), float(fill), np.float32)
+    if c > a and d > b:
+        out[a - y0:c - y0, b - x0:d - x0] = plane[a:c, b:d]
+    return out, (a - y0, b - x0, c - y0, d - x0)
+
+
+def roi_pixels(plane: np.ndarray, roi) -> Optional[np.ndarray]:
+    """The pixels of `plane` inside an ROI (None when it has none)."""
+    try:
+        y0, x0, y1, x1 = (int(v) for v in roi.bbox)
+        got = np.asarray(plane[y0:y1, x0:x1])[np.asarray(roi.mask, bool)]
+        return got if got.size else None
+    except Exception:                                              # noqa: BLE001
+        return None
 
 
 def roi_paths(roi, y0: int, x0: int) -> List[QPainterPath]:
@@ -102,14 +191,73 @@ def roi_paths(roi, y0: int, x0: int) -> List[QPainterPath]:
     return out
 
 
+def busy_area(stack: np.ndarray, chans: Sequence[int], side: int) -> tuple:
+    """The square (y0, x0, y1, x1) of `side` pixels that holds the most cells over the
+    channels `chans` of a (C, H, W) frame: in each channel the share of clearly
+    bright pixels (6 noise SDs above its background) in the square, as a part of
+    that channel's best square - added up. So it has something to see in as many
+    channels as possible and is not an empty corner."""
+    _C, H, Wd = stack.shape
+    side = int(max(8, min(side, H, Wd)))
+    f = max(1, min(H, Wd) // 480)
+    s = max(1, side // f)
+    score = None
+    for c in chans:
+        sub = np.asarray(stack[int(c)])[::f, ::f]
+        _lo, bg, sd = plane_stats(sub)
+        bright = (sub > bg + 6.0 * sd).astype(np.float32)
+        ii = np.pad(bright.cumsum(0).cumsum(1), ((1, 0), (1, 0)))
+        h, w = bright.shape
+        s_ = min(s, h, w)
+        win = ii[s_:, s_:] - ii[:-s_, s_:] - ii[s_:, :-s_] + ii[:-s_, :-s_]
+        top = float(win.max())
+        if top <= 0:
+            continue
+        score = win / top if score is None else score + win / top
+    if score is None:
+        return square(H / 2.0, Wd / 2.0, side / 2.0, H, Wd)
+    iy, ix = np.unravel_index(int(np.argmax(score)), score.shape)
+    return square(iy * f + side / 2.0, ix * f + side / 2.0, side / 2.0, H, Wd)
+
+
+def signal_of(plane: np.ndarray) -> float:
+    """How much there is to see in a channel: the share of clearly bright pixels."""
+    a = np.asarray(plane)
+    f = max(1, min(a.shape) // 480)
+    sub = a[::f, ::f]
+    _lo, bg, sd = plane_stats(sub)
+    return float((sub > bg + 6.0 * sd).mean())
+
+
+def few_words(text: str, n: int = 4, chars: int = 26) -> str:
+    """An idea's own label as a card's label: first letter big, the bracket dropped
+    and cut to n words when it is long."""
+    t = " ".join(str(text).split())
+    if len(t.split()) > n or len(t) > chars:
+        t = t.split(" (")[0]
+    words = t.split()
+    if len(words) > n:
+        t = " ".join(words[:n]).rstrip(",")
+    return t[:1].upper() + t[1:]
+
+
 class Pic(Thumb):
     """troubledlg.Thumb, drawn smoothly at a large size, with a second set of
-    (thinner) outlines for the other cells of a wide picture."""
+    (thinner) outlines for the other cells of a wide picture; the caption sits in
+    a strip UNDER the picture; the part of a picture that lies beyond the image is
+    hatched, with a dashed line along the image's edge."""
 
-    def __init__(self, size: int, parent=None) -> None:
+    def __init__(self, size: int, strip: int = 0, parent=None) -> None:
         super().__init__(size, parent)
+        self.side, self.strip = int(size), int(strip)
+        self.setFixedSize(self.side, self.side + self.strip)
         self.others: List[QPainterPath] = []
         self.other_colour = QColor(OTHER)
+        self.inside: Optional[tuple] = None      # (y0, x0, y1, x1) of the image, crop px
+        self.box: tuple = ()                     # the part of the image shown
+        self.lohi: tuple = ()                    # its display range
+        self.px: Optional[np.ndarray] = None     # its 8-bit pixels (as drawn, unscaled)
+        self.channel = ""                        # what it shows
 
     def set_others(self, paths, colour: str = OTHER) -> None:
         self.others, self.other_colour = list(paths or []), QColor(colour)
@@ -119,14 +267,30 @@ class Pic(Thumb):
         p = QPainter(self)
         p.setRenderHint(QPainter.Antialiasing)
         p.setRenderHint(QPainter.SmoothPixmapTransform)
-        r = QRectF(0, 0, self.width(), self.height())
+        r = QRectF(0, 0, self.side, self.side)
         p.fillRect(r, QColor("#000000"))
         if self.img is not None:
             p.drawImage(r, self.img)
-            sx = self.width() / max(self.img.width(), 1)
-            sy = self.height() / max(self.img.height(), 1)
+            sx = self.side / max(self.img.width(), 1)
+            sy = self.side / max(self.img.height(), 1)
             p.save()
+            p.setClipRect(r)
             p.scale(sx, sy)
+            if self.inside is not None:          # beyond the image: hatched, a dashed edge
+                iy0, ix0, iy1, ix1 = self.inside
+                full = QPainterPath()
+                full.addRect(QRectF(0, 0, self.img.width(), self.img.height()))
+                img = QPainterPath()
+                img.addRect(QRectF(ix0, iy0, ix1 - ix0, iy1 - iy0))
+                out = full.subtracted(img)
+                p.fillPath(out, QColor(20, 24, 34))
+                hatch = QBrush(QColor(EDGE), Qt.BDiagPattern)
+                hatch.setTransform(hatch.transform().scale(1.0 / max(sx, 1e-6),
+                                                           1.0 / max(sy, 1e-6)))
+                p.fillPath(out, hatch)
+                pen = QPen(QColor(EDGE), 2.4 / max(sx, 1e-6), Qt.DashLine)
+                p.setPen(pen)
+                p.drawRect(QRectF(ix0, iy0, ix1 - ix0, iy1 - iy0))
             if self.others:
                 p.setPen(QPen(self.other_colour, 1.2 / max(sx, 1e-6)))
                 for path in self.others:
@@ -135,24 +299,24 @@ class Pic(Thumb):
             for path in self.paths:
                 p.drawPath(path)
             p.restore()
-        if self.caption:
+        if self.caption and self.strip:
             f = p.font()
             f.setBold(True)
             p.setFont(f)
-            box = QRectF(0, self.height() - 22, self.width(), 22)
-            p.fillRect(box, QColor(0, 0, 0, 150))
-            p.setPen(QColor("#FFFFFF"))
-            p.drawText(box.adjusted(6, 0, -6, 0), Qt.AlignVCenter | Qt.AlignLeft, self.caption)
+            p.setPen(QColor(TH.current().text))
+            p.drawText(QRectF(0, self.side, self.side, self.strip),
+                       Qt.AlignVCenter | Qt.AlignHCenter, self.caption)
         p.end()
 
 
 class Card(QFrame):
-    """One picture choice: its pictures, a number (the key) and one or two words.
-    One click anywhere on it answers the question."""
+    """One picture choice: its pictures, a number (the key), one or two words and -
+    when there is something to say - one small line under them. One click anywhere
+    on it answers the question."""
     clicked = Signal()
 
     def __init__(self, key: int, label: str, pics: Sequence[Pic], cols: int = 1,
-                 tip_text: str = "") -> None:
+                 tip_text: str = "", sub: str = "", pt: int = 14) -> None:
         super().__init__()
         self.setObjectName("quickCard")
         self.setCursor(Qt.PointingHandCursor)
@@ -164,7 +328,7 @@ class Card(QFrame):
             f"QFrame#quickCard QLabel{{border:none;background:transparent;}}")
         lay = QVBoxLayout(self)
         lay.setContentsMargins(10, 10, 10, 8)
-        lay.setSpacing(8)
+        lay.setSpacing(6)
         grid = QGridLayout()
         grid.setContentsMargins(0, 0, 0, 0)
         grid.setSpacing(6)
@@ -176,11 +340,17 @@ class Card(QFrame):
         row.addStretch(1)
         row.addWidget(key_badge(key))
         self.lbl = QLabel(label)
-        self.lbl.setStyleSheet("QLabel{font-size:14pt;font-weight:700;border:none;"
+        self.lbl.setStyleSheet(f"QLabel{{font-size:{int(pt)}pt;font-weight:700;border:none;"
                                "background:transparent;}")
         row.addWidget(self.lbl)
         row.addStretch(1)
         lay.addLayout(row)
+        self.lbl_sub = QLabel(sub)
+        self.lbl_sub.setAlignment(Qt.AlignCenter)
+        self.lbl_sub.setStyleSheet(f"QLabel{{color:{t.muted};font-size:10pt;border:none;"
+                                   "background:transparent;}")
+        self.lbl_sub.setVisible(bool(sub))
+        lay.addWidget(self.lbl_sub)
         tip(self, (tip_text + "<br>" if tip_text else "") + f"Click it (or press {key}).",
             label)
 
@@ -229,7 +399,7 @@ def unsure_cells(ks: Sequence[int], rois: Sequence, bright: Sequence[float], sha
     a = np.array([float(r.area) for r in rois], float)
     b = np.array([float(v) for v in bright], float)
     ma, mb = float(np.median(a)), float(np.median(b))
-    H, W = shape
+    H, W_ = shape
     edge = int(round(6.0 / max(float(um), 1e-6)))
     out = []
     for i, k in enumerate(ks):
@@ -241,12 +411,26 @@ def unsure_cells(ks: Sequence[int], rois: Sequence, bright: Sequence[float], sha
         if ma > 0 and a[i] > 1.7 * ma:
             sc = max(sc, min(1.0, a[i] / ma - 1.0))
         y0, x0, y1, x1 = rois[i].bbox
-        if y0 < edge or x0 < edge or y1 > H - edge or x1 > W - edge:
+        if y0 < edge or x0 < edge or y1 > H - edge or x1 > W_ - edge:
             sc = max(sc, 0.3)
         if sc > 0:
             out.append((-sc, int(k)))
     out.sort()
     return [k for _s, k in out[:n]]
+
+
+def bg_words(cand) -> str:
+    """The background picker's own line about a proposed square, in two or three
+    words: 'Empty' / '2 dim cells' / '2 dim, 1 BRIGHT cell'."""
+    n = int(getattr(cand, "n_dim", -1))
+    if n < 0:
+        return ""
+    if getattr(cand, "kind", "") == "empty":
+        return "Empty"
+    nb = int(getattr(cand, "n_bright", 0) or 0)
+    if nb:
+        return f"{n} dim, {nb} BRIGHT cell{'s' if nb != 1 else ''}"
+    return f"{n} dim cell{'s' if n != 1 else ''}"
 
 
 # ==========================================================================
@@ -257,13 +441,14 @@ class QuickPick(QDialog):
         super().__init__(parent if parent is not None else win)
         self.w = win
         self.want_teach = False
-        self.kind = "busy"                       # busy | background | outline | keep |
-        self.choices: List[tuple] = []           # follow | fix | end | stuck
+        self.kind = "busy"                       # busy | channel | background | outline |
+        self.choices: List[tuple] = []           # keep | follow | fix | end | stuck
         self.asked: List[dict] = []              # answers so far (for Back)
+        self.pics: List[Pic] = []                # the pictures of the question shown
         self.comps = list(win.rules) or ["nucleus"]
         self.comp = self.comps[0]
         own = bool(win._live(self.comp))         # cells are there already: not detected,
-        self.detect_tried: set = set()           # no outline / keep questions
+        self.detect_tried: set = set()           # no channel / outline / keep questions
         self.outline_pending = False
         self.keep_list: Optional[list] = [] if own else None
         self.keep_i = 0
@@ -272,15 +457,24 @@ class QuickPick(QDialog):
         self.follow_i = 0
         self.no_fix: set = set()
         self.fix: Optional[dict] = None
+        self.edge = False                        # the cell asked about leaves the picture
+        # the channel question: not after 'Do it like ...', not with cells drawn
+        self.channel_done = own or getattr(win, "_taught", None) is not None \
+            or len(win.exp.channels) < 2
+        self._area = None                        # the square every channel card shows
         self._det = None                         # the trained auto-detect used here
         self._unsure_res = None
         self._unsure_started = False
         self._bg_asked = False
         self._busy_text = "Getting ready ..."
+        self._busy_frac = 0.0
         self._closing = False
+        self._eating = False                     # clicks made while an answer worked
         self._held_box = None
+        self._notes: List[str] = []
         self.busy_bar: Optional[QProgressBar] = None
-        self._total = 0                          # questions known at the last question
+        self._frac = 0.0                         # the thin line (never backwards)
+        self._eta = W.TimeLeft()                 # 'Trying other ways ...'
         self.setWindowTitle("Quick mode: just pick")
         self.setModal(True)
         self.setFixedSize(WIDTH, HEIGHT)
@@ -320,13 +514,15 @@ class QuickPick(QDialog):
         self.bar.setStyleSheet("QProgressBar{min-height:0px;max-height:6px;border-radius:3px;"
                                "padding:0px;border:none;} "
                                "QProgressBar::chunk{border-radius:3px;}")
-        tip(self.bar, "How far you are: the questions answered so far.", "Progress")
+        tip(self.bar, "How far you are: the picture to follow, the background, the cells, "
+                      "following them, checking them.", "Progress")
         prow.addWidget(self.bar, 1)
         self.lbl_n = QLabel("")
         self.lbl_n.setStyleSheet(f"color:{t.muted};")
         self.lbl_n.setMinimumWidth(64)
         self.lbl_n.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
-        tip(self.lbl_n, "This question of the questions known so far.", "Progress")
+        tip(self.lbl_n, "Which question this is (and which of the cells asked about).",
+            "Progress")
         prow.addWidget(self.lbl_n)
         lay.addLayout(prow)
         lay.addSpacing(6)
@@ -358,14 +554,18 @@ class QuickPick(QDialog):
                 wd.setParent(None)
                 wd.deleteLater()
         self.choices = []
+        self.pics = []
+        self._notes = []
+        self.edge = False
 
-    def _head(self, kind: str, question: str, hint: str = "") -> None:
+    def _head(self, kind: str, question: str, hint: str = "",
+              frac: Optional[float] = None) -> None:
         self.kind = kind
         self.lbl_q.setText(question)
         self.lbl_hint.setText(hint)
         self.lbl_hint.setVisible(bool(hint))
         self.btn_back.setEnabled(bool(self.asked) and kind != "busy")
-        self._count()
+        self._count(frac)
 
     def _add(self, label: str, widget, fn: Callable[[], None]) -> None:
         self.choices.append((label, fn))
@@ -374,7 +574,7 @@ class QuickPick(QDialog):
             sig.connect(lambda *_a, fn=fn: self._clicked(fn))
 
     def _clicked(self, fn) -> None:
-        if not self._closing and self.kind not in ("busy", "stuck"):
+        if not self._closing and not self._eating and self.kind not in ("busy", "stuck"):
             fn()
 
     # ----------------------------------------------------------- for tests
@@ -384,12 +584,17 @@ class QuickPick(QDialog):
     def hint(self) -> str:
         return self.lbl_hint.text() if self.lbl_hint.isVisibleTo(self) else ""
 
+    def notes(self) -> List[str]:
+        """The small lines of the end card (the channel is in its hint)."""
+        return list(self._notes)
+
     def busy(self) -> bool:
         return self.kind == "busy"
 
     def press(self, i: int) -> bool:
-        """Choice i (1-based), as a click on it or the key 1 / 2 / 3."""
-        if self.kind in ("busy", "stuck") or not (1 <= int(i) <= len(self.choices)):
+        """Choice i (1-based), as a click on it or the key 1 / 2 / 3 / 4."""
+        if self._eating or self.kind in ("busy", "stuck") \
+                or not (1 <= int(i) <= len(self.choices)):
             return False
         self.choices[int(i) - 1][1]()
         return True
@@ -397,7 +602,7 @@ class QuickPick(QDialog):
     def keyPressEvent(self, e) -> None:                                # noqa: N802
         k = int(getattr(e.key(), "value", e.key()))
         one = int(getattr(Qt.Key_1, "value", Qt.Key_1))
-        if one <= k <= one + 2:
+        if one <= k <= one + MAX_CHANNELS - 1:
             self.press(k - one + 1)
             return
         if k in (int(getattr(Qt.Key_Return, "value", Qt.Key_Return)),
@@ -416,6 +621,11 @@ class QuickPick(QDialog):
                 box.show()
             except RuntimeError:
                 pass
+        try:                                     # the job row's 'done' note: not left behind
+            self.w._prow_timer.stop()
+            self.w._progress_idle()
+        except Exception:                                          # noqa: BLE001
+            pass
         super().done(r)
 
     # ----------------------------------------------------------------- flow
@@ -435,13 +645,19 @@ class QuickPick(QDialog):
         if bar is not None:
             try:
                 if self.fix is not None and self.fix.get("running"):
+                    f = float(self.fix.get("frac", 0.0))
                     bar.setRange(0, 1000)
-                    bar.setValue(int(1000 * float(self.fix.get("frac", 0.0))))
+                    bar.setValue(int(1000 * f))
+                    self._eta.feed(f)
+                    self.busy_time.setText(self._eta.text())
                 elif w._busy_now() or w.retracking():
                     src = w.progress.bar
                     bar.setRange(0, src.maximum())
                     bar.setValue(src.value())
                     self.busy_time.setText(w.progress.lbl_time.text())
+                    if self._busy_frac == P_TRACK and src.maximum() > 0:
+                        self._set_bar(P_TRACK + (P_CHECK - P_TRACK) * src.value()
+                                      / src.maximum())
             except RuntimeError:
                 pass
         if self._idle():
@@ -453,7 +669,7 @@ class QuickPick(QDialog):
                     keep_i=self.keep_i, follow_i=self.follow_i,
                     follow_list=None if self.follow_list is None else list(self.follow_list),
                     no_fix=set(self.no_fix), det=self._det, unsure=self._unsure_res,
-                    unsure_started=self._unsure_started)
+                    unsure_started=self._unsure_started, channel_done=self.channel_done)
 
     def _restore(self, f: dict) -> None:
         self.detect_tried, self.outline_pending = set(f["detect_tried"]), f["outline_pending"]
@@ -461,24 +677,44 @@ class QuickPick(QDialog):
         self.follow_list, self.follow_i = f["follow_list"], f["follow_i"]
         self.no_fix, self._det = set(f["no_fix"]), f["det"]
         self._unsure_res, self._unsure_started = f["unsure"], f["unsure_started"]
+        self.channel_done = f["channel_done"]
 
     def _answer(self, act: Callable[[], None]) -> None:
-        """One answer: remembered for Back (the window's undo stack as it was), done
-        through the window's own method, then the next question."""
+        """One answer: remembered for Back (the window's undo stack and tracking rules
+        as they were), done through the window's own method, then the next question.
+        An answer that takes a moment shows a wait cursor, and clicks made while it
+        works are dropped - never an answer to a question not yet seen."""
         w = self.w
-        rec = dict(flags=self._flags(), top=w._undo_stack[-1] if w._undo_stack else None)
+        rec = dict(flags=self._flags(), top=w._undo_stack[-1] if w._undo_stack else None,
+                   rules=[dataclasses.replace(r) for r in w.rules.values()],
+                   rules_key=w._rules_key())
+        t0 = time.monotonic()
+        self._eating = True
+        QApplication.setOverrideCursor(Qt.WaitCursor)
+        if w.track is not None and len(w.cells) > 60:    # (a long list of cells: a moment)
+            self.lbl_hint.setText("One moment ...")
+            self.lbl_hint.setVisible(True)
+            self.lbl_hint.repaint()
         try:
             act()
         except Exception as exc:                                   # noqa: BLE001
             w.set_status(f"Quick mode: that did not work ({exc}).")
+        finally:
+            QApplication.restoreOverrideCursor()
+            if time.monotonic() - t0 > SLOW_S:
+                QApplication.processEvents(QEventLoop.AllEvents, 50)
+            self._eating = False
+        if self._closing:
+            return
         self.asked.append(rec)
         self._next()
 
     def back(self) -> None:
         """One step back: what the last answer (and anything done by itself after it)
-        changed is undone with the window's own Undo, and it is asked again."""
+        changed is undone with the window's own Undo - the tracking rules are put
+        back as they were -, and it is asked again."""
         w = self.w
-        if self._closing or not self._idle():
+        if self._closing or self._eating or not self._idle():
             return
         if self.kind == "fix" and self.fix is not None:      # back to 'Did it follow?'
             self.fix["cancel"].set()
@@ -497,9 +733,12 @@ class QuickPick(QDialog):
                 w._undo()
                 if len(w._undo_stack) >= n:
                     break
+        if w._rules_key() != rec["rules_key"]:   # the channel answer: the rules as before
+            w._set_rules(list(rec["rules"]))
         self._restore(rec["flags"])
         self.fix = None
         self.track_runs = 0
+        self._frac = 0.0                         # (the line follows the question again)
         self._next()
 
     def _next(self) -> None:                                          # noqa: C901
@@ -508,10 +747,15 @@ class QuickPick(QDialog):
         if self._closing:
             return
         if not self._idle():
-            self._show_busy(self._busy_text)
+            self._show_busy(self._busy_text, self._busy_frac)
             return
         self._hold_box()
         comp = self.comp
+        # ---- 0  the picture (channel) the cells are found and followed on
+        if not self.channel_done and not w._live(comp) and w.track is None:
+            if self._ask_channel():
+                return
+            self.channel_done = True
         # ---- 1  the background
         if w.background is None:
             if not w._bg_cands or w._bg_cands_t != w._bg_frame_t():
@@ -520,7 +764,7 @@ class QuickPick(QDialog):
                     return
                 self._bg_asked = True
                 w._pick_background()
-                self._show_busy("Looking for the background ...")
+                self._show_busy("Looking for the background ...", P_BACKGROUND)
                 return
             self._ask_background(list(w._bg_cands[:3]))
             return
@@ -533,7 +777,7 @@ class QuickPick(QDialog):
             self.outline_pending, self.keep_list, self.keep_i = True, None, 0
             self._unsure_res, self._unsure_started = None, False
             self._detect(comp)
-            self._show_busy("Finding the cells ...")
+            self._show_busy("Finding the cells ...", P_FIND)
             return
         if self.outline_pending:
             taught = (getattr(w, "_taught", None) or {}).get("outline_steps")
@@ -546,7 +790,7 @@ class QuickPick(QDialog):
         if self.keep_list is None:
             got = self._unsure()
             if got is None:
-                self._show_busy("Looking closer at the cells ...")
+                self._show_busy("Looking closer at the cells ...", P_OUTLINE)
                 return
             self.keep_list, self.keep_i = got, 0
         if self.keep_i < len(self.keep_list):
@@ -561,7 +805,7 @@ class QuickPick(QDialog):
             if not w._live(c) and c not in self.detect_tried:
                 self.detect_tried.add(c)
                 self._detect(c)
-                self._show_busy("Finding the cells ...")
+                self._show_busy("Finding the cells ...", P_KEEP)
                 return
         # ---- 4  tracking, then the cells the checks flagged
         if w.track is None:
@@ -575,7 +819,7 @@ class QuickPick(QDialog):
             if not w._busy_now():
                 self._show_stuck("The cells could not be followed.")
                 return
-            self._show_busy("Following the cells ...")
+            self._show_busy("Following the cells ...", P_TRACK)
             return
         if self.follow_list is None:
             self.follow_list, self.follow_i = self._doubtful(), 0
@@ -594,7 +838,8 @@ class QuickPick(QDialog):
 
     def _hold_box(self) -> None:
         """A note the window shows after tracking (an object in the background) waits
-        until the quick mode is closed - it could not be answered under this window."""
+        until the quick mode is closed - it could not be answered under this window.
+        The end card says it in one line."""
         b = getattr(self.w, "_bg_box", None)
         try:
             if b is not None and b.isVisible():
@@ -603,39 +848,50 @@ class QuickPick(QDialog):
         except RuntimeError:
             pass
 
-    def _count(self) -> None:
-        """'3 of 7' and the thin line: the questions answered / known so far."""
-        w = self.w
-        done = len(self.asked)
-        if self.kind == "end":
-            self.bar.setValue(1000)
+    # ------------------------------------------------------- the thin line
+    def _set_bar(self, frac: float) -> None:
+        self._frac = max(self._frac, min(1.0, float(frac)))
+        self.bar.setValue(int(round(1000 * self._frac)))
+
+    def _count(self, frac: Optional[float] = None) -> None:
+        """'Question 3' (in the two rounds about single cells also 'cell 2 of 8') and
+        the thin line, filled by stage: the picture, the background, the cells,
+        following them, checking them. No total that could jump, never backwards."""
+        k = self.kind
+        if k == "end":
+            self._set_bar(1.0)
             self.lbl_n.setText("Done")
             return
-        if self.kind in ("busy", "stuck"):         # the answer just given counts already
-            total = max(int(getattr(self, "_total", 0)), done + 1)
-            self.bar.setValue(int(1000 * done / total))
+        if k in ("busy", "stuck"):
+            if frac is not None:
+                self._set_bar(frac)
             return
-        left = 1
-        if self.kind == "background":
-            left += 1 if (getattr(w, "_taught", None) or {}).get("outline_steps") is None \
-                and self.keep_list is None else 0
-        if self.kind in ("background", "outline"):
-            left += len(self.keep_list or [])
-        elif self.kind == "keep":
-            left = len(self.keep_list or []) - self.keep_i
-        elif self.kind in ("follow", "fix"):
-            left = len(self.follow_list or []) - self.follow_i
-        total = self._total = done + max(1, left)
-        self.lbl_n.setText(f"{done + 1} of {total}")
-        self.bar.setValue(int(1000 * done / max(1, total)))
+        txt = f"Question {len(self.asked) + 1}"
+        if k == "channel":
+            f = P_CHANNEL
+        elif k == "background":
+            f = P_BACKGROUND
+        elif k == "outline":
+            f = P_OUTLINE
+        elif k == "keep":
+            n = max(1, len(self.keep_list or []))
+            f = P_KEEP + (P_TRACK - P_KEEP) * self.keep_i / n
+            txt += f" · cell {self.keep_i + 1} of {n}"
+        else:                                    # follow / fix
+            n = max(1, len(self.follow_list or []))
+            f = P_CHECK + (1.0 - P_CHECK) * self.follow_i / n
+            txt += f" · cell {self.follow_i + 1} of {n}"
+        self.lbl_n.setText(txt)
+        self._set_bar(f)
 
     # ------------------------------------------------------------ the busy card
-    def _show_busy(self, text: str) -> None:
+    def _show_busy(self, text: str, frac: Optional[float] = None) -> None:
         self._busy_text = text
+        self._busy_frac = self._busy_frac if frac is None else float(frac)
         if self.kind == "busy" and self.lbl_q.text() == text and self.busy_bar is not None:
             return
         self._clear()
-        self._head("busy", text)
+        self._head("busy", text, frac=self._busy_frac)
         box = QWidget()
         bl = QVBoxLayout(box)
         bl.setAlignment(Qt.AlignCenter)
@@ -659,49 +915,165 @@ class QuickPick(QDialog):
         self._head("stuck", text, "Press Stop here and go on by hand.")
 
     # ------------------------------------------------------------- pictures
+    def _t0(self) -> int:
+        w = self.w
+        return int(w.t0 if w.t0 is not None else w.cur_t)
+
     def _plane(self, t: Optional[int] = None) -> np.ndarray:
         """The image the cells are outlined on (the rule's image) at timepoint t."""
-        w = self.w
-        t = int(w.t0 if w.t0 is not None else w.cur_t) if t is None else int(t)
-        return np.asarray(w._guide(self.comp, t))
+        return np.asarray(self.w._guide(self.comp, self._t0() if t is None else int(t)))
 
-    def _crop_pic(self, size: int, plane, box, lo, hi, rois, colour=MARK, caption="",
-                  gamma: float = 1.0, others=()) -> Pic:
-        y0, x0, y1, x1 = box
-        pic = Pic(size)
+    def _plane_of(self, rule, t: int) -> np.ndarray:
+        """The image a way of following (a troubleshooter idea's rule) follows the
+        cell on at timepoint t: its main channel; None = the compartment's own rule."""
+        w = self.w
+        if rule is None:
+            return self._plane(t)
+        C = len(w.exp.channels)
+        return np.asarray(w._load_frame(int(t))[min(max(0, int(rule.a)), C - 1)])
+
+    def _picture_name(self, rule=None) -> str:
+        """'GFP' / 'GFP + Cy5': what the pictures show, in a word or two."""
+        w = self.w
+        if rule is not None:
+            names = list(w.exp.channels)
+            return str(names[min(max(0, int(rule.a)), len(names) - 1)])
+        try:
+            return str(w._guide_name(self.comp, long=False))
+        except Exception:                                          # noqa: BLE001
+            return ""
+
+    def _on(self, text: str) -> str:
+        """A hint with the picture it is shown on: 'Three outlines, on the GFP picture'."""
+        name = self._picture_name()
+        return f"{text}, on the {name} picture" if name else text
+
+    def _crop_pic(self, size: int, plane, box, rois, colour=MARK, caption="", others=(),
+                  subject=None, stats=None, unit: Optional[np.ndarray] = None,
+                  pct: float = 99.8, gamma: float = GAMMA) -> Pic:
+        """One picture: the part `box` of `plane` in its own brightness range
+        (crop_levels; subject = the ROI the question is about), with the outlines
+        `rois` (and, thinner, `others`). unit: a ready 0..1 image instead (the
+        background question's all-channel picture)."""
+        y0, x0, y1, x1 = (int(v) for v in box)
+        pic = Pic(size, STRIP if caption else 0)
+        if unit is not None:
+            img, px = to_grey(unit, 0.0, 1.0)
+            lo, hi, inside = 0.0, 1.0, None
+        else:
+            stats = stats or plane_stats(plane)
+            crop, inside = crop_of(plane, (y0, x0, y1, x1), stats[0])
+            real = crop if inside is None else crop[inside[0]:inside[2], inside[1]:inside[3]]
+            lo, hi = crop_levels(stats, real,
+                                 roi_pixels(plane, subject) if subject is not None else None,
+                                 pct=pct)
+            img, px = to_grey(crop, lo, hi, gamma)
         paths = [p for r in rois if r is not None for p in roi_paths(r, y0, x0)]
-        pic.set(grey(plane[y0:y1, x0:x1], lo, hi, gamma), paths, colour, caption)
+        pic.set(img, paths, colour, caption)
+        pic.box, pic.lohi, pic.px, pic.inside = (y0, x0, y1, x1), (lo, hi), px, inside
+        pic.channel = self._picture_name() if unit is None else "all channels"
         if others:
             pic.set_others([p for r in others if r is not None for p in roi_paths(r, y0, x0)])
+        self.pics.append(pic)
         return pic
 
     def _cell_box(self, roi, factor: float, min_um: float) -> tuple:
         w = self.w
-        H, W = w.exp.height, w.exp.width
+        H, W_ = w.exp.height, w.exp.width
         cy, cx = roi.centroid
         rad = float(np.sqrt(max(float(roi.area), 1.0) / np.pi))
         half = max(factor * rad, min_um / max(float(w.exp.um_per_px), 1e-6))
-        return square(cy, cx, half, H, W)
+        return square(cy, cx, half, H, W_)
+
+    # ------------------------------------------------- 0  which picture
+    def _channels(self, stack: np.ndarray) -> List[int]:
+        """The channels to show: all of them, or the MAX_CHANNELS with the most to
+        see (in the movie's own order)."""
+        C = int(stack.shape[0])
+        if C <= MAX_CHANNELS:
+            return list(range(C))
+        best = sorted(range(C), key=lambda c: -signal_of(stack[c]))[:MAX_CHANNELS]
+        return sorted(best)
+
+    def _ask_channel(self) -> bool:
+        """'Which picture shows your cells best?' - False when there is nothing to
+        choose (one channel, no frame)."""
+        w = self.w
+        try:
+            stack = np.asarray(w._load_frame(self._t0()))
+        except Exception:                                          # noqa: BLE001
+            return False
+        if stack.ndim != 3 or stack.shape[0] < 2:
+            return False
+        names = [str(c) for c in w.exp.channels]
+        chans = self._channels(stack)
+        if self._area is None:
+            side = int(round(AREA_UM / max(float(w.exp.um_per_px), 1e-6)))
+            self._area = busy_area(stack, chans, side)
+        self._clear()
+        self.busy_bar = None
+        self._head("channel", "Which picture shows your cells best?",
+                   "The same place, in each channel.")
+        size = 300 if len(chans) <= 3 else 214
+        for i, c in enumerate(chans):
+            pic = self._crop_pic(size, stack[c], self._area, [], pct=AREA_PCT,
+                                 gamma=AREA_GAMMA)
+            pic.channel = names[c]
+            card = Card(i + 1, names[c], [pic],
+                        tip_text=f"The cells are found and followed on {names[c]} (every "
+                                 f"channel is still measured in every cell).")
+            self._add(names[c], card, lambda c=c: self._answer(lambda: self._set_channel(c)))
+            self.stage_lay.addWidget(card)
+        return True
+
+    def _set_channel(self, c: int) -> None:
+        """The picture chosen: the main channel of this compartment's rule, through
+        the rule row's own dropdown (as choosing it there by hand)."""
+        w = self.w
+        row = next((r for r in w._rows if r["cmb"].currentData() == self.comp), None)
+        if row is None:
+            raise ValueError("no tracking rule to set")
+        if row["a"].currentIndex() != int(c):
+            row["a"].setCurrentIndex(int(c))
+        self.channel_done = True
 
     # ---------------------------------------------------- 1  the background
+    def _all_channels(self, stack: np.ndarray, box: tuple) -> np.ndarray:
+        """Every channel of a part of the frame in one picture (0..1): each from its
+        own background up to BG_SD noise SDs above it, the brightest of them per
+        pixel - what is dim in any channel shows, what is bright is white."""
+        y0, x0, y1, x1 = box
+        out = np.zeros((y1 - y0, x1 - x0), np.float32)
+        for c in range(stack.shape[0]):
+            lo, bg, sd = plane_stats(stack[c])
+            v = (np.asarray(stack[c][y0:y1, x0:x1], np.float32) - lo) \
+                / max(bg + BG_SD * sd - lo, 1e-6)
+            np.maximum(out, np.clip(v, 0.0, 1.0), out=out)
+        return out
+
     def _ask_background(self, cands: list) -> None:
         w = self.w
         self._clear()
         self.busy_bar = None
-        plane = self._plane(w._bg_frame_t())
-        lo, hi = levels(plane)
-        H, W = plane.shape
+        stack = np.asarray(w._load_frame(w._bg_frame_t()))
+        H, W_ = stack.shape[-2:]
         size = 300 if len(cands) <= 3 else 240
         self._head("background", "Where is the background?",
                    "Pick a square with no bright cell.")
         for i, c in enumerate(cands):
             by0, bx0, by1, bx1 = (int(v) for v in c.roi.bbox)
             side = max(by1 - by0, bx1 - bx0)
-            box = square((by0 + by1) / 2.0, (bx0 + bx1) / 2.0, side, H, W)
-            pic = self._crop_pic(size, plane, box, lo, hi, [c.roi], SQUARE, gamma=0.6)
-            card = Card(i + 1, f"Square {i + 1}", [pic],
-                        tip_text="The green square would be the background: an area "
-                                 "with no bright cell in it.")
+            box = square((by0 + by1) / 2.0, (bx0 + bx1) / 2.0, side, H, W_)
+            pic = self._crop_pic(size, None, box, [c.roi], SQUARE,
+                                 unit=self._all_channels(stack, box))
+            pic.channel = "all channels"
+            more = (getattr(c, "cells_text", "") or "").strip()
+            why = (getattr(c, "reason", "") or "").strip()
+            card = Card(i + 1, f"Square {i + 1}", [pic], sub=bg_words(c),
+                        tip_text="The green square would be the background, shown on every "
+                                 "channel together: an area with no bright cell in it."
+                                 + (f"<br>{more}." if more else "")
+                                 + (f" {why[:1].upper() + why[1:]}." if why else ""))
             self._add(f"Square {i + 1}", card,
                       lambda i=i: self._answer(lambda: w._accept_background(i)))
             self.stage_lay.addWidget(card)
@@ -763,11 +1135,11 @@ class QuickPick(QDialog):
         self._clear()
         self.busy_bar = None
         plane = self._plane()
-        lo, hi = levels(plane)
+        stats = plane_stats(plane)
         um = float(w.exp.um_per_px)
         k_mito = float(getattr(w.settings, "mito_k", 3.0))
         ks = self._samples()
-        self._head("outline", "Which outline fits best?", "The same cells, three outlines.")
+        self._head("outline", "Which outline fits best?", self._on("Three outlines"))
         for i, (steps, label) in enumerate(OUTLINES):
             pics = []
             for k in ks:
@@ -781,8 +1153,8 @@ class QuickPick(QDialog):
                                          k_mito) or base
                     except Exception:                              # noqa: BLE001
                         roi = base
-                pics.append(self._crop_pic(138, plane, self._cell_box(base, 2.2, 5.0), lo, hi,
-                                           [roi]))
+                pics.append(self._crop_pic(138, plane, self._cell_box(base, 2.2, 5.0), [roi],
+                                           subject=base, stats=stats))
             card = Card(i + 1, label, pics, cols=2,
                         tip_text="Every cell gets this kind of outline (you can still change "
                                  "single cells on the Draw page).")
@@ -852,18 +1224,19 @@ class QuickPick(QDialog):
         self._clear()
         self.busy_bar = None
         plane = self._plane()
-        lo, hi = levels(plane)
+        stats = plane_stats(plane)
         roi = w.cells[k][comp]
         others = [c[comp] for j, c in enumerate(w.cells) if j != k and comp in c]
-        self._head("keep", "Keep this cell?", "The yellow outline is the cell.")
+        self._head("keep", "Keep this cell?", self._on("The yellow outline"))
         left = QWidget()
         ll = QHBoxLayout(left)
         ll.setContentsMargins(0, 0, 0, 0)
         ll.setSpacing(10)
-        close = self._crop_pic(300, plane, self._cell_box(roi, 2.4, 6.0), lo, hi, [roi],
-                               caption="Close up")
-        wide = self._crop_pic(300, plane, self._cell_box(roi, 8.0, 30.0), lo, hi, [roi],
-                              caption="With its neighbours", others=others)
+        close = self._crop_pic(300, plane, self._cell_box(roi, 2.4, 6.0), [roi],
+                               caption="Close up", subject=roi, stats=stats)
+        wide = self._crop_pic(300, plane, self._cell_box(roi, 8.0, 30.0), [roi],
+                              caption="With its neighbours", others=others, subject=roi,
+                              stats=stats)
         for p in (close, wide):
             tip(p, "The cell PeterPiper is not sure about (yellow), close up and among its "
                    "neighbours (blue).", "The cell")
@@ -935,30 +1308,51 @@ class QuickPick(QDialog):
         T = int(self.w.exp.n_timepoints)
         return [0, (T - 1) // 3, (2 * (T - 1)) // 3, T - 1]
 
-    def _follow_pics(self, k: int, rois_t: Sequence, size: int,
-                     ts: Optional[Sequence[int]] = None,
-                     names: Sequence[str] = ("Start", "Middle", "End")) -> List[Pic]:
-        """The cell at the start, middle and end of the movie (or at the timepoints ts)
-        with its outline there (the same part of the image in all of them, so a cell
-        that moves shows)."""
+    def _leaves(self, rois_t: Sequence) -> bool:
+        """True when the cell's outline touches the edge of the image at some
+        timepoint: it leaves the picture - no way of following can help."""
+        H, W_ = self.w.exp.height, self.w.exp.width
+        for r in rois_t:
+            if r is None or not r.area:
+                continue
+            y0, x0, y1, x1 = r.bbox
+            if y0 <= 0 or x0 <= 0 or y1 >= H or x1 >= W_:
+                return True
+        return False
+
+    def _follow_box(self, k: int, rois: Sequence, edge: bool = False) -> tuple:
+        """One square around these outlines (and the cell as drawn), with 5 um to
+        spare - for a cell that leaves the picture, 8 um and reaching beyond the
+        image, so its edge shows."""
         w = self.w
-        ts = list(ts) if ts is not None else self._three()
-        H, W = w.exp.height, w.exp.width
+        H, W_ = w.exp.height, w.exp.width
         um = float(w.exp.um_per_px)
-        rs = [rois_t[t] for t in ts]
-        boxes = [r.bbox for r in rs if r is not None and r.area] or \
+        boxes = [r.bbox for r in rois if r is not None and r.area] or \
             [w.cells[k][self.comp].bbox]
         b = np.array(boxes)
         y0, x0, y1, x1 = b[:, 0].min(), b[:, 1].min(), b[:, 2].max(), b[:, 3].max()
-        half = max(y1 - y0, x1 - x0) / 2.0 + 5.0 / max(um, 1e-6)
-        box = square((y0 + y1) / 2.0, (x0 + x1) / 2.0, half, H, W)
-        lo, hi = levels(self._plane(ts[0]))
+        half = max(y1 - y0, x1 - x0) / 2.0 + (8.0 if edge else 5.0) / max(um, 1e-6)
+        return square((y0 + y1) / 2.0, (x0 + x1) / 2.0, half, H, W_, clip=not edge)
+
+    def _follow_pics(self, k: int, rois_t: Sequence, size: int,
+                     ts: Optional[Sequence[int]] = None,
+                     names: Sequence[str] = ("Start", "Middle", "End"),
+                     box: Optional[tuple] = None, rule=None, edge: bool = False) -> List[Pic]:
+        """The cell at the start, middle and end of the movie (or at the timepoints ts)
+        with its outline there - the same part of the image in all of them (box, or
+        the square around these outlines), so a cell that moves shows; each picture
+        in its own brightness range, on the image the cell is followed on (rule)."""
+        ts = list(ts) if ts is not None else self._three()
+        if box is None:
+            box = self._follow_box(k, [rois_t[t] for t in ts], edge)
         pics = []
         for t, name in zip(ts, names):
             r = rois_t[t]
-            pics.append(self._crop_pic(size, self._plane(t), box, lo, hi,
-                                       [r] if r is not None and r.area else [],
-                                       caption=name))
+            has = r is not None and bool(r.area)
+            pic = self._crop_pic(size, self._plane_of(rule, t), box, [r] if has else [],
+                                 caption=name, subject=r if has else None)
+            pic.channel = self._picture_name(rule)
+            pics.append(pic)
         return pics
 
     def _ask_follow(self, k: int) -> None:
@@ -966,8 +1360,14 @@ class QuickPick(QDialog):
         comp = self.comp
         self._clear()
         self.busy_bar = None
-        self._head("follow", "Did it follow the cell?", "Start, middle and end of the movie.")
         g = w.track["rois"][comp]
+        rois_t = [g[t][k] for t in range(len(g))]
+        edge = self._leaves(rois_t)
+        if edge:
+            self._head("follow", "Keep this cell?", "This cell leaves the picture.")
+        else:
+            self._head("follow", "Did it follow the cell?", self._on("Start, middle, end"))
+        self.edge = edge
         box = QWidget()
         bl = QVBoxLayout(box)
         bl.setContentsMargins(0, 0, 0, 0)
@@ -975,17 +1375,22 @@ class QuickPick(QDialog):
         prow = QHBoxLayout()
         prow.setSpacing(10)
         prow.addStretch(1)
-        for p in self._follow_pics(k, [g[t][k] for t in range(len(g))], 290):
-            tip(p, "The yellow outline is where PeterPiper followed this cell.", "The cell")
+        for p in self._follow_pics(k, rois_t, 290, edge=edge):
+            tip(p, "The yellow outline is where PeterPiper followed this cell."
+                + (" The dashed line is the edge of the image: beyond it (striped) nothing "
+                   "was recorded." if edge else ""), "The cell")
             prow.addWidget(p)
         prow.addStretch(1)
         bl.addLayout(prow)
         brow = QHBoxLayout()
         brow.setSpacing(12)
         brow.addStretch(1)
-        b1 = big_button(1, "Yes", "The outline stays on the cell: keep it.", primary=True)
-        b2 = big_button(2, "No - leave it out", "The outline lost the cell: it is left out of "
-                                                "the results (you can tick it back in later).")
+        yes_txt, no_txt = ("Keep it", "Leave it out") if edge else ("Yes", "No - leave it out")
+        b1 = big_button(1, yes_txt, "It is measured while it is in the picture: keep it."
+                        if edge else "The outline stays on the cell: keep it.", primary=True)
+        b2 = big_button(2, no_txt, ("The cell is" if edge else "The outline lost the cell: "
+                                    "it is") + " left out of the results (you can tick it "
+                                               "back in later).")
 
         def yes() -> None:
             self.follow_i += 1
@@ -993,11 +1398,12 @@ class QuickPick(QDialog):
         def no() -> None:
             w._set_include(comp, k, False)
             self.follow_i += 1
-        self._add("Yes", b1, lambda: self._answer(yes))
-        self._add("No - leave it out", b2, lambda: self._answer(no))
+        self._add(yes_txt, b1, lambda: self._answer(yes))
+        self._add(no_txt, b2, lambda: self._answer(no))
         brow.addWidget(b1)
         brow.addWidget(b2)
-        if k not in self.no_fix and RT.replayable(w.track, int(w.exp.n_timepoints)):
+        if not edge and k not in self.no_fix \
+                and RT.replayable(w.track, int(w.exp.n_timepoints)):
             b3 = big_button(3, "Try to fix it", "PeterPiper follows this one cell a few "
                                                 "other ways and shows them: pick the best.")
             self._add("Try to fix it", b3, lambda: self._start_fix(k))
@@ -1012,6 +1418,7 @@ class QuickPick(QDialog):
         w = self.w
         comp = self.comp
         t0 = int(w.t0 or 0)
+        own: dict = {}
         try:
             cells = w._followed_cells()
             kw = w._track_kw(cells)
@@ -1034,7 +1441,8 @@ class QuickPick(QDialog):
         batch = [cands[0]] + ideas
         box = TB.neighbourhood(w.track, k, comp, cells, um, w.exp.height, w.exp.width)
         cache = RT.CropCache(w.src, box, int(w.exp.n_timepoints))
-        fix = dict(k=k, results=[], running=True, cancel=threading.Event(), frac=0.0)
+        fix = dict(k=k, results=[], running=True, cancel=threading.Event(), frac=0.0,
+                   rule=own.get("rule"))
         self.fix = fix
         src, exp, bg, prev, ov = w.src, w.exp, w.background, w.track, dict(w.overrides)
 
@@ -1054,6 +1462,7 @@ class QuickPick(QDialog):
             finally:
                 fix["running"] = False
         fix["thread"] = threading.Thread(target=work, name="peterpiper-quick-fix", daemon=True)
+        self._eta.restart()
         fix["thread"].start()
         self._show_busy("Trying other ways ...")
 
@@ -1073,15 +1482,24 @@ class QuickPick(QDialog):
         self.busy_bar = None
         self._head("fix", "Which one follows it best?", "Four moments of the movie, three ways.")
         shown = [now] + ideas
-        for i, (r, label) in enumerate(zip(shown, ("As it is", "Another way", "A third way"))):
-            pics = self._follow_pics(k, r.rois, 146, self._four(),
-                                     ("Start", "Then", "Later", "End"))
-            card = Card(i + 1, label, pics, cols=2,
-                        tip_text="The tracking as it is now." if r.candidate.current
-                        else f"{r.candidate.label}: {r.candidate.why}")
+        ts = self._four()
+        # ONE square for the three cards and the four moments: the same place, the same zoom
+        box = self._follow_box(k, [r.rois[t] for r in shown for t in ts])
+        for i, r in enumerate(shown):
+            cand = r.candidate
+            # the picture each way follows the cell on (as it is: the cell's own way)
+            rule = fix.get("rule") if cand.current or cand.rule is None else cand.rule
+            label = "As it is" if cand.current else few_words(cand.label)
+            pics = self._follow_pics(k, r.rois, 140, ts, ("Start", "Then", "Later", "End"),
+                                     box=box, rule=rule)
+            card = Card(i + 1, label, pics, cols=2, pt=12,
+                        sub=f"{self._picture_name(rule)} picture",
+                        tip_text="The tracking as it is now." if cand.current
+                        else f"{cand.label}: {cand.why}")
 
             def use(r=r) -> None:
                 if not r.candidate.current:
+                    self._busy_text = "Following this cell again ..."
                     w._use_cell_overrides(k, self.comp, TB.choice_overrides(
                         w.overrides, k, self.comp, r.candidate))
                 self.fix = None
@@ -1094,16 +1512,59 @@ class QuickPick(QDialog):
         w = self.w
         return len([k for k in w._live(self.comp) if k not in w.excl[self.comp]])
 
+    def _end_notes(self) -> List[tuple]:
+        """The end card's small lines (text, hover): many cells dim against the
+        background; something bright crossed the background square."""
+        w = self.w
+        out = []
+        try:
+            inc = [k for k in w._live(self.comp) if k not in w.excl[self.comp]]
+            low = [k for k in w.traces.low_cells() if k in set(inc)]
+            if len(low) >= max(2, 0.25 * len(inc)):
+                where = "against the background"
+                try:                               # the channel(s) of the graph shown
+                    names = [str(w.traces._M.channels[c]) for c in w.traces.flag_channels()]
+                    if 1 <= len(names) <= 2:
+                        where = "in " + " or ".join(names)
+                except Exception:                                  # noqa: BLE001
+                    pass
+                out.append((f"{len(low)} of {len(inc)} are dim {where} - see Track & check",
+                            "Flagged, still measured: these cells are below the 'low vs "
+                            "background' limit at the baseline in a channel of the graph "
+                            "shown. The list on the Track & check page marks them 'low'."))
+        except Exception:                                          # noqa: BLE001
+            pass
+        box = self._held_box if self._held_box is not None else getattr(w, "_bg_box", None)
+        try:
+            warn = box.text() if box is not None and (box is self._held_box
+                                                      or box.isVisible()) else ""
+        except RuntimeError:
+            warn = ""
+        if warn:
+            out.append(("Something bright crossed the background square - see the note",
+                        warn + " (The note opens when you close the quick mode.)"))
+        return out
+
     def _show_end(self) -> None:
         self._clear()
         self.busy_bar = None
         n = self.n_followed()
-        self._head("end", f"Done: {n} cell{'s' if n != 1 else ''} followed")
+        name = self._picture_name()
+        self._head("end", f"Done: {n} cell{'s' if n != 1 else ''} followed",
+                   f"Followed on the {name} picture." if name else "")
         col = QWidget()
         cl = QVBoxLayout(col)
         cl.setContentsMargins(0, 0, 0, 0)
         cl.setSpacing(14)
         cl.addStretch(1)
+        t = TH.current()
+        for text, why in self._end_notes():
+            lb = QLabel("⚠  " + text)
+            lb.setAlignment(Qt.AlignCenter)
+            lb.setStyleSheet(f"QLabel{{color:{getattr(t, 'warn', t.text)};font-size:12pt;}}")
+            tip(lb, why, "Worth a look")
+            cl.addWidget(lb, 0, Qt.AlignHCenter)
+            self._notes.append(text)
         b1 = big_button(1, "See the graphs", "Go to the Graphs & export page: the graphs of "
                                              "these cells, SAVE and EXPORT.", primary=True,
                         width=520)

@@ -374,6 +374,8 @@ def apply(kind: Kind, base: Optional[Settings], channels: Sequence[str]) -> Appl
                            f"{_and(det.channels())} - the standard AUTO-DETECT is used.")
             det = None
     said = f"Set like '{kind.name}': " + kind.describe()[:1].lower() + kind.describe()[1:] + "."
+    if kind.outline_steps is not None:             # (the quick mode applies it by itself)
+        said += f" In the quick mode: outline {outline_words(kind.outline_steps)}."
     if missing:
         said += " Not set: " + " ".join(missing)
     return Applied(s, rules, det, kind.outline_steps, missing, said)

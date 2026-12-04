@@ -1179,6 +1179,27 @@ class TracePanel(QWidget):
     def _fill_table(self) -> None:
         t = self.table
         t.blockSignals(True)
+        # 4.4: the columns that size themselves to their contents measured EVERY row
+        # again at each setItem (382 cells: 5 s per tick) - fixed while the rows are
+        # filled, measured once afterwards
+        hh = t.horizontalHeader()
+        fit = [c for c in range(t.columnCount())
+               if hh.sectionResizeMode(c) == QHeaderView.ResizeToContents]
+        for c in fit:
+            hh.setSectionResizeMode(c, QHeaderView.Fixed)
+        try:
+            self._fill_rows(t)
+        finally:
+            for c in fit:
+                hh.setSectionResizeMode(c, QHeaderView.ResizeToContents)
+        t.blockSignals(False)
+        self._fill_flags()
+        if self._sel is not None and self._sel in self._cells:
+            t.blockSignals(True)
+            t.selectRow(self._cells.index(self._sel))
+            t.blockSignals(False)
+
+    def _fill_rows(self, t) -> None:
         t.setRowCount(len(self._cells))
         if t.iconSize() != W.SWATCH_SIZE:
             t.setIconSize(W.SWATCH_SIZE)           # the colour swatches, not squeezed
@@ -1201,12 +1222,6 @@ class TracePanel(QWidget):
             t.setItem(row, 1, name)
             note = self._why.get(k, "")
             t.setItem(row, COL_NOTE, QTableWidgetItem("" if note == "included" else note))
-        t.blockSignals(False)
-        self._fill_flags()
-        if self._sel is not None and self._sel in self._cells:
-            t.blockSignals(True)
-            t.selectRow(self._cells.index(self._sel))
-            t.blockSignals(False)
 
     # ======================================================= 4.1: x background
     def flag_channels(self) -> List[int]:

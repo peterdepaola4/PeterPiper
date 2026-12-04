@@ -29,6 +29,14 @@ MAC: THE FIRST TIME ONLY
   (Another way: open Terminal, type  bash  and a space, drag the .command file
   into the Terminal window, press Return.)
 
+USED THE MAC APP (.dmg) BEFORE?  (4.3)
+  The separate Mac app is gone: this zip is the only download, for Windows
+  and Mac alike. You keep everything - your users, settings and runs are in
+  "PeterPiper data" in your home folder, which every version shares. Start
+  PeterPiperV4.3.command once and it is all there; PeterPiper then offers to
+  move the old app to the Trash. (The small PeterPiper app the launcher puts
+  in Applications is only a shortcut to the .command - that stays.)
+
 NO PYTHON ON THIS COMPUTER?
   The launcher looks for Python 3.11 - 3.14 itself. If there is none it asks:
     "PeterPiper needs Python 3.11+. Download it automatically now ...? [Y/n]"
@@ -60,6 +68,9 @@ GOOD TO KNOW
   - Mac: drives formatted for Windows (NTFS) can be read but not written to:
     PeterPiper then saves the results in 'PeterPiper results' in your home
     folder (it asks first); the movie can stay on the drive.
+  - Mac (4.3): PeterPiper is written and tried out on Windows; the Mac
+    version is tested automatically on two Macs without a screen. If you
+    have a Mac and 15 minutes: docs/MAC_CHECK.md lists what to look at.
   - If PeterPiper closes unexpectedly, the window shows an error report:
     send it to whoever maintains PeterPiper.
 
@@ -96,9 +107,28 @@ START SCREEN  (1.1)
   The file's own time stamps are not used. If they vary a little (e.g. a
   timepoint a few seconds late while you added a drug), a grey note says so:
   nothing to do. Only a gap over 2x the interval asks you to check.
+  TIME STEP THAT CHANGES PART-WAY (4.3): if the movie itself was recorded
+  with two time steps (e.g. fast first, then slow), a clear warning says so
+  here, on the Track & check and Graphs & export pages and in the Methods
+  text. PeterPiper uses ONE interval for every timepoint, so times,
+  half-times and slopes after the change are NOT right for such a movie in
+  this version. The measured values (intensity, F/F0, ratios) are right.
   Right: RECENT ANALYSES (double-click: the movie opens with that run loaded)
   and QUEUE. Footer: Saved files, Storage & cloud, Check for updates, More
   (batch, Prism templates, export / import profile), text size, theme.
+  FIND MY EARLIER WORK... (4.3; under Recent analyses, and in More): is an
+  analysis missing from your list? One window asks what happened -
+    I moved my movies or results   /   My results are in a folder
+    I have run files               /   I used an older PeterPiper
+    I have an exported profile
+  - and brings it back into your list. No file of yours is changed, moved
+  or deleted. A line beside the button says how many of your earlier
+  analyses are not on this computer.
+  A NEW VERSION IS OUT (4.3): when a newer PeterPiper exists, one line above
+  the footer says so, with "Update now" and "Not now". PeterPiper asks
+  GitHub at most once a day; nothing about you is sent, and nothing is
+  installed without your click. To switch it off: More > "Tell me about new
+  versions at the start" (IT: PETERPIPER_NO_UPDATE_CHECK=1).
 
 ANALYSED BEFORE?
   If this .nd2 was analysed before, a list of the earlier analyses appears:
@@ -115,15 +145,33 @@ ANALYSIS WINDOW  -  four pages, shown across the top
   in a queue "Movie 2 of 5", Skip, Next movie. Bottom: one status line, the
   last autosave and the task button (exports, copies, uploads running in the
   background - Next movie never waits for them).
+  4.3: BACK never waits, also on a slow drive (your work is saved in the
+  background; nothing is lost). THE MOVIE IN MEMORY: a small bar under the
+  time slider shows how much of the movie has been read into memory
+  ("Preloaded 40 / 121", then "Whole movie in memory"); those timepoints
+  show at once when you drag the slider or press Play. It uses at most a
+  quarter of the memory that is free. If the movie does not fit, a button
+  SMALLER PREVIEWS appears beside the bar: a smaller copy of every timepoint
+  for looking through the movie - never used to draw, track or measure.
+  THE MOUSE WHEEL never changes a dropdown or a number box by accident (it
+  scrolls the panel instead); it still resizes ROIs and zooms.
 
   2  DRAW - THE BACKGROUND FIRST
-       Green squares on the image are proposed empty, dark places (BG 1,
-       BG 2 ...), each with its mean in every channel. Browse them (slider,
-       or click one) and press + to use one - or "Draw my own" (hold the
-       left button, draw around a region). The cell tools wait until a
-       background is chosen; "Change" picks another later. EVERY pixel of
-       the region is used at every timepoint. After tracking you are told if
-       something bright came into it ("Redraw background" / "Keep it").
+       Green squares on the image are proposed places for the background
+       (BG 1, BG 2 ...), each with its mean in every channel. 4.3: the right
+       background holds a few DIM (non-transfected) cells and NO bright one
+       - their own faint glow is part of the background - so the squares
+       are chosen that way, whichever channel holds your sensor ("Contains
+       4 dim cells"). No dim cells to be seen (e.g. no nuclear stain)? Then
+       empty, dark places are proposed, as before. Browse them (slider, or
+       click one) and press + to use one - or your own: "Draw a box" (click
+       two opposite corners) or "By hand" (hold the left button, draw
+       around a region). The cell tools wait until a background is chosen;
+       "Change" picks another later: the numbers update by themselves, no
+       tracking again (4.3: also for a run saved by an older version).
+       EVERY pixel of the region is used at every timepoint. After tracking
+       you are told if something bright came into it ("Redraw background" /
+       "Keep it").
        N x BACKGROUND: every cell then shows how many times brighter than
        the background it is (cell mean / background mean, per channel, at
        the timepoint shown): grey < 1.5x, blue 1.5-3x, yellow 3-10x, orange
@@ -139,7 +187,8 @@ ANALYSIS WINDOW  -  four pages, shown across the top
        ADD     click each one (then SCROLL to make it bigger / smaller)
        REMOVE  click an ROI to delete it
        DRAW BY HAND  click around an outline, double-click to finish
-       RESIZE  click a cell, then SCROLL (12 % per notch, no limit)
+       RESIZE  click a cell, then SCROLL (12 % per notch, no limit; 4.3:
+               gentle with a trackpad too - a mouse wheel is as before)
        SPLIT   draw a line across an ROI: two cells
        MERGE   click an ROI, then the one next to it: one cell
        ADD TO CELL  click a cell's ROI, then each missed part next to it
@@ -161,7 +210,10 @@ ANALYSIS WINDOW  -  four pages, shown across the top
        track gives. The cells being updated are drawn grey and dashed.
        ROI TROUBLESHOOTER... (or right-click a cell): for one difficult cell,
        PeterPiper tries the other sensible rules and settings side by side;
-       pick the best by eye - only that cell is tracked again.
+       pick the best by eye - only that cell is tracked again. 4.3: it
+       opens by itself (no second click), and the ideas come one after
+       another - pick one whenever you like. A run saved by an older
+       version is tracked once first (it asks), then it opens.
        TRACKER BOUNDARY: click a cell, then the points of a line (double-click
        to finish): that cell's ROIs never cross it.
        Play (space bar) under the image: watch the outlines follow the cells.
@@ -214,7 +266,8 @@ YOUR WORK IS SAVED AUTOMATICALLY
   automatically turns this off). Open the same .nd2 later and it is offered
   back. A session identical to the last one saved is not saved again, and
   identical saves are listed once. Old ROI files (V2.1 and older) hold no
-  tracking: you are asked whether to track them now.
+  tracking: you are asked whether to track them now. 4.3: an autosave that
+  failed (e.g. the drive was away for a moment) is tried again by itself.
 
 WHAT CAN BE EXPORTED (per compartment)
   Excel workbook   every cell's values: Raw, background-subtracted, F/F0,
@@ -256,6 +309,11 @@ COMPARE / AVERAGE RUNS
   LEFT: YOUR EXPERIMENTS (4.2). An experiment = your folder of movies from
   one day or run. "New experiment", then drag movies into it; the rest sit
   under "Not in an experiment". Tick a whole experiment or single movies.
+  4.3: YOUR EXPERIMENTS KEEP THEIR ORDER - renaming one no longer moves it.
+  Drag an experiment's row up or down, or right-click > Move up / Move
+  down. The small LOCK in its row (or right-click > Lock position) keeps an
+  experiment in place: it cannot be moved, and moving the others never
+  moves it. The order and the locks are remembered.
   Each movie is listed ONCE, with its best analysis (your newest SAVE, else
   the newest export, else the newest autosave). Columns: Movie, Cell line,
   Cells; hover a row for the date, kind of save, note and user.
@@ -280,7 +338,9 @@ COMPARE / AVERAGE RUNS
   CELL LINE column: if the automatic match is wrong, pick the movie's cell
   line from its dropdown (or type a new name - its colour is asked once).
   The choice is remembered for that .nd2 and "One line per: cell line"
-  uses it. No known cell line: "Unknown cell line" in the graph.
+  uses it. No known cell line: "Unknown cell line" in the graph. 4.3: the
+  mouse wheel never changes a Cell line (or any dropdown or number box) by
+  accident - it scrolls the list instead; click the dropdown to change it.
   "Save..." writes into <results folder>\Comparisons (never overwriting):
   .prism (built-in template look), PNG / JPEG / SVG / TIFF / PDF, CSV and
   Excel (the plotted numbers, each movie's mean and the pooled cells).
@@ -337,11 +397,16 @@ HOW THE NUMBERS ARE MADE
   timepoint x your interval; mean +/- SD over the included cells (SD with
   n - 1; SEM = SD / sqrt(n) also given); across dishes: mean +/- SD of the
   dish means (n = dishes). Details: README.html, section 8.
+  4.3 changes no tracking and no measured value: the same movie gives the
+  same numbers as 4.2, and saved runs of every earlier version open in 4.3.
 
 Loading bars (1.2) show the percent, about how long is left and which file or
 folder is being read.
 Text too small?  View > Larger text (Ctrl +).   Dark or light?  View > Theme.
-Everything runs on this computer - nothing is uploaded anywhere. The only
-network use is "Check for updates", and only when you press it: it asks
-GitHub for the newest version (nothing of yours is sent) and, if you choose,
-downloads it. Your profiles, runs and results are never touched by an update.
+Everything runs on this computer - nothing is uploaded anywhere. The network
+is used for one thing only: asking GitHub whether a newer version exists -
+once a day at the start (4.3: one small request to the project's public
+release page; nothing about you is sent; switch it off in More > "Tell me
+about new versions at the start") and when you press "Check for updates".
+Nothing is downloaded or installed without your click. Your profiles, runs
+and results are never touched by an update.

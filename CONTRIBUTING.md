@@ -14,9 +14,9 @@ enough.
 
 ## Setting up
 
-Windows 10 / 11, 64-bit Python 3.11 - 3.14. The launcher (`PeterPiperV4.2.bat`; Mac: `PeterPiperV4.2.command`) installs the
+Windows 10 / 11, 64-bit Python 3.11 - 3.14. The launcher (`PeterPiperV4.3.bat`; Mac: `PeterPiperV4.3.command`) installs the
 exact package versions in `app/requirements.txt` into a private environment; for development
-use that environment's Python (`%USERPROFILE%\.PeterPiperV4.2\venv\Scripts\python.exe`, or
+use that environment's Python (`%USERPROFILE%\.PeterPiperV4.3\venv\Scripts\python.exe`, or
 the earlier version's install the launcher reuses, e.g. `.PeterPiperV4.1\venv`) or a
 virtual environment with the same requirements.
 

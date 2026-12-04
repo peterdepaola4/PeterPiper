@@ -1,5 +1,111 @@
 # Changelog
 
+## PeterPiper 4.3.0 (2026-12-04)
+
+Tracking and the measured values are unchanged from 4.2: the same movie gives the same
+ROIs and the same numbers. One thing changes in the Excel file: a cell with no value at
+a timepoint now stays empty on the background-subtracted sheet (item 8). Saved runs, ROI
+files and sessions of every earlier version open in 4.3. The zip is now the only
+download, for Windows and Mac alike (item 7).
+
+1. **Compare: experiments keep their order.** Renaming an experiment no longer moves it.
+   Drag an experiment's row up or down, or right-click > *Move up* / *Move down*; "Not
+   in an experiment" stays last. A small lock in the row (or right-click > *Lock
+   position* / *Unlock position*) keeps an experiment's place: it cannot be moved, and
+   moving the others never moves it; renaming it and moving movies in or out still
+   work. The order and the locks are remembered. The experiment row's count is short
+   ("5 of 5 ticked"; the full words on hover). The graph panel's bottom buttons go
+   onto a second line in a narrow window - they are never cut off.
+2. **The mouse wheel never changes a dropdown or number box by accident**, anywhere in
+   the program (Compare's *Cell line* dropdowns, the advanced settings, the time and
+   baseline boxes): the wheel scrolls the list or panel around it instead. An open
+   dropdown list still scrolls. Resizing an ROI, zooming the image or a graph and the
+   time slider keep their wheel.
+3. **The background may hold non-transfected cells.** The proposed green squares
+   (25 - 60 µm) now hold a few dim (untransfected) cells and never a bright one: the
+   cells' own faint glow is part of the background. Nothing assumes a nuclear stain or
+   knows which channel is the sensor. The card says how many ("Contains 4 dim cells").
+   When no dim cells are seen, empty, dark squares are proposed as before, and the card
+   says so. *Or your own*: **Draw a box** (click two opposite corners) or **By hand**
+   (the old *Draw my own*). A background chosen for a run of an older version is used
+   at once: only the background is measured again, the cells keep their tracking.
+4. **The analysis window does not wait.** **Back** closes at once, also after looking
+   at an earlier run on a slow drive: your work is written afterwards and nothing is
+   lost; the start window opens at once and its recent analyses fill in. The movie is
+   read into memory in the background, nearest the timepoint shown first, with a bar
+   under the time slider ("Preloaded 40 / 121", then "Whole movie in memory"), so the
+   slider and Play do not wait for the file. It takes at most a quarter of the memory
+   that is free when the movie opens and always leaves 1.5 GB free; on a small
+   computer as many timepoints as fit are kept and the others are read when you get to
+   them. The preload pauses while a job runs. The number of tracking helpers follows
+   the processors and the free memory (it never changes a result).
+5. **"Smaller previews"** for movies that do not fit in memory: a button beside that
+   bar, shown only then. On: a smaller copy of every timepoint is kept as well (each
+   side 2 - 8 x smaller, the least that fits), so the slider and Play run through the
+   whole movie; the full-size image takes its place as soon as it is read. For
+   looking only: drawing, tracking, the *x background* numbers and every measurement
+   always use the full-size images from the file. The choice is remembered.
+6. **ROI troubleshooter.** It opens by itself: if the drawn timepoint is still being
+   read, a small box waits for it - no second click. The ideas run one after another
+   and each shows as soon as it is ready; pick one whenever you like, more keep
+   coming. *Use this* re-tracks that cell only. A run saved by an older version is
+   tracked once first (one question), then the troubleshooter opens.
+7. **The zip is the only download.** The separate Mac app (`.dmg`) is gone: Windows
+   and Mac use the same zip (`PeterPiperV4.3.bat` / `PeterPiperV4.3.command`). If you
+   used the Mac app you keep everything: users, settings and runs are in `PeterPiper
+   data` in your home folder, which every version shares, and the old app is offered
+   for the Trash. *Check for updates* always takes the zip. GitHub now runs the
+   developer tests on two Macs (Apple chip and Intel) too; `docs/MAC_CHECK.md` is a
+   15-minute check for someone with a Mac and a screen.
+8. **Mistakes found by reading the whole program, fixed.** Excel: a cell with no value
+   at a timepoint showed "minus the background" on the background-subtracted sheet
+   (Excel counts an empty cell as 0); it now stays empty. A failed autosave is tried
+   again (shortly, and when the window closes). Your settings and Compare's remembered
+   choices are written whole or not at all; a damaged file is put aside and said so,
+   and a file that cannot be read just now is never written over. The Compare workbook
+   keeps names such as "007" as text. *Keep in step*: when only one copy changed,
+   what was removed there stays removed (it used to come back); a damaged copy never
+   wins. At the end the last autosaves are waited for, so the upload or second copy
+   they start is not cut off. Mac: a movie whose name holds `: ? * " | < >` gets its
+   session, ROI and export files; *My data is in...* finds runs recorded on Windows;
+   hidden `._` files and `.DS_Store` are skipped; texts say Cmd where Windows says
+   Ctrl.
+9. **Trackpads.** Resizing an ROI with a trackpad is gentle: the many tiny movements
+   are added up to notches (each one used to count as a whole notch, so the ROI
+   jumped), the glide after the fingers lift is left out, and up always means bigger.
+   A mouse wheel is exactly as before.
+10. **"A new version is out."** The start window asks GitHub, at most once a day,
+    whether a newer version exists, and then shows one line with *Update now* / *Not
+    now*. It is one request to the project's public release page, the same as *Check
+    for updates*: nothing about you, the computer or your data is sent, and nothing is
+    installed without a click. Switch: *More > Tell me about new versions at the
+    start*; for IT: `PETERPIPER_NO_UPDATE_CHECK=1`. A developer copy never asks.
+11. **"Find my earlier work..."** on the start window (*Recent analyses*, and in
+    *More*): one window with five plain choices - *I moved my movies or results*, *My
+    results are in a folder*, *I have run files*, *I used an older PeterPiper*, *I have
+    an exported profile* - that run the tools which sat in different menus. Only your
+    list of runs is written; no file of yours is changed, moved or deleted. A line
+    beside the button says how many earlier analyses are not on this computer.
+12. **A time step that changes part-way is said plainly.** When a movie itself changes
+    its time step (fast first, then slow: at least three steps in a row that differ
+    from your interval), the start window, the Track & check and Graphs & export pages
+    and the Methods text say so. PeterPiper uses one interval for every timepoint, so
+    times, half-times and slopes after the change are not right for such a movie in
+    this version; the measured values (intensity, F/F0, ratios) are. A single late
+    timepoint is not such a change. The numbers are unchanged.
+13. **Version 4.3.0**: `PeterPiperV4.3.bat` / `PeterPiperV4.3.command`, install folder
+    `.PeterPiperV4.3`. It reuses an identical 4.2, 4.1 or 4.0 install (nothing to
+    download) and offers to take in PeterPiper 4.2, 4.1 and 4.0 (developer copies with
+    `.git` are left alone). From 4.0 - 4.2, *Check for updates* offers 4.3 as a new
+    program folder.
+
+New developer tests: `test_v43_compare.py`, `test_v43_window.py`, `test_v43_fixes.py`.
+Tests changed on purpose: the background proposals (`test_v40_view.py`), the
+troubleshooter's ideas coming by themselves (`test_v40_trackx.py`), the guarded
+background subtraction in the workbook (`test_provenance.py`), the short experiment
+count (`test_v42_compare.py`) and 4.3 taking in 4.2 and the zip-only update
+(`test_v40_launch.py`, `test_v11_update.py`).
+
 ## PeterPiper 4.2.0 (2026-11-30)
 
 4.1.0 was a local test version and was never published: everything in its entry below

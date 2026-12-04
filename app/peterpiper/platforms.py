@@ -153,7 +153,7 @@ def logs_dir(sysn: Optional[str] = None, home: Optional[Path] = None) -> Path:
 def install_home(app_name: str, env: Optional[Dict[str, str]] = None,
                  home: Optional[Path] = None) -> Path:
     """The launcher's install folder: $PETERPIPER_HOME, else ~/.<app_name>
-    (%USERPROFILE%\\.PeterPiperV4.2 on Windows, ~/.PeterPiperV4.2 on a Mac)."""
+    (%USERPROFILE%\\.PeterPiperV4.3 on Windows, ~/.PeterPiperV4.3 on a Mac)."""
     env = os.environ if env is None else env
     if env.get("PETERPIPER_HOME"):
         return Path(env["PETERPIPER_HOME"])

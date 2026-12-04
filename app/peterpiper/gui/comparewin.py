@@ -105,6 +105,16 @@ PeterPiper 4.2 - 'Your experiments' (the left side, made simple):
     the number still loading. The window opens with what is on disk.
   * 'One line per' (graph panel): movie / experiment / cell line / all pooled -
     RunData.name = the movie, .group = its experiment, .condition = its cell line.
+PeterPiper 4.3:
+  * The experiments stay in the order the user gives them ('group_names' order in
+    compare_window.json): renaming keeps the place; drag an experiment's row up /
+    down, or right-click > Move up / Move down, to reorder ('Not in an experiment'
+    stays last). A lock in the row (Cells column; also right-click > Lock / Unlock
+    position) keeps an experiment's place: it cannot be moved and moving the others
+    never displaces it ('group_locks'). Renaming it and moving movies in / out still
+    work.
+  * An experiment's count is short ('5 of 5 ticked'; the full words in its hover).
+  * The mouse wheel never changes a Cell line dropdown (widgets.WheelGuard).
 """
 from __future__ import annotations
 
@@ -474,16 +484,28 @@ class _Loaded(QObject):
 class _RunTree(QTreeWidget):
     """V2.8: the run list - a folder per group, the group's movies in it.
     4.2: 'Your experiments' - an experiment row each, its movies in it (one row per
-    movie). Drag movies onto an experiment (or any row in it) to move them there."""
+    movie). Drag movies onto an experiment (or any row in it) to move them there.
+    4.3: drag an experiment's own row up / down to change the order of the
+    experiments (a locked one keeps its place; the others move around it)."""
 
     def __init__(self, owner) -> None:
         super().__init__()
         self.owner = owner
+        self._drag_group: Optional[str] = None   # 4.3: the experiment being dragged
         self.setDragEnabled(True)
         self.setAcceptDrops(True)
         self.setDropIndicatorShown(True)
         self.setDragDropMode(QAbstractItemView.DragDrop)
         self.setDefaultDropAction(Qt.MoveAction)
+
+    def startDrag(self, actions):                                  # noqa: N802
+        it = self.currentItem()
+        g = it.data(0, GROUP_ROLE) if it is not None else None
+        self._drag_group = str(g) if g else None      # an experiment row: reorder
+        try:
+            super().startDrag(actions)
+        finally:
+            self._drag_group = None
 
     def dragEnterEvent(self, e):                                   # noqa: N802
         e.acceptProposedAction() if e.source() is self else e.ignore()
@@ -492,23 +514,43 @@ class _RunTree(QTreeWidget):
         e.acceptProposedAction() if e.source() is self else e.ignore()
 
     def dropEvent(self, e):                                        # noqa: N802
-        it = self.itemAt(e.position().toPoint())
-        while it is not None and it.data(0, GROUP_ROLE) is None:
-            it = it.parent()
+        pt = e.position().toPoint()
+        it = self.itemAt(pt)
         e.setDropAction(Qt.IgnoreAction)        # the tree is rebuilt, never moved by Qt
         e.accept()
+        if self._drag_group:                    # 4.3: an experiment row was dragged
+            g, self._drag_group = self._drag_group, None
+            self.owner.drop_group(g, *self.drop_place(it, pt))
+            return
+        while it is not None and it.data(0, GROUP_ROLE) is None:
+            it = it.parent()
         if it is not None:
             self.owner.put_selected_in(str(it.data(0, GROUP_ROLE)))
 
+    def drop_place(self, it, pt) -> Tuple[Optional[str], bool]:
+        """Where a dragged experiment lands: (the experiment it is dropped at, after
+        it?). On an experiment's row: before it in its upper half, after it in its
+        lower half; on a movie: after that movie's experiment; on 'Not in an
+        experiment' or below everything: last (None, True)."""
+        if it is None:
+            return None, True
+        after = True
+        if it.parent() is None:
+            r = self.visualItemRect(it)
+            after = pt.y() >= r.center().y()
+        while it.parent() is not None:
+            it = it.parent()
+        g = it.data(0, GROUP_ROLE)
+        return (str(g) if g else None), after
+
 
 class _LineCombo(QComboBox):
-    """The Cell line dropdown: no accidental change by scrolling the list."""
+    """The Cell line dropdown: no accidental change by scrolling the list (4.3: never
+    by the wheel, not even after it was clicked - the list scrolls instead; the app's
+    widgets.WheelGuard does the same for every dropdown)."""
 
     def wheelEvent(self, e):                                       # noqa: N802
-        if self.hasFocus():
-            super().wheelEvent(e)
-        else:
-            e.ignore()
+        e.ignore()
 
 
 class _RowDelegate(QStyledItemDelegate):
@@ -528,6 +570,45 @@ class _TickDelegate(_RowDelegate):
         opt.palette.setColor(QPalette.Base, QColor("#F2F2F2"))
         opt.palette.setColor(QPalette.Text, QColor("#000000"))
         opt.palette.setColor(QPalette.Window, QColor("#808080"))
+
+
+_LOCK_ICONS: dict = {}
+
+
+def lock_icon(locked: bool):
+    """4.3: a small padlock (closed = locked, solid in the text colour; open = faint),
+    drawn here in the theme's colours (no picture file)."""
+    from PySide6.QtCore import QRectF
+    from PySide6.QtGui import QIcon, QPainter, QPen, QPixmap
+    from . import theme as TH
+    th = TH.current()
+    col = QColor(th.text if locked else th.muted)
+    key = (bool(locked), col.name())
+    if key in _LOCK_ICONS:
+        return _LOCK_ICONS[key]
+    pm = QPixmap(32, 32)
+    pm.fill(Qt.transparent)
+    p = QPainter(pm)
+    p.setRenderHint(QPainter.Antialiasing)
+    if not locked:
+        col.setAlpha(170)
+    p.setPen(QPen(col, 3.2))
+    p.setBrush(Qt.NoBrush)
+    if locked:
+        p.drawArc(QRectF(9, 3, 14, 16), 0, 180 * 16)              # the shackle, closed
+        p.drawLine(9, 11, 9, 15)
+        p.drawLine(23, 11, 23, 15)
+    else:
+        p.drawArc(QRectF(15, 1, 14, 16), 0, 180 * 16)             # the shackle, open
+        p.drawLine(15, 9, 15, 15)
+        p.drawLine(29, 9, 29, 11)
+    p.setPen(Qt.NoPen)
+    p.setBrush(col)
+    p.drawRoundedRect(QRectF(5, 14, 22, 16), 3, 3)                # the body
+    p.end()
+    ic = QIcon(pm)
+    _LOCK_ICONS[key] = ic
+    return ic
 
 
 def _first_number(text: str) -> Optional[float]:
@@ -565,6 +646,11 @@ class CompareWindow(QDialog):
         gn = load_prefs().get("group_names")
         self._group_names: List[str] = [str(g) for g in (gn if isinstance(gn, list) else [])
                                         if isinstance(g, str) and g.strip()]
+        # 4.3: the experiments' order is group_names' order; a locked experiment keeps
+        # its place when others are moved ('group_locks' in compare_window.json)
+        gl = load_prefs().get("group_locks")
+        self._locked: set = {str(g) for g in (gl if isinstance(gl, list) else [])
+                             if isinstance(g, str) and g.strip()}
         # 4.2: one row per movie - every analysis of one .nd2 is a set; the row shows
         # the set's current analysis (best, or one chosen with 'Use an older analysis')
         self._set_of: Dict[str, List[str]] = {}            # run path -> its movie's analyses
@@ -714,6 +800,7 @@ class CompareWindow(QDialog):
         self.tree.setItemDelegateForColumn(COL_USE, _TickDelegate(self.tree))
         self.tree.itemChanged.connect(self._item_changed)
         self.tree.itemDoubleClicked.connect(self._cell_double)
+        self.tree.itemClicked.connect(self._cell_clicked)          # 4.3: the lock
         self.tree.setContextMenuPolicy(Qt.CustomContextMenu)
         self.tree.customContextMenuRequested.connect(self._tree_menu)
         self.tree.itemSelectionChanged.connect(self._selection_changed)
@@ -1136,6 +1223,15 @@ class CompareWindow(QDialog):
         (natural order: dish 2 before dish 10). Kept for older callers."""
 
     def _section_resized(self, logical: int, _old: int, new: int) -> None:
+        if logical == COL_LINE and new > 0:       # 4.3: the experiments' counts still fit
+            for g, it in getattr(self, "_gfolders", {}).items():
+                ms = self.group_members(g)
+                was, self._busy = self._busy, True
+                try:
+                    it.setText(COL_LINE, self.count_text(
+                        sum(1 for q in ms if self._is_on(q)), len(ms)))
+                finally:
+                    self._busy = was
         if self._restoring or self._busy or new <= 0 or logical != COL_LINE:
             return
         self._widths_touched.add(logical)
@@ -1840,7 +1936,123 @@ class CompareWindow(QDialog):
 
     def _save_group_names(self) -> None:
         self._group_names = self._all_groups()
-        update_prefs(group_names=self._group_names)
+        self._locked &= set(self._group_names)
+        update_prefs(group_names=self._group_names,
+                     group_locks=[g for g in self._group_names if g in self._locked])
+
+    # ............................................ 4.3: order and lock of experiments
+    def group_order(self) -> List[str]:
+        """The experiments, top to bottom ('Not in an experiment' is always last and
+        not in this list)."""
+        return self._all_groups()
+
+    def is_locked(self, g: str) -> bool:
+        return bool(g) and g in self._locked
+
+    def set_locked(self, g: str, on: bool) -> None:
+        """Lock / unlock experiment g's place in the list (remembered). Locked: it
+        cannot be dragged or moved, and moving others never moves it. Renaming it
+        and moving movies in / out still work."""
+        if not g or g not in self._all_groups():
+            return
+        if on:
+            self._locked.add(g)
+        else:
+            self._locked.discard(g)
+        self._save_group_names()
+        gf = getattr(self, "_gfolders", {}).get(g)
+        if gf is not None:                       # the row itself changes (no rebuild)
+            self._lock_look(gf, g)
+
+    def _lock_look(self, gf, g: str) -> None:
+        """An experiment row's flags (its row can be dragged unless it is locked) and
+        its lock (Cells column: closed = locked, faint open = click to lock)."""
+        fl = Qt.ItemIsEnabled | Qt.ItemIsSelectable | Qt.ItemIsUserCheckable | \
+            Qt.ItemIsDropEnabled
+        if g and g not in self._locked:
+            fl |= Qt.ItemIsDragEnabled
+        was, self._busy = self._busy, True
+        try:
+            gf.setFlags(fl)
+            if not g:
+                return
+            lk = g in self._locked
+            gf.setIcon(COL_CELLS, lock_icon(lk))
+            gf.setToolTip(COL_CELLS, tip_html(
+                "Locked: this experiment keeps its place in the list (it cannot be dragged, "
+                "and moving the others never moves it). Click to unlock." if lk else
+                "Click to lock this experiment's place in the list. Drag the experiment's "
+                "row up or down (or right-click > Move up / Move down) to change the order.",
+                title="Locked in place" if lk else "Lock the place"))
+        finally:
+            self._busy = was
+
+    def _slots(self, order: List[str], g: str) -> List[int]:
+        """The places in `order` that g may take (every place not held by a locked
+        experiment other than g)."""
+        return [i for i, x in enumerate(order) if x == g or x not in self._locked]
+
+    def move_group(self, g: str, to: int) -> bool:
+        """Move experiment g to place `to` (0 = top) of the experiments. Locked
+        experiments keep their places: g takes the free place nearest to `to` (on
+        the side it moves towards) and the other unlocked ones close up around the
+        locked ones. False: g is locked, unknown, or already there."""
+        order = self._all_groups()
+        if g not in order or g in self._locked:
+            return False
+        cur = order.index(g)
+        to = max(0, min(len(order) - 1, int(to)))
+        slots = self._slots(order, g)
+        down = to > cur
+        slot = min(slots, key=lambda i: (abs(i - to), (i < to) if down else (i > to)))
+        if slot == cur:
+            return False
+        free = [x for x in order if x not in self._locked and x != g]
+        free.insert(slots.index(slot), g)
+        new = list(order)
+        for i, x in zip(slots, free):
+            new[i] = x
+        self._group_names = new
+        self._save_group_names()
+        self._rebuild_tree()
+        gf = self._gfolders.get(g)
+        if gf is not None:                       # it stays the selected row
+            self.tree.setCurrentItem(gf)
+            self.tree.scrollToItem(gf)
+        return True
+
+    def can_move_group(self, g: str, step: int) -> bool:
+        """Can 'Move up' (step -1) / 'Move down' (+1) move experiment g?"""
+        order = self._all_groups()
+        if g not in order or g in self._locked:
+            return False
+        slots = self._slots(order, g)
+        k = slots.index(order.index(g)) + (1 if step > 0 else -1)
+        return 0 <= k < len(slots)
+
+    def move_group_step(self, g: str, step: int) -> bool:
+        """'Move up' / 'Move down': to the next place up / down that is not locked."""
+        if not self.can_move_group(g, step):
+            return False
+        order = self._all_groups()
+        slots = self._slots(order, g)
+        k = slots.index(order.index(g)) + (1 if step > 0 else -1)
+        return self.move_group(g, slots[k])
+
+    def drop_group(self, g: str, target: Optional[str], after: bool) -> bool:
+        """A dragged experiment row dropped before / after experiment `target`
+        (None: at the end)."""
+        order = self._all_groups()
+        if g not in order or g in self._locked:
+            return False
+        cur = order.index(g)
+        if target is None or target not in order:
+            ins = len(order)
+        else:
+            ins = order.index(target) + (1 if after else 0)
+        if cur < ins:
+            ins -= 1
+        return self.move_group(g, ins)
 
     def _new_group(self) -> Optional[str]:
         """4.2 'New experiment': an empty experiment - drag movies into it."""
@@ -1871,14 +2083,20 @@ class CompareWindow(QDialog):
 
     def rename_group(self, old: str, new: str) -> None:
         """4.2: rename an experiment (every analysis in it follows; remembered). A
-        name already used: the two experiments become one."""
+        name already used: the two experiments become one. 4.3: it keeps its place
+        in the list (and its lock)."""
         new = new.strip()
         if not old or not new or new == old:
             return
-        if new in self._group_names:
-            self._group_names = [x for x in self._group_names if x != old]
+        order = self._all_groups()               # 4.3: the full order, not only the
+        if new in order:                         # names saved so far
+            self._group_names = [x for x in order if x != old]
         else:
-            self._group_names = [new if x == old else x for x in self._group_names]
+            self._group_names = [new if x == old else x for x in order]
+        if old in self._locked:
+            self._locked.discard(old)
+            if new not in order:
+                self._locked.add(new)
         self.set_groups({p: new for p in list(self._cells) if self._groups.get(p) == old},
                         ask=False)
         if old in self._group_colours:
@@ -1971,8 +2189,11 @@ class CompareWindow(QDialog):
                 ms = self.group_members(g)
                 on = [q for q in ms if self._is_on(q)]
                 it.setText(COL_VER, f"{len(on)} of {len(ms)} movies plotted")
-                it.setText(COL_LINE, f"{len(ms)} movie{'' if len(ms) == 1 else 's'}"
-                           + (f", {len(on)} ticked" if on else ""))
+                # 4.3: short enough for the Cell line column ('5 of 5 ticked'); the
+                # full words in its hover
+                it.setText(COL_LINE, self.count_text(len(on), len(ms)))
+                it.setToolTip(COL_LINE, f"{len(ms)} movie{'' if len(ms) == 1 else 's'} in "
+                              f"this experiment, {len(on)} of them ticked (plotted).")
                 it.setForeground(COL_LINE, dim)
                 it.setCheckState(COL_USE, Qt.Checked if on and len(on) == len(ms)
                                  else Qt.PartiallyChecked if on else Qt.Unchecked)
@@ -1983,6 +2204,16 @@ class CompareWindow(QDialog):
                 it.setFont(COL_LABEL, f)
         finally:
             self._busy = was
+
+    def count_text(self, on: int, n: int) -> str:
+        """4.3: an experiment's count in its row - '5 of 5 ticked', shorter when the
+        Cell line column is narrow ('5/5 ticked', '5/5'); never cut off."""
+        fm = self.tree.fontMetrics()
+        room = self.tree.columnWidth(COL_LINE) - 14
+        for t in (f"{on} of {n} ticked", f"{on}/{n} ticked", f"{on}/{n}"):
+            if fm.horizontalAdvance(t) <= room:
+                return t
+        return f"{on}/{n}"
 
     def _group_by_line(self) -> None:
         """Every ticked movie in no experiment goes into one named after its cell
@@ -2019,6 +2250,12 @@ class CompareWindow(QDialog):
         """Put these runs into group `name` ('' = no group)."""
         self.set_groups({q: name for q in paths})
         self.refresh()
+
+    def _cell_clicked(self, item, col: int) -> None:
+        """4.3: a click on an experiment's lock locks / unlocks its place."""
+        g = item.data(0, GROUP_ROLE)
+        if g and col == COL_CELLS:
+            self.set_locked(str(g), not self.is_locked(str(g)))
 
     def _cell_double(self, item, col: int) -> None:
         if item.data(0, GROUP_ROLE) is not None:
@@ -2337,6 +2574,19 @@ class CompareWindow(QDialog):
             if g:
                 m.addAction(f"Rename '{g}'...", self._rename_group)
                 m.addAction("Colour...", lambda: self._group_colour_dialog(g))
+                # 4.3: the order of the experiments, and the lock that keeps one in place
+                lk = self.is_locked(g)
+                for text, step in (("Move up", -1), ("Move down", 1)):
+                    a = m.addAction(text, lambda s=step: self.move_group_step(g, s))
+                    a.setEnabled(self.can_move_group(g, step))
+                    a.setToolTip("Locked - unlock it first." if lk else
+                                  f"{text} past the next experiment (locked ones keep their "
+                                  f"place). You can also drag the experiment's row.")
+                a = m.addAction("Unlock position" if lk else "Lock position",
+                                lambda: self.set_locked(g, not lk))
+                a.setToolTip("Let it be moved again." if lk else
+                             "Keep this experiment where it is in the list: it cannot be "
+                             "dragged, and moving the others never moves it.")
                 a = m.addAction(f"Delete '{g}'", self._delete_group)
                 empty = not self.group_members(g)
                 a.setEnabled(empty)
@@ -2800,6 +3050,7 @@ class CompareWindow(QDialog):
                 i = cb.findText(name, Qt.MatchFixedString)
                 cb.setCurrentIndex(i)
                 cb.setEditText(name)
+                cb.lineEdit().setCursorPosition(0)   # 4.3: a long name shows its start
                 cb.blockSignals(False)
                 cb.setToolTip(
                     ("Chosen by you - remembered for this .nd2. " if chosen else
@@ -2964,13 +3215,14 @@ class CompareWindow(QDialog):
                 gf = _RunItem()
                 gf.setData(0, GROUP_ROLE, g)
                 gf.setData(0, SORT_ROLE, gi)
-                gf.setFlags(Qt.ItemIsEnabled | Qt.ItemIsSelectable | Qt.ItemIsUserCheckable |
-                            Qt.ItemIsDropEnabled)
+                self._lock_look(gf, g)             # 4.3: draggable unless locked; the lock
                 gf.setCheckState(COL_USE, Qt.Unchecked)
                 gf.setText(COL_LABEL, (g or NO_GROUP))
                 gf.setToolTip(COL_LABEL, tip_html(
                     "Your movies from one day or run. Tick it to plot all its movies; drag "
-                    "movies here to add them; double-click to rename it; right-click for more."
+                    "movies here to add them; drag this row up or down to change the order "
+                    "(the lock on the right keeps it in place); double-click to rename it; "
+                    "right-click for more."
                     if g else "Movies not in an experiment yet - drag them onto an experiment "
                     "(or make one with 'New experiment').", title=g or NO_GROUP))
                 gf.setToolTip(COL_USE, "Tick to plot every movie of this experiment.")

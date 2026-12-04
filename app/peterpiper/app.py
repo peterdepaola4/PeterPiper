@@ -201,6 +201,10 @@ def main() -> int:
     from .gui.widgets import app_icon
     app.setWindowIcon(app_icon())
     _install_excepthook(app)
+    # 4.3: the mouse wheel never changes a dropdown / number box by accident (the
+    # image's wheel - ROI size, zoom - and graph zoom are not touched)
+    from .gui.widgets import install_wheel_guard
+    install_wheel_guard(app)
 
     from .config import load_settings
     from .gui import theme

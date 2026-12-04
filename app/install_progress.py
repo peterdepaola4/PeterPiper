@@ -1,7 +1,7 @@
 """
 PeterPiper 1.2 - what the launcher shows while it installs (standard library only).
 
-The launcher (PeterPiperV4.2.bat on Windows, 4.0: PeterPiperV4.2.command on a
+The launcher (PeterPiperV4.3.bat on Windows, 4.0: PeterPiperV4.3.command on a
 Mac - the same steps) runs this with the freshly made private Python,
 BEFORE any package is installed, so it uses nothing but Python's own library.
 

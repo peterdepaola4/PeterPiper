@@ -1,4 +1,4 @@
-# PeterPiper 4.0 - 4.2: ONE zip for Windows AND macOS. This checks that the very zip a
+# PeterPiper 4.0 - 4.3: ONE zip for Windows AND macOS. This checks that the very zip a
 # user downloads works on both, start to finish, on fresh machines:
 #   1. build the zip once (build/build_zip.py) - both launchers inside, the Mac
 #      launcher with its executable bit;
@@ -120,7 +120,7 @@ jobs:
           if [ "${{ matrix.mode }}" = "uv" ]; then
             grep -q "SHA-256 checked" "$RUNNER_TEMP/install.txt"
           fi
-          cat "$HOME/.PeterPiperV4.2/venv/installed_versions.txt"
+          cat "$HOME/.PeterPiperV4.3/venv/installed_versions.txt"
       - name: 3. Second start takes the fast path
         run: |
           export HOME="$RUNNER_TEMP/fresh home"
@@ -134,7 +134,7 @@ jobs:
         run: |
           export HOME="$RUNNER_TEMP/fresh home"
           mkdir -p "$HOME/Desktop"
-          VPY="$HOME/.PeterPiperV4.2/venv/bin/python"
+          VPY="$HOME/.PeterPiperV4.3/venv/bin/python"
           unset PETERPIPER_NO_SHORTCUTS
           "$VPY" "$(dirname "$LAUNCHER")/app/peterpiper/platforms.py" shortcuts "$LAUNCHER"
           plutil -lint "$HOME/Applications/PeterPiper.app/Contents/Info.plist"

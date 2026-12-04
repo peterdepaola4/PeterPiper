@@ -1,6 +1,6 @@
 """
-PeterPiper 1.2 / 4.0 / 4.1 / 4.2: take in ("absorb") older PeterPiper versions
-left on this computer (4.2 takes in 4.1, 4.0, 1.2, 1.1 and 1.0 - on Windows and
+PeterPiper 1.2 / 4.0 - 4.3: take in ("absorb") older PeterPiper versions left
+on this computer (4.3 takes in 4.2, 4.1, 4.0, 1.2, 1.1 and 1.0 - on Windows and
 on a Mac).
 
 Profiles, settings and run lists already live in the SHARED "PeterPiper data"

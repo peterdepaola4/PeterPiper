@@ -511,8 +511,8 @@ def part_d():
         cw._use(row_of(cw, "dish 2")).setCheckState(Qt.Unchecked)
         pump()
         ok("D a single movie unticked: the experiment shows 'some ticked'",
-           gf.checkState(CW.COL_USE) == Qt.PartiallyChecked and "3 ticked" in gf.text(
-               CW.COL_LINE), gf.text(CW.COL_LINE))
+           gf.checkState(CW.COL_USE) == Qt.PartiallyChecked and "3 of 4 ticked" in gf.text(
+               CW.COL_LINE), gf.text(CW.COL_LINE))     # 4.3: shorter count text
         gf.setCheckState(CW.COL_USE, Qt.Unchecked)
         ok("D unticking the experiment unticks all its movies",
            not any(cw._is_on(q) for q in cw.group_members("Mon run 1")))

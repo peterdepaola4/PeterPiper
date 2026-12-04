@@ -267,6 +267,7 @@ def main() -> int:
         transfers.program_end(shutdown=False)  # the quit backup (options) - only here
         tasks.center().shutdown(5)
         stop_workers()
+        delete_closed_windows()
 
 
 def _job_words(active) -> str:
@@ -366,6 +367,42 @@ def stop_workers(timeout: float = 10.0) -> bool:
     t.start()
     t.join(timeout)
     return not t.is_alive()
+
+
+def delete_closed_windows() -> int:
+    """4.4: at the very end, the windows that were closed are deleted here, one by one.
+
+    Qt keeps a closed window in memory until it is deleted, so at the end of a session
+    there are many (every start window, every Compare window, every box that was
+    opened). Left alone, PySide deletes them all while Python shuts down, in no
+    particular order - and, rarely, that order crashed the program after everything
+    was done and saved (seen with the Admin windows: 'closed unexpectedly' although
+    nothing was wrong). A window is deleted together with everything inside it, which
+    is the order Qt is made for.
+
+    Only windows that are not shown, belong to no other window and were made by
+    PeterPiper are deleted; nothing is saved, asked or changed. Not done while a job
+    thread still runs. Returns how many were deleted (0 on any problem: best effort)."""
+    try:
+        import shiboken6
+        from PySide6.QtWidgets import QApplication
+
+        from .gui import workers
+        app = QApplication.instance()
+        if app is None or workers.running():
+            return 0
+        n = 0
+        for w in list(QApplication.topLevelWidgets()):
+            try:
+                if (shiboken6.isValid(w) and w.parent() is None and not w.isVisible()
+                        and shiboken6.ownedByPython(w)):
+                    shiboken6.delete(w)
+                    n += 1
+            except Exception:                                      # noqa: BLE001
+                continue
+        return n
+    except Exception:                                              # noqa: BLE001
+        return 0
 
 
 if __name__ == "__main__":

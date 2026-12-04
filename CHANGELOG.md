@@ -76,6 +76,9 @@ guide and a 1-minute movie for new users come with the program (item 11).
 7. **Smaller things.** Compare no longer says "Not every movie has ..." for a channel
    that none of the movies has. The choices in Compare's *Show* box are short enough
    to be read whole. A rare crash just after the ROI troubleshooter closed is fixed.
+   When the program ends it now deletes its closed windows one by one, in order;
+   left to be cleared all at once, they could (rarely) stop the program with "closed
+   unexpectedly" after everything was done and saved.
    The cell list on the Track & check page fills fast, also with hundreds of cells.
 8. **A movie whose time step changes part-way gets the right times.** 4.3 only warned
    about such a movie (fast first, then slow: "times after it are not right here"). 4.4
@@ -170,7 +173,7 @@ guide and a 1-minute movie for new users come with the program (item 11).
     movie is in the repository for the web page; it is not in the zip.)
 
 New developer tests: `test_v44_stars.py` (124 checks), `test_v44_teach.py` (86),
-`test_v44_admin.py` (166), `test_v44_themegift.py` (27), `test_v44_times.py` (83),
+`test_v44_admin.py` (167), `test_v44_themegift.py` (27), `test_v44_times.py` (83),
 `test_v44_onefolder.py` (102), `test_v44_look.py` (126) and `test_v44_firstlook.py`
 (12).
 

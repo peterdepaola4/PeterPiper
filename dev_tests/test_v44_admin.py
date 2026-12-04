@@ -1311,6 +1311,30 @@ def part_i():
     TH.apply(APP, "midnight", PT)
 
 
+def settle(limit=120.0):
+    """End as the program does (app.main): wait for the job threads, then delete the
+    closed windows in order. Before 4.4 did that, this suite - about 60 closed windows
+    left in memory - crashed in about one run of three AFTER its last check, while
+    Python shut down (PySide deleting the windows in no particular order)."""
+    import shiboken6
+    from peterpiper import app as PROGRAM
+    from peterpiper.gui import workers as WK
+    end = time.time() + limit
+    while WK.running() and time.time() < end:
+        APP.processEvents()
+        time.sleep(0.02)
+    for r in WK.running():
+        r.stop_and_wait(30.0, APP.processEvents)
+    pump(5, 0.05)
+    left = [w for w in APP.topLevelWidgets() if w.parent() is None]
+    n = PROGRAM.delete_closed_windows()
+    pump(3)
+    still = [type(w).__name__ for w in left
+             if shiboken6.isValid(w) and shiboken6.ownedByPython(w)]
+    ok(f"the end: the closed windows are deleted in order, as the program does when it "
+       f"ends ({n} of them)", n >= 20 and not still, (n, still[:6]))
+
+
 def main():
     make_all()
     for part in (part_a, part_bc, part_d, part_e, part_f, part_g, part_h, part_i):
@@ -1326,6 +1350,7 @@ def main():
                 labadmin.lock()
             except Exception:                                      # noqa: BLE001
                 pass
+    settle()
     print(f"\nscreenshots: {len(SHOT_FILES)} in {SHOTS}", flush=True)
     total = N[0] + len(FAILS)
     print(f"\n{N[0]} / {total} checks passed", flush=True)

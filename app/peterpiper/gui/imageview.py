@@ -529,6 +529,7 @@ class ImageView(QWidget):
         self.img.setAutoDownsample(True)
         self.vb.addItem(self.img)
         self._preview, self._preview_f, self._showing_preview = None, 1, False
+        self._small_f = 1                          # 4.3: > 1 while a smaller copy is shown
         self.vb.sigRangeChanged.connect(self._range_changed)
 
         # ---- the one brightness control -----------------------------------
@@ -631,14 +632,20 @@ class ImageView(QWidget):
         return float(lo), float(hi)
 
     def show_planes(self, planes: Sequence[np.ndarray], key=None,
-                    autorange: bool = False, preview=None, preview_f: int = 1) -> None:
+                    autorange: bool = False, preview=None, preview_f: int = 1,
+                    small_f: int = 1, full_shape: Optional[tuple] = None) -> None:
         """
         Show one plane (grey) or two (magenta + green overlay).
 
         `key` identifies what is being viewed (e.g. the channel or overlay);
         brightness is remembered per key and kept while stepping through time.
+
+        4.3 small_f > 1: `planes` are a smaller display copy (each pixel = small_f x
+        small_f pixels of a frame of full_shape) shown until the frame itself is
+        read; it is drawn over the frame's own area, so the ROIs stay in place.
         """
         self._planes = [np.asarray(p) for p in planes]
+        self._small_f = int(max(1, small_f))
         # V2.9: a reduced display copy (preview_f x smaller), shown while the image is
         # on screen at less than one screen pixel per copy pixel
         self._preview = [np.asarray(p) for p in preview] if preview is not None else None
@@ -651,6 +658,8 @@ class ImageView(QWidget):
             self._ranges[key] = st
         self._render()
         shape = self._planes[0].shape[:2]
+        if self._small_f > 1:                      # the frame's shape, not the copy's
+            shape = tuple(full_shape) if full_shape is not None else                 tuple(n * self._small_f for n in shape)
         if shape != self._shape:
             self._shape = shape
             autorange = True
@@ -678,7 +687,8 @@ class ImageView(QWidget):
         if getattr(self, "_showing_preview", False):  # block f x f = f x f data pixels
             h, w = (n * self._preview_f for n in self._preview[0].shape[:2])
         else:
-            h, w = self._planes[0].shape[:2]
+            f = int(getattr(self, "_small_f", 1) or 1)
+            h, w = (n * f for n in self._planes[0].shape[:2])
         self.img.setRect(QRectF(0, 0, w, h))
 
     def _range_changed(self, *_a) -> None:
@@ -740,7 +750,9 @@ class ImageView(QWidget):
         if not self._planes:
             return
         self._ranges.pop(self._key, None)
-        self.show_planes(self._planes, self._key)
+        self.show_planes(self._planes, self._key, preview=self._preview,
+                         preview_f=self._preview_f, small_f=self._small_f,
+                         full_shape=self._shape if self._small_f > 1 else None)
 
     def fit(self) -> None:
         self.vb.autoRange(padding=0.01)

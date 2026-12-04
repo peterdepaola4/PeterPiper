@@ -242,6 +242,9 @@ class Settings:
     drift_from: int = 2                 # baseline drift slope: straight line through
     drift_to: int = 9                   #   timepoints drift_from..drift_to
     play_fps: float = 8.0
+    # 4.3: 'Smaller previews' when a movie does not fit in memory (display only - see
+    # gui/framecache.py; never used to draw, track or measure)
+    small_previews: bool = False
     seen_prismgraph: bool = False       # v2.2: the .prism graphs were offered once
     seen_methods: bool = False          # v2.3: the Methods text file was offered once
     track_size_tol: float = 0.25        # v2.2: tracked ROI area within +/- this of the drawn size

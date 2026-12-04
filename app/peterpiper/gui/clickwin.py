@@ -763,8 +763,25 @@ class ClickWindow(QMainWindow):
         fnt.setPointSizeF(max(6.5, fnt.pointSizeF() * 0.72))
         self.bar_preload.setFont(fnt)
         self.bar_preload.setFixedHeight(max(11, int(self.bar_preload.fontMetrics().height())))
+        # 4.3: 'Smaller previews' - only shown when the movie does not fit in memory at
+        # full size: a smaller copy of every timepoint for the DISPLAY (never measured)
+        self.btn_small = QPushButton("Smaller previews")
+        self.btn_small.setObjectName("smallPreviews")
+        self.btn_small.setCheckable(True)
+        self.btn_small.setFont(fnt)
+        self.btn_small.setFixedHeight(self.bar_preload.height() + 4)
+        self.btn_small.setCursor(Qt.PointingHandCursor)
+        self.btn_small.setVisible(False)
+        self.btn_small.toggled.connect(self._small_toggled)
+        prow = QWidget()
+        pl = QHBoxLayout(prow)
+        pl.setContentsMargins(0, 0, 2, 0)
+        pl.setSpacing(4)
+        pl.addWidget(self.bar_preload, 1)
+        pl.addWidget(self.btn_small)
         self._style_preload_bar()
-        ll.addWidget(self.bar_preload)
+        ll.addWidget(prow)
+        self._sync_small_button(first=True)
         self._preload_progress(self.store.cached(), self.store.wanted(), self.exp.n_timepoints)
 
         disp = QWidget()
@@ -2079,6 +2096,14 @@ class ClickWindow(QMainWindow):
             "QProgressBar#preloadBar { min-height: 0px; border-radius: 4px; padding: 0px; "
             f"margin: 0px 2px; }} QProgressBar#preloadBar::chunk {{ border-radius: 3px; "
             f"background: {chunk}; }}")
+        btn = getattr(self, "btn_small", None)
+        if btn is not None:                      # as thin as the bar; filled when it is on
+            btn.setStyleSheet(
+                "QPushButton#smallPreviews { min-height: 0px; padding: 0px 8px; "
+                "border-radius: 4px; } "
+                f"QPushButton#smallPreviews:checked {{ background: {chunk}; }}")
+            # (no bold when on: the wider letters were cut off)
+            btn.setMinimumWidth(btn.fontMetrics().horizontalAdvance(btn.text()) + 22)
 
     def _fill_theme_menu(self) -> None:
         """View > Theme, built each time it opens (1.1: a palette found while the app
@@ -2678,13 +2703,22 @@ class ClickWindow(QMainWindow):
 
     def _show_frame(self, autorange: bool = False) -> None:
         stack = self._load_frame(self.cur_t) if autorange else self.store.get(self.cur_t)
-        if stack is None:                         # being read - shown when it arrives
-            self._waiting = self.cur_t
-            self._update_time_label(loading=True)
-            return
-        self._waiting = None
         i = self.cmb_view.currentIndex()
         it = self._view_items[i] if 0 <= i < len(self._view_items) else ("ch", 0)
+        if stack is None:                         # being read - shown when it arrives
+            self._waiting = self.cur_t
+            # 4.3 'Smaller previews': the smaller copy meanwhile. For the EYE only -
+            # the badges, drawing, tracking and every number wait for / read the frame
+            sm = self.store.preview(self.cur_t) if hasattr(self.store, "preview") else None
+            if sm is not None and it[0] in ("ch", "overlay"):
+                last = sm.planes.shape[0] - 1
+                self.view.show_planes([sm.planes[min(c, last)] for c in it[1:]], key=it,
+                                      small_f=sm.f, full_shape=sm.shape)
+                self._update_time_label(loading=True, preview=True)
+            else:
+                self._update_time_label(loading=True)
+            return
+        self._waiting = None
         last = stack.shape[0] - 1
         pv = self.store.get_preview(self.cur_t)            # V2.9: display copy
         pf = self.store.preview_f if pv is not None else 1
@@ -2762,10 +2796,21 @@ class ClickWindow(QMainWindow):
         total = max(1, int(total))
         info = self.store.info() if hasattr(self.store, "info") else {}
         n = int(min(n, total))
+        self._sync_small_button()
+        small = bool(info.get("small_on"))
+        ns, nsw = int(info.get("small_cached") or 0), int(info.get("small_wanted") or 0)
         bar.setRange(0, total)
-        bar.setValue(n)
+        bar.setValue(max(n, min(ns, total)) if small else n)
         if n >= total:
             bar.setFormat(f"Whole movie in memory ({total} / {total})")
+        elif small and info.get("paused") and ns < nsw:
+            bar.setFormat(f"Smaller previews: {ns} / {total} - paused while a job runs")
+        elif small and ns < nsw:
+            bar.setFormat(f"Making smaller previews: {ns} / {total}  ({n} full size)")
+        elif small:
+            bar.setFormat(f"Whole movie in memory as smaller previews ({n} full size)"
+                          if ns >= total else
+                          f"In memory: {ns} / {total} smaller previews, {n} full size")
         elif info.get("low") and n >= want:
             bar.setFormat(f"In memory: {n} / {total} (as many as this computer's memory "
                           f"allows)")
@@ -2784,13 +2829,74 @@ class ClickWindow(QMainWindow):
             f"{sysmem.gb(info.get('available', 0))} that was free when the movie opened, so "
             f"the computer never runs short).<br>{info.get('text', '')}"
             + (f"<br>Reading one timepoint takes about {rs:.2f} s on this drive." if rs else "")
+            + (f"<br><br><b>Smaller previews are on:</b> {ns} of {total} timepoints also "
+               f"have a smaller copy (each side {info.get('small_f')} x smaller, "
+               f"{sysmem.gb(info.get('small_bytes', 0))} together) that is shown until the "
+               f"full-size image is read. For looking only." if small else "")
             + "<br><br>Nothing measured comes from here: tracking reads the file itself.")
 
-    def _update_time_label(self, loading: bool = False) -> None:
+    def _update_time_label(self, loading: bool = False, preview: bool = False) -> None:
         b = int(min(max(1, self.q_base.value()), self.exp.n_timepoints)) - 1
         self.lbl_t.setText(f"{self.cur_t + 1} / {self.exp.n_timepoints}  "
                            f"({self.exp.time_label(self.cur_t, b)})" +
-                           ("  loading..." if loading else ""))
+                           ("  preview..." if preview else "  loading..." if loading else ""))
+
+    # ------------------------------------------- 4.3 smaller previews (display only)
+    def _sync_small_button(self, first: bool = False) -> None:
+        """'Smaller previews' is offered only when the movie does not fit in memory at
+        full size; a choice made before (settings) is used again by itself."""
+        btn, st = getattr(self, "btn_small", None), self.store
+        if btn is None or not hasattr(st, "small_offer"):
+            return
+        offer = st.small_offer()
+        if offer is None and not st.small_on():
+            btn.setVisible(False)
+            return
+        if offer is not None and not st.small_on() and not btn.isChecked() \
+                and bool(getattr(self.settings, "small_previews", False)) \
+                and (first or not getattr(self, "_small_auto", False)):
+            self._small_auto = True              # (once: turning it off stays off here)
+            btn.setChecked(True)                 # -> _small_toggled
+            return
+        f = int(st.info().get("small_f") or (offer or {}).get("f") or 2)
+        n_full = int((offer or {}).get("full") or st.wanted())
+        every = "every timepoint" if (offer is None or offer.get("all")) else \
+            f"{offer['frames']} timepoints"
+        tip(btn,
+            f"Not every timepoint of this movie fits in this computer's memory at full "
+            f"size, so the others are read from the file when you get to them.<br><br>"
+            f"<b>On:</b> a smaller copy of {every} is kept as well (each side {f} x "
+            f"smaller), so the time slider and Play run through the whole movie without "
+            f"waiting. The full-size image takes its place as soon as it is read "
+            f"({n_full} full-size timepoints around the one shown stay in memory)."
+            f"<br><br><b>For looking only.</b> Drawing, tracking, the 'x background' "
+            f"numbers and every measurement always use the full-size images from the "
+            f"file - never these copies. Your results are exactly the same.",
+            "Smaller previews")
+        btn.setVisible(True)
+
+    def _small_toggled(self, on: bool) -> None:
+        st = self.store
+        if not hasattr(st, "set_small"):
+            return
+        now = st.set_small(bool(on))
+        if now != bool(on):                      # (the movie fits anyway)
+            self.btn_small.blockSignals(True)
+            self.btn_small.setChecked(now)
+            self.btn_small.blockSignals(False)
+        self._small_auto = True
+        if bool(getattr(self.settings, "small_previews", False)) != bool(on):
+            self.settings.small_previews = bool(on)
+            save_settings(self.settings)
+        self._sync_small_button()
+        self._preload_progress(st.cached(), st.wanted(), self.exp.n_timepoints)
+        if getattr(self, "lbl_status", None) is not None and not self._closed:
+            self.set_status(
+                "Smaller previews on: a small copy of every timepoint is kept for looking "
+                "through the movie. Drawing, tracking and all numbers still use the "
+                "full-size images." if now else
+                "Smaller previews off: timepoints not in memory are read when you get to "
+                "them.")
 
     def _on_slider(self, v: int) -> None:
         self._end_live()
@@ -2870,7 +2976,9 @@ class ClickWindow(QMainWindow):
             nt = 0                                     # loop
         if self.store.get(nt) is None:                 # not read yet: wait for it
             self.store.prefetch(nt - 1, ahead=12, behind=0)
-            return
+            # 4.3 'Smaller previews': its smaller copy is shown meanwhile - Play goes on
+            if not (hasattr(self.store, "preview") and self.store.preview(nt) is not None):
+                return
         self.slider.setValue(nt + 1)
 
     def _stop_play(self) -> None:

@@ -46,7 +46,29 @@ C) PRELOAD / SMALL COMPUTERS
   C4 worker processes from (faked) CPU and memory: 8 GB / 4-core laptop, 2-core,
      this kind of PC, low free memory; manual's default follows sysmem
   C5 cache sizes for the lab-sized movie (4 x 2400 x 2400) on an 8 GB laptop vs a big PC
+E) THE ROI TROUBLESHOOTER FROM THE WINDOW
+  E1 an older run (cannot be replayed cell by cell): one question, ONE tracking, then
+     the troubleshooter opens by itself
+  E2 a run of this version: no question, it opens at once
+  E3 the ideas arrive one after another (a tile each); choosing works while they come
+  E4 'Use this' re-tracks that cell only (no full tracking; the plan = that cell), the
+     other cells bit-identical, the result = a full TRACK & MEASURE with that choice
+  E5 the drawn timepoint still being read: a waiting box, then it opens by itself
+F) SMALLER PREVIEWS (display only)
+  F1 the store: offered only when the movie does not fit; a smaller copy of every
+     timepoint (block means) as a Preview object, never an array; get / get_now only
+     ever return full frames; memory within the limit; the lab-sized case
+  F2 plenty of memory: no button
+  F3 small memory + slow file: the button (hover: for looking only), on -> the bar says
+     so, remembered; a timepoint not in memory shows its smaller copy at once over the
+     whole image, then the full image takes its place; Play does not wait for the file
+  F4 previews made of GARBAGE on purpose: background places, ROIs, tracking, every
+     measurement and the 'x background' numbers are bit-identical to a normal run;
+     every compute path got full frames; previews are asked for by the display only
+  F5 off again / remembered for the next movie
 D) screenshots: the picker with dim-cell proposals + the preload bar (dark and light)
+
+One part only:  python dev_tests/test_v43_window.py E   (or C, F)
 """
 from __future__ import annotations
 
@@ -723,6 +745,425 @@ def part_c():
 
 
 # ==========================================================================
+#  E) the ROI troubleshooter from the window
+# ==========================================================================
+def tracked_window(name):
+    w = make_window(name)
+    w._accept_background(0)
+    w._auto_select()
+    wait(w)
+    w._track()
+    wait(w)
+    return w
+
+
+def part_e():
+    print("--- E) the ROI troubleshooter: opens by itself, ideas one by one, one cell only")
+    from peterpiper import manual as MN
+    from peterpiper import retrack as RT
+    from peterpiper.gui import clickwin as CW
+    from peterpiper.gui import troubledlg as TD
+    from PySide6.QtWidgets import QProgressDialog
+    full, replays, asked, opened = [], [], [], []
+    real_tc, real_cw_tc = MN.track_cells, CW.track_cells
+    real_q, real_exec, real_res = QMessageBox.question, TD.TroubleDialog.exec, \
+        TD.TroubleDialog._on_result
+
+    def counting(*a, **k):
+        (replays if k.get("_replay") is not None else full).append(1)
+        return real_tc(*a, **k)
+
+    def question(_parent, _title, text, *a, **k):
+        asked.append(text)
+        return QMessageBox.Yes if "older PeterPiper version" in text else QMessageBox.No
+
+    script = {"do": "quit"}
+    seen = []                                   # (ideas done, tiles shown, still running)
+
+    def on_result(self, r):
+        real_res(self, r)
+        if not r.candidate.current:
+            n = len([x for x in self.results if not x.candidate.current])
+            seen.append((n, len(self.tiles), self._running, time.perf_counter()))
+
+    def fake_exec(self):
+        opened.append(self)
+        self.show()
+        if script["do"] == "quit":
+            pump(0.2)
+            self.reject()
+            return self.result()
+        t0 = time.time()                        # choose while the ideas still come
+        while len([x for x in self.results if not x.candidate.current]) < 3 \
+                and time.time() - t0 < 60:
+            pump(0.02)
+        script["running_at_pick"] = self._running
+        script["shown_at_pick"] = len(self.tiles)
+        tile = next(t for t in self.tiles if not t.res.candidate.current)
+        self.pick(tile)
+        script["label"] = tile.res.candidate.label
+        script["ideas"] = len([c for c in self.cands if not c.current])
+        self._use()
+        return self.result()
+    MN.track_cells = counting
+    CW.track_cells = counting
+    QMessageBox.question = staticmethod(question)
+    TD.TroubleDialog.exec = fake_exec
+    TD.TroubleDialog._on_result = on_result
+    try:
+        # E1 an older run: asked once, tracked once, then the troubleshooter by itself
+        path, _holes = old_run_file("old_ts")
+        w = make_window("old_ts")
+        w.load_run_file(str(path))
+        wait(w)
+        T = w.exp.n_timepoints
+        was = RT.replayable(w.track, T)
+        del full[:], replays[:], asked[:], opened[:]
+        w._troubleshoot(0, "nucleus")
+        t0 = time.time()
+        while not opened and time.time() - t0 < 120:
+            pump(0.05)
+        wait(w)
+        ok("E1 an older run: one question, ONE tracking, then the troubleshooter opens by "
+           "itself", not was and len(asked) == 1 and len(full) == 1 and len(opened) == 1
+           and RT.replayable(w.track, T) and w._then_troubleshoot is None,
+           f"asked {len(asked)}, full tracks {len(full)}, opened {len(opened)}")
+        w._dirty = False
+        w.close()
+        pump(0.3)
+        # E2 a run of this version: no question; a choice re-tracks that cell only
+        w = tracked_window("ts")
+        k = 0
+        cells = w._followed_cells()
+        before = {c: np.array(M.mean, copy=True) for c, M in w.track["meas"].items()}
+        del full[:], replays[:], asked[:], opened[:], seen[:]
+        script["do"] = "use"
+        t_use = time.perf_counter()
+        w._troubleshoot(k, "nucleus")
+        t_dlg = time.perf_counter() - t_use
+        t1 = time.perf_counter()
+        wait(w)
+        t_choice = time.perf_counter() - t1
+        new = w.track
+        rt = (new or {}).get("retrack") or {}
+        pairs = {tuple(p) for p in (rt.get("pairs") or [])}
+        mine = {(c, k) for c in cells[k]}
+        ok("E2 a run of this version: no question, the troubleshooter opens at once",
+           not asked and len(opened) == 1 and not full, f"asked {len(asked)}")
+        ok("E3 the ideas arrive one after another (a tile each), choosing works meanwhile",
+           len(seen) >= 3 and [s[0] for s in seen[:3]] == [1, 2, 3]
+           and [s[1] for s in seen[:3]] == [2, 3, 4] and script.get("running_at_pick")
+           and script.get("ideas", 0) > 3,
+           f"{[(s[0], s[1]) for s in seen[:4]]} of {script.get('ideas')} ideas; chosen "
+           f"'{script.get('label')}' with {script.get('shown_at_pick')} tiles shown")
+        ok("E4 'Use this' re-tracks that cell only: no full tracking, the plan is that cell",
+           new is not None and not full and rt.get("full") is False
+           and mine <= pairs and {p[1] for p in pairs} == {k}
+           and (rt.get("plan") or {}).get("retrack") == {c: [k] for c in sorted(cells[k])}
+           and ("nucleus", k) in w.overrides,
+           f"full tracks {len(full)}, re-tracked {sorted(pairs)}, plan "
+           f"{(rt.get('plan') or {}).get('retrack')}")
+        others = [j for j in range(len(cells)) if j != k]
+        ok("E4 every other cell keeps its numbers (bit-identical)",
+           all(np.array_equal(before[c][:, :, others], np.asarray(M.mean)[:, :, others],
+                              equal_nan=True) for c, M in new["meas"].items()))
+        ref = real_tc(w.src, w.exp, cells, w.background, int(w.t0 or 0), **w._track_kw(cells))
+        ok("E4 the result = a full TRACK & MEASURE with that choice (bit-identical)",
+           all(np.array_equal(np.asarray(ref["meas"][c].mean), np.asarray(M.mean),
+                              equal_nan=True) for c, M in new["meas"].items()))
+        TIMES["troubleshooter: choice -> updated"] = f"{t_choice:.2f} s (dialog {t_dlg:.2f} s)"
+        ok("E4 the update after the choice takes a moment (< 5 s, incl. the 0.8 s pause)",
+           t_choice < 5.0, f"{t_choice:.2f} s")
+        # E5 the drawn timepoint not in memory yet: a small waiting box, then by itself
+        t0_ = int(w.t0 or 0)
+        with w.store._lock:
+            w.store._cache.pop(t0_, None)
+            w.store._prev.pop(t0_, None)
+        w.store.set_paused(True)                # (nothing reads it until it is asked for)
+        w.slider.setValue(T)
+        pump(0.1)
+        with w.store._lock:
+            w.store._cache.pop(t0_, None)
+        del opened[:]
+        script["do"] = "quit"
+        w._troubleshoot(k, "nucleus")
+        boxes = [b for b in w.findChildren(QProgressDialog) if b.isVisible()]
+        at_once = len(opened)
+        t0 = time.time()
+        while not opened and time.time() - t0 < 30:
+            pump(0.05)
+        pump(0.3)
+        ok("E5 the drawn timepoint still being read: a waiting box, then it opens by itself",
+           at_once == 0 and len(boxes) == 1 and "ready" in boxes[0].labelText()
+           and len(opened) == 1 and not any(b.isVisible()
+                                            for b in w.findChildren(QProgressDialog)),
+           f"opened at once {at_once}, boxes {len(boxes)}, opened {len(opened)}")
+        w.store.set_paused(False)
+        w._dirty = False
+        w.close()
+        pump(0.3)
+    finally:
+        MN.track_cells, CW.track_cells = real_tc, real_cw_tc
+        QMessageBox.question = real_q
+        TD.TroubleDialog.exec = real_exec
+        TD.TroubleDialog._on_result = real_res
+
+
+# ==========================================================================
+#  F) smaller previews - for looking only
+# ==========================================================================
+def part_f():
+    print("--- F) smaller previews when the movie does not fit in memory (display only)")
+    from peterpiper import retrack as RT
+    from peterpiper.gui import framecache as FC
+    from peterpiper.gui.clickwin import ClickWindow
+    T, H, Wd = SM.T, SM.H, SM.W
+    fb = 3 * H * Wd * 2
+    full = (3, H, Wd)
+    small_mem = sysmem.RESERVE_BYTES + 4.2 * fb               # room for 4 full frames
+    s_, _exp = movie("smallprev")
+    # ---- F1 the store by itself
+    sysmem.fake(available=small_mem)
+    st = FC.PreloadStore(SlowSource(s_, read_s=0.01), T, fb)
+    offer = st.small_offer()
+    cap0 = st.capacity
+    on = st.set_small(True)
+    t0 = time.time()
+    while not st.done() and time.time() - t0 < 20:
+        pump(0.05)
+    pump(0.2)
+    pvs = [st.preview(t) for t in range(T)]
+    ok("F1 it is offered when the movie does not fit; every timepoint gets a smaller copy",
+       offer is not None and offer["all"] and offer["f"] == 2 and on and cap0 == 4
+       and all(p is not None for p in pvs) and st.small_cached() == T
+       and st.cached() <= st.capacity == offer["full"] < T,
+       f"offer {offer}, full kept {st.cached()} of {T}")
+
+    def block(a, f):
+        c, h, w = a.shape[0], a.shape[1] // f * f, a.shape[2] // f * f
+        b = a[:, :h, :w].astype(np.float64).reshape(c, h // f, f, w // f, f).mean(axis=(2, 4))
+        return np.floor(b + 0.5).astype(a.dtype)
+    ok("F1 a preview is not an array (a Preview: block means, the frame's shape noted)",
+       all(isinstance(p, FC.Preview) and not isinstance(p, np.ndarray)
+           and p.planes.shape == (3, H // 2, Wd // 2) and p.shape == (H, Wd) and p.f == 2
+           and np.array_equal(p.planes, block(np.asarray(s_.frame(t)), 2))
+           for t, p in enumerate(pvs)))
+    got = [st.get(t) for t in range(T)]
+    now = [st.get_now(t) for t in (0, T // 2, T - 1)]
+    ok("F1 get / get_now only ever give the FULL frame (or nothing yet) - never a preview",
+       all(a is None or (isinstance(a, np.ndarray) and a.shape == full) for a in got)
+       and any(a is None for a in got)
+       and all(isinstance(a, np.ndarray) and a.shape == full
+               and np.array_equal(a, np.asarray(s_.frame(t)))
+               for a, t in zip(now, (0, T // 2, T - 1))),
+       f"{sum(a is not None for a in got)} of {T} full frames in memory")
+    info = st.info()
+    ok("F1 the memory used stays within the limit; off again: the copies are gone",
+       info["used"] <= info["limit"] and info["small_on"] and info["small_f"] == 2
+       and st.set_small(False) is False and st.preview(0) is None and st.capacity == cap0,
+       f"{sysmem.gb(info['used'])} of {sysmem.gb(info['limit'])}")
+    st.close(wait_s=1.0)
+    sysmem.fake(available=16e9)
+    st = FC.PreloadStore(s_, T, fb)
+    ok("F1 a movie that fits: not offered, cannot be turned on",
+       st.small_offer() is None and st.set_small(True) is False and st.preview(0) is None)
+    st.close(wait_s=1.0)
+    lab = sysmem.frame_budget(int(4 * 2400 * 2400 * 2 * 1.25), 121,
+                              {"total": 8e9, "available": 3.5e9})
+    sp = FC.small_plan(4 * 2400 * 2400 * 2, int(4 * 2400 * 2400 * 2 * 1.25), 121, lab)
+    TIMES["lab-sized movie, 8 GB laptop, smaller previews"] = sp
+    ok("F1 lab-sized movie on an 8 GB laptop: all 121 timepoints fit as smaller previews",
+       sp["all"] and sp["f"] <= 4 and sp["bytes"] + sp["full"] * 4 * 2400 * 2400 * 2 * 1.25
+       <= lab["budget"] * 1.001, sp)
+
+    # ---- F2 a normal run (plenty of memory) to compare with
+    def flow(w):
+        """Background, go to timepoint 6, auto-detect there, track; what came out."""
+        w._accept_background(0)
+        w.slider.setValue(6)
+        APP.processEvents()
+        w._auto_select()
+        wait(w)
+        w._track()
+        wait(w)
+        cells = w._followed_cells()
+        return dict(cells=[{c: RT.roi_fp(r) for c, r in cell.items()} for cell in cells],
+                    bg=RT.roi_fp(w.background), t0=w.t0,
+                    cands=[tuple(c.roi.bbox) for c in w._bg_cands],
+                    mean={c: np.array(M.mean, copy=True) for c, M in w.track["meas"].items()},
+                    back={c: np.array(M.background, copy=True)
+                          for c, M in w.track["meas"].items()},
+                    badges=np.array(w._bg_means_at(w.cur_t, w.store.get_now(w.cur_t))))
+    w = make_window("prev_ref")
+    ok("F2 plenty of memory: no 'Smaller previews' button, nothing made smaller",
+       not w.btn_small.isVisible() and not w.store.small_on())
+    ref = flow(w)
+    w._dirty = False
+    w.close()
+    pump(0.3)
+
+    # ---- F3 small memory, a slow file, and previews made of GARBAGE on purpose: if
+    # anything drew, tracked or measured from a preview, the numbers would differ
+    sysmem.fake(available=small_mem)
+    real_shrink = FC.shrink
+    rng = np.random.default_rng(7)
+
+    def garbage(a, f):
+        out = real_shrink(a, f)
+        return rng.integers(0, 65535, out.shape).astype(out.dtype)
+    seen_shapes, callers, badge_shapes = [], set(), []
+    real_badges = ClickWindow._update_badges
+
+    def badges(self, stack=None):
+        if stack is not None:
+            badge_shapes.append(getattr(stack, "shape", type(stack).__name__))
+        return real_badges(self, stack)
+    ClickWindow._update_badges = badges
+    FC.shrink = garbage
+    try:
+        slow = SlowSource(movie("prev_small")[0], read_s=0.3)
+        w = make_window("prev_small", src=slow)
+        stw = w.store
+        for name in ("get", "get_now"):
+            def spy(t, _f=getattr(stw, name)):
+                a = _f(t)
+                seen_shapes.append(None if a is None else getattr(a, "shape", type(a)))
+                return a
+            setattr(stw, name, spy)
+        real_prev = stw.preview
+
+        def prev_spy(t):
+            callers.add(sys._getframe(1).f_code.co_name)
+            return real_prev(t)
+        stw.preview = prev_spy
+        tipt = w.btn_small.toolTip()
+        ok("F3 small memory: the 'Smaller previews' button is offered (off), its hover says "
+           "it is for looking only", w.btn_small.isVisible() and not w.btn_small.isChecked()
+           and not stw.small_on() and "For looking only" in tipt and "never these copies" in tipt
+           and "memory" in w.bar_preload.format(), w.bar_preload.format())
+        w.btn_small.click()
+        t0 = time.time()
+        while not stw.done() and time.time() - t0 < 30:
+            pump(0.05)
+        pump(0.3)
+        ok("F3 on: every timepoint has a smaller copy; the bar says so; it is remembered",
+           stw.small_on() and stw.small_cached() == T and stw.cached() < T
+           and "smaller previews" in w.bar_preload.format()
+           and "Smaller previews are on" in w.bar_preload.toolTip()
+           and w.settings.small_previews is True, w.bar_preload.format())
+        sb = w.btn_small.mapTo(w, w.btn_small.rect().bottomRight())
+        from PySide6.QtGui import QFontMetrics
+        need = QFontMetrics(w.btn_small.font()).horizontalAdvance(w.btn_small.text()) + 16
+        ok("F3 the button (on) fits in the window beside the bar (no cut-off text)",
+           w.btn_small.isChecked() and sb.x() <= w.width() and w.btn_small.width() >= need
+           and w.btn_small.font().weight() <= 500,
+           f"{w.btn_small.width()} px wide, the text needs {need}")
+        # a far timepoint: the preview at once, then the full frame takes its place
+        far = T - 1
+        with stw._lock:
+            in_mem = far in stw._cache
+        w.slider.setValue(far + 1)
+        APP.processEvents()
+        v = w.view
+        rect = v.img.mapRectToParent(v.img.boundingRect())
+        at_once = dict(waiting=w._waiting, f=v._small_f, shape=v._planes[0].shape,
+                       rect=(round(rect.width()), round(rect.height())), label=w.lbl_t.text())
+        ok("F3 a timepoint not in memory: its smaller copy shows at once, over the whole image",
+           not in_mem and at_once["waiting"] == far and at_once["f"] == 2
+           and at_once["shape"] == (H // 2, Wd // 2) and at_once["rect"] == (Wd, H)
+           and "preview" in at_once["label"] and v._shape == (H, Wd), at_once)
+        n_badges = len(badge_shapes)
+        t0 = time.time()
+        while w._waiting is not None and time.time() - t0 < 10:
+            pump(0.02)
+        ok("F3 ... then the full-size image takes its place by itself (badges only now)",
+           w._waiting is None and v._small_f == 1 and v._planes[0].shape == (H, Wd)
+           and "preview" not in w.lbl_t.text() and len(badge_shapes) > n_badges
+           and np.array_equal(v._planes[0], np.asarray(slow.s.frame(far))[
+               w._view_items[w.cmb_view.currentIndex()][1]]),
+           f"{time.time() - t0:.2f} s")
+        # Play runs through the whole movie although the file gives ~3 frames / s
+        w.cmb_fps.setCurrentIndex(w.cmb_fps.findData(25))
+        visited = []
+        w.slider.valueChanged.connect(visited.append)
+        w.btn_play.setChecked(True)
+        pump(1.5)
+        w.btn_play.setChecked(False)
+        w.slider.valueChanged.disconnect(visited.append)
+        TIMES["Play with smaller previews (file: 0.3 s a frame)"] = f"{len(visited) / 1.5:.0f} / s"
+        ok("F3 Play does not wait for the file (previews): > 12 timepoints a second",
+           len(visited) / 1.5 > 12 and len(set(visited)) == T, f"{len(visited)} in 1.5 s")
+        pump(0.5)
+        # the whole flow with garbage previews = the normal run, bit for bit
+        w.slider.setValue(1)
+        pump(0.1)
+        got = flow(w)
+        same_rois = got["cells"] == ref["cells"] and got["bg"] == ref["bg"] \
+            and got["t0"] == ref["t0"] and got["cands"] == ref["cands"]
+        ok("F4 drawn from the full image: the same background places, the same ROIs",
+           same_rois and len(got["cells"]) > 4, f"{len(got['cells'])} cells")
+        ok("F4 tracked and measured from the full images: every number bit-identical",
+           all(np.array_equal(got["mean"][c], ref["mean"][c], equal_nan=True)
+               and np.array_equal(got["back"][c], ref["back"][c], equal_nan=True)
+               for c in ref["mean"]) and set(got["mean"]) == set(ref["mean"]))
+        ok("F4 the 'x background' numbers come from the full image too",
+           np.array_equal(got["badges"], ref["badges"], equal_nan=True))
+        ok("F4 everything that computes got full frames only (store.get / get_now, badges)",
+           len(seen_shapes) > 20 and all(s is None or s == full for s in seen_shapes)
+           and len(badge_shapes) > 3 and all(s == full for s in badge_shapes),
+           f"{len(seen_shapes)} frames asked for, {len(badge_shapes)} badge updates")
+        ok("F4 previews are only ever asked for by the image display and Play",
+           callers and callers <= {"_show_frame", "_play_tick"}, sorted(callers))
+        uses = []
+        for p in sorted((REPO / "app" / "peterpiper").rglob("*.py")):
+            if p.name == "framecache.py":
+                continue
+            for i, line in enumerate(p.read_text(encoding="utf-8").splitlines(), 1):
+                if "store.preview(" in line or "store._small" in line:
+                    uses.append(f"{p.name}:{i}")
+        ok("F4 in the code: store.preview( is used in two places, both in the window's display",
+           len(uses) == 2 and all(u.startswith("clickwin.py:") for u in uses), uses)
+        # screenshots: the bar with the button (on), and off
+        from PySide6.QtCore import QRect
+        nav = w.slider.parentWidget()
+        top = nav.mapTo(w, nav.rect().topLeft())
+        shots = []
+        for tag in ("on", "off"):
+            w.btn_small.setChecked(tag == "on")
+            pump(0.2)
+            p = SHOTS / f"v43_smaller_previews_{tag}.png"
+            w.grab(QRect(top.x(), top.y() - 4, sb.x() - top.x() + 6, sb.y() - top.y() + 10)) \
+                .save(str(p))
+            shots.append(p)
+        ok("F5 off again: the copies are gone, the choice is remembered as off",
+           not stw.small_on() and stw.small_cached() == 0 and w.settings.small_previews is False
+           and all(p.exists() for p in shots))
+        w.btn_small.setChecked(True)             # remembered as on for the next movie
+        pump(0.1)
+        w._dirty = False
+        w.close()
+        pump(0.3)
+        from peterpiper.config import load_settings
+        saved = load_settings()[0]
+        w2 = ClickWindow(SlowSource(movie("prev_next")[0], read_s=0.01), movie("prev_next")[1],
+                         saved)
+        w2._paths_ok = lambda *a, **k: True
+        w2.resize(1366, 728)
+        w2.show()
+        pump(0.5)
+        ok("F5 the next movie that does not fit starts with smaller previews by itself",
+           saved.small_previews is True and w2.store.small_on() and w2.btn_small.isChecked()
+           and w2.btn_small.isVisible())
+        w2._dirty = False
+        w2.close()
+        pump(0.3)
+    finally:
+        FC.shrink = real_shrink
+        ClickWindow._update_badges = real_badges
+        sysmem.fake(available=16e9)
+
+
+# ==========================================================================
 #  D) screenshots
 # ==========================================================================
 def part_d(planes):
@@ -787,15 +1228,26 @@ def part_d(planes):
 
 def main():
     t0 = time.time()
-    planes, _c = part_a_proposals()
-    w = part_a_old_run()
-    part_a_ui(w)
-    w._dirty = False
-    w.close()
-    pump(0.3)
-    part_b()
-    part_c()
-    part_d(planes)
+    only = {a.upper() for a in sys.argv[1:]}      # e.g. "E": that part only
+    if only:
+        if "E" in only:
+            part_e()
+        if "C" in only:
+            part_c()
+        if "F" in only:
+            part_f()
+    else:
+        planes, _c = part_a_proposals()
+        w = part_a_old_run()
+        part_a_ui(w)
+        w._dirty = False
+        w.close()
+        pump(0.3)
+        part_b()
+        part_c()
+        part_e()
+        part_f()
+        part_d(planes)
     TK.center().wait_all(30)
     print("\nTimings:")
     for k, v in TIMES.items():

@@ -1035,8 +1035,12 @@ class GraphBuilder(QWidget):
         self._fit_timer.setSingleShot(True)
         self._fit_timer.setInterval(0)
         self._fit_timer.timeout.connect(self._fit_unless_zoomed)
-        import threading
-        threading.Thread(target=G.warm_up, daemon=True).start()
+        # 4.3: the statistics library is imported on the WINDOW thread, once, a
+        # moment after the panel shows - importing it in a background thread while
+        # the .nd2 is read showed up in crash dumps (C extensions loading at once)
+        import sys
+        if "scipy.stats" not in sys.modules:
+            QTimer.singleShot(1500, G.warm_up)
         self._fill_line_combo()
         self._align_labels()
         self._show_message(self._empty_message())

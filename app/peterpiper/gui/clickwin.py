@@ -4892,12 +4892,14 @@ class ClickWindow(QMainWindow):
             self.progress.msg.setText("Stopping...")
 
     def _on_cancelled(self) -> None:
+        self._then_troubleshoot = None           # 4.3: no troubleshooter after a stop
         self._busy(False)
         self.progress.reset("Stopped by you.")
         self.set_status("Stopped. Nothing was changed.")
         self._update_next()
 
     def _on_fail(self, message: str, detail: str) -> None:
+        self._then_troubleshoot = None           # 4.3: no troubleshooter after an error
         self._busy(False)
         self.progress.reset("Stopped because of an error.")
         box = QMessageBox(QMessageBox.Critical, "Something went wrong", message, parent=self)
@@ -5094,12 +5096,30 @@ class ClickWindow(QMainWindow):
         if self._busy_now() or self.retracking():
             self.set_status("Please wait - the tracking is being updated.")
             return
+        # 4.3: a run saved by an older version cannot be replayed cell by cell (it
+        # has no 4.0 tracking record), so every idea - and the choice - would track
+        # ALL cells. Track it once with this version first; then each idea takes a
+        # moment and the troubleshooter opens by itself.
+        from .. import retrack as RT
+        if not RT.replayable(self.track, self.exp.n_timepoints):
+            n = sum(1 for c in self.cells if any(x in self.follow for x in c))
+            ask = QMessageBox.question(
+                self, "ROI troubleshooter",
+                "This run was saved by an older PeterPiper version, so it cannot be changed "
+                "one cell at a time yet.\n\nPeterPiper first tracks it once with this "
+                f"version (about {self._eta_s(n)} s; your cells, background and include / "
+                "exclude choices stay). After that every idea for a cell takes a moment, "
+                "and the troubleshooter opens by itself.\n\nTrack it now?",
+                QMessageBox.Yes | QMessageBox.No, QMessageBox.Yes)
+            if ask != QMessageBox.Yes:
+                return
+            self._then_troubleshoot = (k, comp)
+            self._track()
+            return
         t0 = int(self.t0 or 0)
         frame = self.store.get(t0)
-        if frame is None:
-            self.store.prefetch(t0, ahead=0, behind=0)
-            self.set_status("Reading the drawn timepoint - press the troubleshooter again in a "
-                            "moment.")
+        if frame is None:            # 4.3: wait for it (a small box), then open by itself
+            self._wait_frame_then_troubleshoot(t0, k, comp)
             return
         from .troubledlg import TroubleDialog
         cells = self._followed_cells()
@@ -5117,6 +5137,39 @@ class ClickWindow(QMainWindow):
         self.set_status(f"Cell {k + 1}'s {LABELS.get(comp, comp).lower()}: the chosen rule / "
                         f"settings are used - updating it now.")
 
+    def _wait_frame_then_troubleshoot(self, t0: int, k: int, comp: str) -> None:
+        """4.3: the drawn timepoint is still being read: a small 'Getting the ROI
+        troubleshooter ready' box with a busy bar; it opens the troubleshooter by
+        itself as soon as the frame is there (Cancel stops waiting)."""
+        from PySide6.QtWidgets import QProgressDialog
+        self.store.prefetch(t0, ahead=0, behind=0)
+        box = QProgressDialog("Getting the ROI troubleshooter ready - reading the drawn "
+                              "timepoint...", "Cancel", 0, 0, self)
+        box.setWindowTitle("ROI troubleshooter")
+        box.setMinimumDuration(0)
+        box.setAutoClose(False)
+        box.setModal(True)
+        timer = QTimer(self)
+        start = time.perf_counter()
+
+        def check() -> None:
+            if box.wasCanceled() or self._closed:
+                timer.stop()
+                box.close()
+                return
+            if self.store.get(t0) is not None:
+                timer.stop()
+                box.close()
+                self._troubleshoot(k, comp)
+            elif time.perf_counter() - start > 120:
+                timer.stop()
+                box.close()
+                self.set_status("The drawn timepoint could not be read - try the "
+                                "troubleshooter again.")
+        timer.timeout.connect(check)
+        timer.start(100)
+        box.show()
+
     def _track_rule(self, comp: str, out: Optional[dict] = None):
         """The rule a tracking result was made with (its own record if it has one,
         else the current rule)."""
@@ -5132,6 +5185,10 @@ class ClickWindow(QMainWindow):
                     quiet: bool = False) -> None:
         self.traces.set_pending(())
         self._on_tracked_now(out, loaded, snap, quiet)
+        then = getattr(self, "_then_troubleshoot", None)   # 4.3: tracked once for it
+        if then is not None and not loaded:
+            self._then_troubleshoot = None
+            QTimer.singleShot(0, lambda: self._troubleshoot(*then))
 
     def _on_tracked_now(self, out: dict, loaded: bool = False, snap: Optional[dict] = None,
                         quiet: bool = False) -> None:

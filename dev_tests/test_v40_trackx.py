@@ -420,12 +420,18 @@ try:
        dlg.btn_use.isEnabled() and "for cell 5" in dlg.btn_use.text()
        and dlg.new_overrides()[("nucleus", k)]["rule"] == TrackRule("nucleus", 1))
     dlg.grab().save(str(shots / "trackx_troubleshooter_test.png"))
-    dlg._more()
+    # 4.3 (changed on purpose): no 'Try more options' click - the next ideas come by
+    # themselves, one after another; page 2 holds them
     dlg.wait(120)
-    ok("H4 Try more options -> the next ideas on page 2",
-       dlg.page == 1 and len(dlg.tiles) > 1 and not any(t.res.candidate.ring == 1
-                                                         for t in dlg.tiles
-                                                         if not t.res.candidate.current))
+    n_ideas = len([c for c in dlg.cands if not c.current])
+    n_done = len([r for r in dlg.results if not r.candidate.current])
+    dlg._turn(1)
+    app.processEvents()
+    ok("H4 the next ideas come by themselves (no 'Try more' button), on page 2",
+       not dlg.btn_more.isVisible() and n_done == n_ideas and dlg.page == 1
+       and len(dlg.tiles) > 1 and not any(t.res.candidate.ring == 1 for t in dlg.tiles
+                                          if not t.res.candidate.current),
+       f"{n_done} of {n_ideas} ideas, page {dlg.page}")
     dlg.grab().save(str(shots / "trackx_troubleshooter_more.png"))
     dlg._use()
     ok("H5 Use this -> accepted with the chosen idea", dlg.result() == 1

@@ -355,6 +355,9 @@ class TroubleDialog(QDialog):
         brow.addWidget(self.btn_use, 2)
         brow.addWidget(self.btn_more, 1)
         brow.addWidget(self.btn_quit, 1)
+        # 4.3: the ideas run one after another without a click - "Try more" is not needed
+        self.btn_more.setVisible(False)
+        self._auto_more = True
         lay.addLayout(brow)
         self._update_buttons()
 
@@ -416,9 +419,10 @@ class TroubleDialog(QDialog):
         br.result.connect(self._on_result)
         br.progress.connect(self._on_progress)
         br.finished.connect(self._on_done)
-        n = len([c for c in batch if not c.current])
-        self.lbl_status.setText(f"Trying {n} ways for cell {self.k + 1} - the tiles appear as "
-                                f"each one is done.")
+        total = len([c for c in self.cands if not c.current])
+        done = len([x for x in self.results if not x.candidate.current])
+        self.lbl_status.setText(f"Trying ways for cell {self.k + 1}, one after another "
+                                f"({done} of {total} shown) - pick one whenever you like.")
 
         def work() -> None:
             try:
@@ -429,7 +433,8 @@ class TroubleDialog(QDialog):
                         self.k, self.comp, batch, self.track_kw, self.overrides,
                         progress=lambda f, m: (br.progress.emit(float(f), str(m)),
                                                not self._cancel.is_set())[1],
-                        cancel=self._cancel, cache=self.cache):
+                        cancel=self._cancel, cache=self.cache,
+                        workers=1):                # 4.3: one by one, each tile as it is done
                     br.result.emit(r)
             except Exception as exc:                                # noqa: BLE001
                 br.progress.emit(-1.0, f"Stopped: {exc}")
@@ -449,9 +454,20 @@ class TroubleDialog(QDialog):
         self.results.append(r)
         if r.candidate.current or self._page_of(r) == self.page:
             self._show_page(self.page)
+        total = len([c for c in self.cands if not c.current])
+        done = len([x for x in self.results if not x.candidate.current])
+        if self._running and done < total:
+            self.lbl_status.setText(f"Trying ways for cell {self.k + 1}, one after another "
+                                    f"({done} of {total} shown) - pick one whenever you like.")
+        self._update_buttons()
 
     def _on_done(self) -> None:
         self._running = False
+        # 4.3: go straight on with the next ideas (no click), staying on the page shown
+        if getattr(self, "_auto_more", False) and not self._cancel.is_set() \
+                and self.isVisible() and self._next_left() > 0:
+            self._run(self._next_batch())
+            return
         self.bar.setValue(1000)
         best = TB.ranked(self.results)[0] if self.results else None
         if best is not None and not best.candidate.current:
@@ -510,6 +526,10 @@ class TroubleDialog(QDialog):
         if batch:
             self._show_page(self._page_of_next())
         self._run(batch)
+
+    def _next_left(self) -> int:
+        """Ideas not started yet."""
+        return len([c for c in self.cands if not c.current]) - self._ran
 
     def _page_of_next(self) -> int:
         return len([x for x in self.results if not x.candidate.current]) // (PER_PAGE - 1)

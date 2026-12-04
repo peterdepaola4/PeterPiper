@@ -537,7 +537,9 @@ def part_g():
                      if a.isEnabled() and not a.isSeparator()]   # 4.4: not the locked ones
     w._theme_menu.aboutToShow.emit()
     before = names()
-    ok("G View > Theme: the two basic themes", before == [TH.label(n) for n in TH.BASIC])
+    ok("G View > Theme: the two basic themes (4.4: and the user's own colour, if any)",
+       before[:2] == [TH.label(n) for n in TH.BASIC]
+       and before == [TH.label(n) for n in TH.available_names()] and len(before) <= 3)
     w._help_menu.aboutToShow.emit()
     ok("G Help > Achievements... hidden while nothing is found", not w._act_eggs.isVisible())
     import dataclasses

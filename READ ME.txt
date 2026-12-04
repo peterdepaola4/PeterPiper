@@ -91,6 +91,31 @@ WHO IS USING IT?  (V2.9; 1.1)
   admin links every lab computer to one shared folder: one lab user list,
   everyone's profile, the lab's data folders). Roles: User / Admin / Developer.
 
+LAB (ADMIN): THE LAB'S TOOLS  (4.4)
+  Only an Admin sees the button "Lab (Admin)" (start screen, top right), and
+  it opens only with the Admin's own password, typed each time.
+    LOOK AT SOMEONE'S ANALYSES  view only: their movies open in Compare.
+                          Tick them, make graphs, star and save them.
+                          Nothing of theirs is changed; what the Admin saves
+                          goes to the Admin's own folder.
+    SOMEONE LEFT THE LAB  the name leaves the start list - nothing is
+                          deleted. "Hand over" adds their list of analyses
+                          to another person's list. "Is back" undoes it.
+    LAB OVERVIEW          one row per person: movies analysed, last active,
+                          space used, movies not found, back-up set or not;
+                          "Save as Excel...".
+    SHARE WITH EVERYONE   give your saved settings, taught kinds of movie
+                          and Prism style templates to everyone. A person's
+                          own file of the same name is never replaced (yours
+                          is added as "... (shared)").
+    BACK UP THE LAB       one zip of everyone's settings and lists of
+                          analyses (no movies, no result files, no
+                          passwords); reset a forgotten password.
+  Everyone else sees a small line under their name: "Admins of this lab can
+  view your analyses". The password is kept only as a salted hash, and it
+  locks PeterPiper's own doors only. Results are ordinary Excel and Prism
+  files next to the movies: real privacy is who may open the folder.
+
 START SCREEN  (1.1)
   Three big choices:
     ANALYSE MOVIES        choose one .nd2 - or several at once (Ctrl / Shift +
@@ -116,6 +141,9 @@ START SCREEN  (1.1)
   Right: RECENT ANALYSES (double-click: the movie opens with that run loaded)
   and QUEUE. Footer: Saved files, Storage & cloud, Check for updates, More
   (batch, Prism templates, export / import profile), text size, theme.
+  THEME (4.4): every user has the dark and the light theme and one colour
+  theme of their own. The other colour themes are shown in the Theme list
+  with a lock.
   FIND MY EARLIER WORK... (4.3; under Recent analyses, and in More): is an
   analysis missing from your list? One window asks what happened -
     I moved my movies or results   /   My results are in a folder
@@ -156,6 +184,25 @@ ANALYSIS WINDOW  -  four pages, shown across the top
   THE MOUSE WHEEL never changes a dropdown or a number box by accident (it
   scrolls the panel instead); it still resizes ROIs and zooms.
 
+  2  DRAW - TWO SHORTCUTS AT THE TOP  (4.4)
+       QUICK MODE: JUST PICK  the whole movie by one click per question,
+       with zoomed pictures and two or three big choices (keys 1 / 2 / 3
+       work too; no typing, no mouse wheel):
+         "Which picture shows your cells best?"  (one picture per channel)
+         "Where is the background?"   "Which outline fits best?"
+         "Keep this cell?"  - then the cells are followed by themselves -
+         "Did it follow the cell?"  and, for a cell that was lost,
+         "Which one follows it best?"
+       BACK goes one step back; STOP HERE keeps what was done. Every click
+       does exactly what the buttons on the pages do, so the numbers are
+       the same as by hand. Quick mode does not ask about every cell: you
+       can still check them all on Track & check.
+       DO IT LIKE ...  sets this movie up like a kind of movie you taught
+       PeterPiper (TEACH, under 3 Track & check): pick its name. Nothing is
+       ever applied by itself - only when you pick it - and UNDO puts your
+       settings back. Kinds that do not fit this movie's channels are grey
+       (rest the mouse on one for the reason). "Rename or delete ..." is in
+       the same menu.
   2  DRAW - THE BACKGROUND FIRST
        Green squares on the image are proposed places for the background
        (BG 1, BG 2 ...), each with its mean in every channel. 4.3: the right
@@ -226,6 +273,13 @@ ANALYSIS WINDOW  -  four pages, shown across the top
        if you chose one) exclude a cell; excluded cells are still measured.
        Tracking settings and "Low vs background" (Flag cells below [1.5] x
        background; 0 = no flag) are folded ("advanced").
+       TEACH PETERPIPER THIS KIND OF MOVIE (4.4; here and on Graphs &
+       export, once the cells are tracked) keeps how you did this movie
+       under a name: what is followed and on which channel, how the cells
+       are picked, the outline you chose, the checks, the baseline, the
+       graph look and the export list. On the next movie with those
+       channels: Draw page > "Do it like ..." > that name, and the movie is
+       set up the same way.
   4  GRAPHS & EXPORT
        THE GRAPH PANEL (right; 4.2): four rows of dropdowns
          Plot              [Nucleus] [GFP] [F/F0]
@@ -239,6 +293,10 @@ ANALYSIS WINDOW  -  four pages, shown across the top
        Mouse wheel = zoom, drag = move, Reset zoom. Bottom: Save picture,
        Export table, Options (error bars, each cell, log axes ...) and
        Graphs (type it as a sentence, recent graphs, save / open a graph).
+       4.4: "Export table" can also write a PRISM FILE of the graph shown,
+       with the graph already made. Pictures, tables and Prism files are
+       written in the background ("Saved: ..." under the graph): you can go
+       on looking at other graphs.
        T=0 is the baseline; T=30 = 30 timepoints after it.
        ADD-ONS (optional): the baseline drift slope (window T2-T9).
        SAVE (with a short note) keeps this version of your work.
@@ -321,14 +379,24 @@ COMPARE / AVERAGE RUNS
   folder, Rename, Colour, Move to experiment, Remove from the list.
   MORE: add a run file, find your movies in a folder, untick all ...
   "N movies are not on this computer - Find them..." if they moved.
+  STARRED GRAPHS (4.4): "Star this graph" (top right of the graph) keeps
+  the graph you are looking at - the view AND its movies and experiments,
+  with a small picture. The same graph is not starred twice. The third tab
+  "Starred" shows them, newest first. Click one, then:
+    Open                      the same graph again, with its movies ticked
+    Use on the ticked movies  that view on what is ticked now
+    Send to Prism             a .prism file in "Starred graphs"
+    Save picture... / Rename / Remove (only the star goes away)
+  A star whose movies are partly missing opens with the ones found and
+  says how many are missing.
   RIGHT: "Graphs across runs" = the graph panel (above). "Averages &
   kinetics" averages your movies. Each movie = one DISH. Show:
     Each movie                one line per movie: mean of its included cells
-    Experiments - mean of     each movie's mean of its included cells, then
-      movie means             mean +/- SEM ACROSS MOVIES (n = movies) - the
+    Experiments: mean of      each movie's mean of its included cells, then
+      movies                  mean +/- SEM ACROSS MOVIES (n = movies) - the
                               number to report
-    Experiments - pooled      all cells of the experiment as one sample
-                              (n = cells) - for reference only (cells of
+    Experiments: all cells    all cells of the experiment as one sample
+      pooled                  (n = cells) - for reference only (cells of
                               one dish are not independent replicates)
   Time = from each movie's own baseline; only frame times EVERY movie has
   are averaged - nothing is interpolated (a note says what was left out).
@@ -344,6 +412,9 @@ COMPARE / AVERAGE RUNS
   "Save..." writes into <results folder>\Comparisons (never overwriting):
   .prism (built-in template look), PNG / JPEG / SVG / TIFF / PDF, CSV and
   Excel (the plotted numbers, each movie's mean and the pooled cells).
+  4.4: SAVING DOES NOT MAKE YOU WAIT - the files are written in the
+  background; the line at the bottom says "Saved: ..." with "Show in
+  folder". You can go on looking at other graphs.
   Above that graph: Y / X error bars, Each cell, Reset zoom; click a legend
   entry to hide a line; hover a point to read its values.
   WHAT TO PLOT there is a sentence of dropdowns:
@@ -376,6 +447,8 @@ SAVED SETTINGS AND BATCH (V2.7)
   check it before you use its numbers. 1.2: "Save exports in" puts every
   movie's export into one folder (a subfolder per movie); names too long for
   Windows are shortened by themselves (the log says so).
+  4.4: the batch window's Settings list also offers the kinds of movie you
+  taught ("Do it like: ...").
 
 STORAGE & CLOUD  (1.1, start screen)
   Results next to each movie (default) or in a folder you choose - e.g. in
@@ -399,6 +472,8 @@ HOW THE NUMBERS ARE MADE
   dish means (n = dishes). Details: README.html, section 8.
   4.3 changes no tracking and no measured value: the same movie gives the
   same numbers as 4.2, and saved runs of every earlier version open in 4.3.
+  4.4 changes none either: the same movie gives the same ROIs and the same
+  numbers as 4.3, and saved runs of every earlier version open in 4.4.
 
 Loading bars (1.2) show the percent, about how long is left and which file or
 folder is being read.

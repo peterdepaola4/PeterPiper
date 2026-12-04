@@ -429,9 +429,14 @@ def common_options(runs: Sequence[RunData]) -> Tuple[List[str], List[str]]:
 
 
 def fit_quantity(q: Quantity, comps: Sequence[str], chans: Sequence[str],
-                 n_runs: int = 2) -> Tuple[Quantity, List[str]]:
+                 n_runs: int = 2, known: Optional[Sequence[str]] = None
+                 ) -> Tuple[Quantity, List[str]]:
     """q with every compartment / channel switched to one of the offered ones (comps,
-    chans), and a short note per switch. Nothing to switch to: q unchanged."""
+    chans), and a short note per switch. Nothing to switch to: q unchanged.
+    known (4.4): the channels at least ONE movie has - a channel that no movie has
+    (a view left from other movies, or the first view before any movie was read) is
+    switched without a note: 'Not every movie has GFP' would be wrong and nobody
+    chose it for these movies."""
     notes: List[str] = []
     who = "This movie has no" if n_runs <= 1 else "Not every movie has"
     if comps and q.comp not in comps:
@@ -452,14 +457,16 @@ def fit_quantity(q: Quantity, comps: Sequence[str], chans: Sequence[str],
                 continue
             new = next((v for v in chans if v not in out and v not in chs), None) or \
                 next((v for v in chans if v not in out), chans[0])
-            notes.append(f"{who} {c} - showing {new}.")
+            if known is None or c in known:
+                notes.append(f"{who} {c} - showing {new}.")
             out.append(new)
         q = replace(q, chan="/".join(out))
     return q, notes
 
 
 def fit_spec(spec: "GraphSpec", comps: Sequence[str], chans: Sequence[str],
-             n_runs: int = 2) -> Tuple["GraphSpec", List[str]]:
+             n_runs: int = 2, known: Optional[Sequence[str]] = None
+             ) -> Tuple["GraphSpec", List[str]]:
     """spec with Y, X, Z and the value conditions moved onto offered compartments /
     channels (fit_quantity); the notes say what was switched (each once)."""
     notes: List[str] = []
@@ -467,7 +474,7 @@ def fit_spec(spec: "GraphSpec", comps: Sequence[str], chans: Sequence[str],
     def fit(q):
         if q is None:
             return None
-        q2, n = fit_quantity(q, comps, chans, n_runs)
+        q2, n = fit_quantity(q, comps, chans, n_runs, known)
         notes.extend(m for m in n if m not in notes)
         return q2
     fl = tuple(replace(f, q=fit(f.q)) if f.q is not None else f for f in spec.filters)

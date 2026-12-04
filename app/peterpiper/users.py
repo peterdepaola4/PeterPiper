@@ -304,6 +304,11 @@ def add_user(name: str) -> str:
         return back
     first = not d.get("legacy_owner")
     _add_raw(n, role="admin" if first and not all_users() else None)
+    try:                                        # 4.4: a new name (its own colour theme)
+        from . import themegift
+        themegift.note_new_user(n)
+    except Exception:                                              # noqa: BLE001
+        pass
     if first:
         d = _load()
         d["legacy_owner"] = n

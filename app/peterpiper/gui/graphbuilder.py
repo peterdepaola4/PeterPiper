@@ -1282,7 +1282,8 @@ class GraphBuilder(QWidget):
         """spec on the choices every movie has; a switch is noted (self._note)."""
         if not self._runs or not self._comps:
             return spec
-        out, notes = G.fit_spec(spec, self._comps, self._chans, len(self._runs))
+        known = {c for r in self._runs if r is not None for c in r.channels}
+        out, notes = G.fit_spec(spec, self._comps, self._chans, len(self._runs), known)
         if notes:
             self._note = " ".join(notes)
         return out

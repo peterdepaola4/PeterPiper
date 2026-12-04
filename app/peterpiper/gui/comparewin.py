@@ -232,9 +232,10 @@ GRAPH_TIME = "time"
 FORMATS = (("prism", "Prism (.prism)", True), ("png", "PNG (300 dpi)", True),
            ("jpeg", "JPEG", False), ("svg", "SVG", True), ("tiff", "TIFF", False),
            ("pdf", "PDF", False), ("csv", "CSV", True), ("xlsx", "Excel (.xlsx)", True))
-MODES = (("runs", "Each movie - mean of its cells (n = cells)"),
-         ("dishes", "Experiments - mean of movie means (n = movies)"),
-         ("pooled", "Experiments - all cells pooled (n = cells)"))
+# 4.4: short enough to be read whole in the Show box at 1366 px (what n is: the hover)
+MODES = (("runs", "Each movie: mean of its cells"),
+         ("dishes", "Experiments: mean of movies"),
+         ("pooled", "Experiments: all cells pooled"))
 # V2.8: hover explanations (for anyone new to the analysis); 4.2: experiments
 MODE_TIPS = {
     "runs": "One line per movie (dish): the mean of its own cells, error across its cells "
@@ -1076,7 +1077,7 @@ class CompareWindow(QDialog):
         self.cmb_graph.currentIndexChanged.connect(lambda _i: self._view_changed())
         g.addWidget(lab("Graph"), 0, 2)
         g.addWidget(self.cmb_graph, 0, 3)
-        self.chk_window = QCheckBox("Kinetics: same time window for every dish")
+        self.chk_window = QCheckBox("Kinetics: same time window for every movie")
         self.chk_window.setChecked(True)
         self.chk_window.setToolTip(
             "On (recommended): every dish is measured from its baseline to the same time - "

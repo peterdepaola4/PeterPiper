@@ -61,7 +61,12 @@ from PySide6.QtGui import (QColor, QFont, QFontMetricsF, QImage, QPageSize,     
 from PySide6.QtWidgets import QApplication, QDialog, QLabel, QMessageBox          # noqa: E402
 
 APP = QApplication.instance() or QApplication(sys.argv[:1])
-THEME, WIN = "daylight", (1366, 768)
+THEME, WIN = "ocean", (1366, 768)
+# The pictures use PeterPiper's colour themes (the first word of a picture's name picks
+# one; the others take THEME): a page each in a different colour.
+SHOT_THEME = {"start": "ocean", "user": "ocean", "draw": "rose", "track": "forest",
+              "trouble": "forest", "graphs": "lavender", "export": "lavender",
+              "compare": "sunset"}
 
 
 # ============================================================ 1 the screenshots
@@ -165,6 +170,10 @@ def capture() -> dict:
         for hidden in ("btn_smart", "smart_box"):    # an optional extra: not in this guide
             if hasattr(top, hidden):
                 getattr(top, hidden).setVisible(False)
+        want = SHOT_THEME.get(name.split("_")[0], THEME)
+        if theme.current().name != want:             # this page's colour theme
+            theme.switch(want)
+            pump(0.4)
         pump(0.3)
         pm = top.grab(crop) if crop is not None else top.grab()
         k = pm.devicePixelRatio()

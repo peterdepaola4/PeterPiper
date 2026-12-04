@@ -984,7 +984,8 @@ class GraphBuilder(QWidget):
                                     lambda: self._export_ask("picture"), "Save picture")
         self.btn_table = self._button("Export table", "Save the plotted numbers as a table "
                                       "(Excel or CSV) - the graph and its rules are written on "
-                                      "top. Nothing is overwritten.",
+                                      "top - or as a Prism file with the graph already made. "
+                                      "Written in the background; nothing is overwritten.",
                                       lambda: self._export_ask("table"), "Export table")
         self.menu_opts = QMenu(self)
         self.menu_opts.setToolTipsVisible(True)
@@ -1818,6 +1819,12 @@ class GraphBuilder(QWidget):
             s = (s + " " if s else "") + f"(loading {self._loading} more…)"
         self.lbl_info.setText(s)
 
+    def settle(self) -> None:
+        """4.4: draw now if a change is still waiting to be drawn (the graph and
+        result() then are what the rows say)."""
+        if self._draw_timer.isActive() or (self._result is None and self._spec is not None):
+            self.redraw()
+
     def redraw(self) -> None:
         self._draw_timer.stop()
         s = self._spec
@@ -2023,31 +2030,24 @@ class GraphBuilder(QWidget):
             filters = "PNG picture (*.png);;SVG picture (*.svg)"
             title, start = "Save the picture", str(Path.home() / "graph.png")
         else:
-            filters = "Excel table (*.xlsx);;CSV table (*.csv)"
+            filters = ("Excel table (*.xlsx);;CSV table (*.csv);;"
+                       "Prism file, with the graph made (*.prism)")
             title, start = "Export the table", str(Path.home() / "graph.xlsx")
         path, chosen = QFileDialog.getSaveFileName(self, title, start, filters)
         if not path:
             return
         ext = Path(path).suffix.lower()
-        allowed = (".png", ".svg") if what == "picture" else (".xlsx", ".csv")
+        allowed = (".png", ".svg") if what == "picture" else (".xlsx", ".csv", ".prism")
         if ext not in allowed:
             ext = ".svg" if "svg" in chosen.lower() else ".csv" if "csv" in chosen.lower() \
-                else allowed[0]
+                else ".prism" if "prism" in chosen.lower() else allowed[0]
             path += ext
-        out = self.export_image(path) if what == "picture" else self.export_table(path)
-        self.lbl_read.setText(f"Saved: {out}")
+        self.export_in_background(path, "picture" if what == "picture" else
+                                  "prism" if ext == ".prism" else "table")
 
-    def export_image(self, path) -> str:
-        """.png: the plot as shown (2x pixels); .svg / .pdf: the same graph drawn by
-        matplotlib with the text kept as text (pyqtgraph's own SVG export fails on
-        these plots). Never overwrites (adds _2 ...)."""
-        from ..safety import new_output_file
+    def _png_bytes(self) -> bytes:
+        """The plot as shown, as PNG bytes (2x pixels). Window thread only."""
         import pyqtgraph.exporters as EX
-        p = Path(path)
-        if p.suffix.lower() in (".svg", ".pdf"):
-            if self._result is None:
-                self.redraw()
-            return G.save_figure(p, self._result, self._spec, title=self.sentence())
         ex = EX.ImageExporter(self.plot.getPlotItem())
         ex.parameters()["width"] = int(max(800, self.plot.width() * 2))
         img = ex.export(toBytes=True)
@@ -2055,14 +2055,84 @@ class GraphBuilder(QWidget):
         buf = QBuffer(ba)
         buf.open(QIODevice.WriteOnly)
         img.save(buf, "PNG")
-        with new_output_file(p.with_suffix(".png")) as (used, stream):
-            stream.write(bytes(ba))
-        return str(used)
+        return bytes(ba)
 
-    def export_table(self, path) -> str:
+    def export_work(self, path, kind: str = ""):
+        """4.4: everything an export needs, taken NOW (window thread): returns
+        work() -> the path written, which may run in a background thread (it touches
+        no widget; the graph may change meanwhile). kind: 'picture' (.png as shown,
+        .svg / .pdf drawn by matplotlib), 'table' (.xlsx / .csv) or 'prism' (.prism
+        with the graph made); '' = by the file's ending. export_image / export_table /
+        export_prism run the same work at once, so both ways write the same file."""
+        from ..safety import new_output_file
+        p = Path(path)
+        ext = p.suffix.lower()
+        if not kind:
+            kind = "prism" if ext == ".prism" else "table" if ext in (".xlsx", ".csv") \
+                else "picture"
+        if kind == "picture":
+            if ext in (".svg", ".pdf"):
+                if self._result is None:
+                    self.redraw()
+                res, spec, title = self._result, self._spec, self.sentence()
+                return lambda: G.save_figure(p, res, spec, title=title)
+            data = self._png_bytes()
+
+            def write_png() -> str:
+                with new_output_file(p.with_suffix(".png")) as (used, stream):
+                    stream.write(data)
+                return str(used)
+            return write_png
         G.warm_up()                                  # p values in the header
         self.redraw()
-        return G.save_table(path, self.sentence(), self._spec, self._result)
+        res, spec, sentence = self._result, self._spec, self.sentence()
+        if kind == "prism":
+            return lambda: G.save_prism(p, sentence, spec, res)
+        return lambda: G.save_table(path, sentence, spec, res)
+
+    def export_image(self, path) -> str:
+        """.png: the plot as shown (2x pixels); .svg / .pdf: the same graph drawn by
+        matplotlib with the text kept as text (pyqtgraph's own SVG export fails on
+        these plots). Never overwrites (adds _2 ...)."""
+        return self.export_work(path, "picture")()
+
+    def export_table(self, path) -> str:
+        return self.export_work(path, "table")()
+
+    def export_prism(self, path) -> str:
+        """4.4: the graph as a .prism file with the graph made (graphbuilder.save_prism)."""
+        return self.export_work(path, "prism")()
+
+    def export_in_background(self, path, kind: str = "", on_done=None):
+        """4.4: write the export in a background job (the task list shows it; the
+        window keeps working; closing the window or the program does not lose it).
+        The line under the graph says 'Saving…', then 'Saved: <file>' or, in plain
+        words, why it could not be saved. on_done(task) hears of the end (window
+        thread). Returns the task (None: there was nothing to export)."""
+        from .. import tasks as TK
+        from ..safety import error_text, plain_path
+        try:
+            work = self.export_work(path, kind)
+        except Exception as e:                                     # noqa: BLE001
+            self.lbl_read.setText(f"Could not save: {error_text(e)}")
+            return None
+        TK.qt_bridge()                               # the end is heard in the window thread
+        name = Path(path).name
+
+        def done(t) -> None:
+            try:
+                if t.state == TK.DONE:
+                    self.lbl_read.setText(f"Saved: {plain_path(str(t.result))}")
+                elif t.state == TK.FAILED:
+                    self.lbl_read.setText(f"Could not save {name}: {t.error}")
+            except RuntimeError:                     # the panel is gone
+                pass
+            if on_done is not None:
+                on_done(t)
+        self.lbl_read.setText(f"Saving {name} in the background…")
+        return TK.center().submit("export", f"Graph {name}", lambda _report, _cancel: work(),
+                                  on_done=done, data={"folder": str(Path(path).parent),
+                                                      "path": str(path)})
 
 
 # ====================================================================== helpers

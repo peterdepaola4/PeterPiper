@@ -605,7 +605,8 @@ def write_compare_prism(path: str, runs: Sequence[Tuple[str, np.ndarray, np.ndar
                         sen_titles: Optional[Sequence[str]] = None,
                         extra: Sequence[tuple] = (),
                         columns_extra: Sequence[tuple] = (),
-                        stacked: bool = False, table_graphs: bool = True) -> str:
+                        stacked: bool = False, table_graphs: bool = True,
+                        sen_tables: bool = True) -> str:
     """
     'Compare runs' / V2.5 'Compare / average': ONE .prism made from the built-in
     template with one data set per line (runs = [(legend title, x, y T x n)]; the
@@ -623,6 +624,9 @@ def write_compare_prism(path: str, runs: Sequence[Tuple[str, np.ndarray, np.ndar
     have a 7th element, its own X title. stacked: each line gets its own block of
     rows in its own order (V2.7 plot builder: X is a measure, so the rows keep
     the time order of a trajectory) instead of rows shared by equal X.
+    4.4 sen_tables=False: no 'mean, SEM, n' table per line (the graph builder's
+    .prism writes each line's mean, error and n as plotted - graphbuilder.save_prism;
+    a line with one value per row has no SEM to give).
     Never overwrites. Returns the path.
     """
     from .graphstyle import prism_look
@@ -741,7 +745,7 @@ def write_compare_prism(path: str, runs: Sequence[Tuple[str, np.ndarray, np.ndar
     files[f"graphs/{gid}/sheet.json"] = gs
 
     extra_ids = []
-    for i, (label, x, y) in enumerate(runs):
+    for i, (label, x, y) in enumerate(runs if sen_tables else ()):
         y = np.asarray(y, float)
         sm = _describe(y)
         t_ = sen_titles[i] if sen_titles and i < len(sen_titles) else             f"{label} - {quantity} mean, SEM, n"

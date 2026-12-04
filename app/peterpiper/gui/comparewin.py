@@ -115,6 +115,27 @@ PeterPiper 4.3:
     work.
   * An experiment's count is short ('5 of 5 ticked'; the full words in its hover).
   * The mouse wheel never changes a Cell line dropdown (widgets.WheelGuard).
+PeterPiper 4.4 - a graph-making machine:
+  * '☆ Star this graph' (the corner of the pages): ONE click keeps what is shown now
+    - the view AND the ticked movies (peterpiper.stars: stars.json + a small picture) -
+    under the graph's sentence / title. The same view of the same movies is not kept
+    twice. No dialog; the line at the bottom says where to find it.
+  * A third page '★ Starred (n)' (gui/starsview.StarGallery): a card per star. Open
+    (open_star: its movies are ticked - added to the list if needed - with the names,
+    experiments, cell lines and colours they had; movies not on this computer are
+    counted in plain words, never an error box), Use on the ticked movies (only the
+    view), Send to Prism, Save picture..., Rename, Remove.
+  * Saving never blocks the window: Save..., Batch save, Send to Prism and Save
+    picture take everything they need in the window thread (_save_job: the lines,
+    colours, a copy of the style, the spec, title, notes) and write in a background
+    task (tasks.center(), kind 'export' - it carries on when this window or the
+    program closes). The line at the bottom then says 'Saved: <file> - Show in
+    folder' (or, in plain words, why not). save_to() / batch_save() still write at
+    once and return the files, through the same _save_job - so both ways write the
+    same files.
+  * Send to Prism writes into '<the default save folder>/Starred graphs' (never
+    overwriting) and opens the file with its program (GraphPad Prism); the graph
+    builder's graphs use graphbuilder.save_prism.
 """
 from __future__ import annotations
 
@@ -129,19 +150,22 @@ from typing import Dict, List, Optional, Sequence, Tuple
 
 import numpy as np
 import pyqtgraph as pg
-from PySide6.QtCore import QObject, QSize, QStringListModel, Qt, QTimer, Signal
+from PySide6.QtCore import (QBuffer, QByteArray, QIODevice, QObject, QSize, QStringListModel, Qt,
+                            QTimer, Signal)
 from PySide6.QtGui import QBrush, QColor, QKeySequence, QPalette, QShortcut
 from PySide6.QtWidgets import (QAbstractItemView, QCheckBox, QColorDialog, QComboBox, QDialog,
                                QFileDialog, QGridLayout, QGroupBox, QHeaderView, QInputDialog,
                                QLabel, QLineEdit, QListWidget, QListWidgetItem, QMenu,
-                               QMessageBox, QPushButton, QSpinBox, QSplitter, QScrollArea,
-                               QStyledItemDelegate, QTabWidget, QTreeWidget, QTreeWidgetItem,
-                               QVBoxLayout, QWidget)
+                               QMessageBox, QPushButton, QSizePolicy, QSpinBox, QSplitter,
+                               QScrollArea, QStyledItemDelegate, QTabWidget, QTreeWidget,
+                               QTreeWidgetItem, QVBoxLayout, QWidget)
 
 from .. import celllines as CL
 from .. import compare as C
 from .. import graphstyle as GS
 from .. import history
+from .. import stars as ST
+from .. import tasks as TK
 from .. import xyplot as XP
 from ..safety import error_text, plain_path
 from . import widgets as W
@@ -191,6 +215,12 @@ SHOWN = (COL_USE, COL_LABEL, COL_LINE, COL_CELLS)
 LOADING = "loading…"
 # 4.2: the graph panel's 'One line per' choices in Compare (RunData.name / group / condition)
 LINE_OPTIONS = ["movie", "experiment", "cell line", "all pooled"]
+# 4.4: starred graphs
+STAR_TEXT = "☆ Star this graph"
+STARRED_FOLDER = "Starred graphs"         # under the default save folder: Send to Prism
+STAR_PICTURE_W = 520                      # px: the small picture kept with a star
+PICTURE_TYPES = (("png", "PNG picture (*.png)"), ("svg", "SVG picture (*.svg)"),
+                 ("pdf", "PDF (*.pdf)"))
 PATH_ROLE = int(Qt.UserRole) + 1          # every item of a row knows its run (path)
 SORT_ROLE = int(Qt.UserRole) + 2          # number / ISO date to sort by (else the text)
 UNKNOWN = "Unknown"
@@ -752,6 +782,15 @@ class CompareWindow(QDialog):
         self._restoring = False
         self._widths_touched: set = set()
         self.saved: List[str] = []
+        # 4.4: saving in the background, and what waits for the ticked movies to load
+        self._bg_tasks: set = set()                 # this window's background saves
+        self._after_load: list = []                 # run once every ticked movie is loaded
+        self._status_links: Dict[str, object] = {}  # the status line's links
+        self._graph_page = "graphs"                 # the graph page last shown
+        self.last_star_info: dict = {}              # what the last open_star() found
+        self.last_said = ""                         # the status line, as plain text
+        self.batch_result: list = []                # [(settings name, what happened)]
+        TK.qt_bridge()                              # task ends are heard in this thread
 
         lay = QVBoxLayout(self)
         lay.setContentsMargins(10, 6, 10, 8)
@@ -1175,6 +1214,25 @@ class CompareWindow(QDialog):
         self.tabs.setTabToolTip(1, "The time course of each movie's or experiment's mean "
                                    "(replicate dishes), kinetics, and saving as Prism / Excel / "
                                    "pictures.")
+        # 4.4: the starred graphs (a third page) and the star button in the pages' corner
+        from .starsview import StarGallery
+        self.gallery = StarGallery()
+        self.tabs.addTab(self.gallery, "★ Starred")
+        self.tabs.setTabToolTip(2, "The graphs you starred, each kept with its movies: open "
+                                   "one again, use it on other movies, send it to Prism or "
+                                   "save its picture.")
+        self.gallery.openRequested.connect(lambda sid: self.open_star(sid))
+        self.gallery.useRequested.connect(lambda sid: self.use_star(sid))
+        self.gallery.prismRequested.connect(lambda sid: self.star_to_prism(sid))
+        self.gallery.pictureRequested.connect(lambda sid: self.star_picture(sid))
+        self.gallery.changed.connect(self._star_count)
+        self.gallery.said.connect(lambda text, role: self.say(html.escape(text), role))
+        self.btn_star = W.button(STAR_TEXT, lambda: self.star_now())
+        tip(self.btn_star, "Keep the graph shown now, with the movies it is made from. One "
+                           "click - find it again under <b>★ Starred</b>, where you can open "
+                           "it, use it on other movies, send it to Prism or save its picture.",
+            title="Star this graph")
+        self.tabs.setCornerWidget(self.btn_star, Qt.TopRightCorner)
         self.tabs.currentChanged.connect(self._page_changed)
         rwrap = QWidget()
         rwl = QVBoxLayout(rwrap)
@@ -1182,9 +1240,19 @@ class CompareWindow(QDialog):
         rwl.setSpacing(4)
         rwl.addWidget(self.lbl_dup)
         rwl.addWidget(self.tabs, 1)
-        crow = W.row(self.btn_close)
-        crow.layout().insertStretch(0, 1)
+        # 4.4: a calm line for what was saved / starred (with 'Show in folder'), the
+        # background jobs still running, then Close
+        self.lbl_status = QLabel("")
+        self.lbl_status.setTextFormat(Qt.RichText)
+        self.lbl_status.setWordWrap(True)
+        self.lbl_status.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
+        self.lbl_status.linkActivated.connect(self._status_link)
+        from .taskstatus import TaskStatusButton
+        self.task_status = TaskStatusButton(self, hide_when_idle=True)
+        crow = W.row(self.lbl_status, self.task_status, self.btn_close)
+        crow.layout().setStretch(0, 1)
         rwl.addWidget(crow)
+        self._star_count()
         rwrap.setMinimumWidth(360)
         split.addWidget(rwrap)
         self._rd: Dict[str, object] = {}          # run path -> graphbuilder.RunData
@@ -1290,8 +1358,10 @@ class CompareWindow(QDialog):
         sp = self._table_prefs.get("splits42")
         sp = dict(sp) if isinstance(sp, dict) else {}
         if getattr(self, "tabs", None) is not None and self.isVisible() and \
-                all(v > 0 for v in self.hsplit.sizes()):
-            sp[self.page()] = list(self.hsplit.sizes())       # (sizes of a shown window only)
+                self.tabs.currentIndex() != 2 and all(v > 0 for v in self.hsplit.sizes()):
+            # (sizes of a shown window only; 4.4: not on the Starred page - it borrows
+            # the graph page's width)
+            sp[self.page()] = list(self.hsplit.sizes())
         self._table_prefs = dict(self._table_prefs, widths=widths, splits42=sp)
         if self.isVisible():
             self._table_prefs["splits11"] = [list(self.hsplit.sizes()),
@@ -2852,6 +2922,22 @@ class CompareWindow(QDialog):
         self._after_ticks()
         if not self._loading_count():
             self._apply_wanted_view()
+            self._run_after_load()
+
+    def _when_loaded(self, fn) -> None:
+        """4.4: run fn() (window thread) once every ticked movie is loaded - at once if
+        none is loading. A newer request replaces one still waiting (the latest wins)."""
+        self._after_load = [fn]
+        if not self._loading_count() and not self._bulk:
+            self._run_after_load()
+
+    def _run_after_load(self) -> None:
+        todo, self._after_load = self._after_load, []
+        for fn in todo:
+            try:
+                fn()
+            except Exception as e:                                 # noqa: BLE001
+                self.say("That did not work: " + html.escape(error_text(e)), "warn")
 
     def _loading_count(self) -> int:
         """Ticked movies still loading."""
@@ -3902,8 +3988,10 @@ class CompareWindow(QDialog):
         self.plot.getViewBox().enableAutoRange()
 
     def refresh(self) -> None:
-        if getattr(self, "tabs", None) is not None and self.tabs.currentIndex() == 0:
-            self._update_builder()
+        tab = self.tabs.currentIndex() if getattr(self, "tabs", None) is not None else 1
+        if tab in (0, 2):                 # (4.4: on the Starred page no graph is shown -
+            if tab == 0:                  # the graph pages are drawn when they are opened)
+                self._update_builder()
             if self._light:
                 # 4.2: runs arriving while the graph panel is shown - the averages page
                 # is drawn when it is opened (not after every run)
@@ -4008,20 +4096,39 @@ class CompareWindow(QDialog):
 
     # ------------------------------------------------------ 4.0 graph builder
     def show_page(self, page: str) -> None:
-        """'graphs' (the builder) or 'average' (the averages and kinetics page)."""
-        self.tabs.setCurrentIndex(1 if page == "average" else 0)
+        """'graphs' (the builder), 'average' (the averages and kinetics page) or
+        'starred' (4.4: the starred graphs)."""
+        self.tabs.setCurrentIndex({"average": 1, "starred": 2}.get(page, 0))
 
     def page(self) -> str:
-        return "average" if self.tabs.currentIndex() == 1 else "graphs"
+        """The graph page shown: 'graphs' or 'average' (on the Starred page: the graph
+        page shown before it - the one a new star would be made from)."""
+        i = self.tabs.currentIndex()
+        if i == 2:
+            return self._graph_page
+        return "average" if i == 1 else "graphs"
+
+    def on_starred_page(self) -> bool:
+        return self.tabs.currentIndex() == 2
 
     def _page_changed(self, i: int) -> None:
+        was = getattr(self, "_tab_was", None)
+        self._tab_was = i
         last = getattr(self, "_last_page", None)
-        if last and self.isVisible():           # 4.2: the page left keeps its left width
+        if last and self.isVisible() and was != 2:   # 4.2: the page left keeps its left width
             sp = self._table_prefs.get("splits42")
             sp = dict(sp) if isinstance(sp, dict) else {}
             sp[last] = list(self.hsplit.sizes())
             self._table_prefs["splits42"] = sp
-        self._last_page = "average" if i == 1 else "graphs"
+        self.btn_star.setEnabled(i != 2)
+        if i == 2:                              # 4.4: the starred graphs - the list of
+            self._settings_scroll.setVisible(False)   # movies stays, nothing is redrawn
+            self._fit_settings()
+            self._apply_split("graphs")         # (the cards get the room the graph has)
+            self.gallery.reload()
+            self._star_count()
+            return
+        self._last_page = self._graph_page = "average" if i == 1 else "graphs"
         self._settings_scroll.setVisible(i == 1)
         self._fit_settings()
         self._apply_split(self.page())        # 4.2: each page its own left width
@@ -4239,10 +4346,9 @@ class CompareWindow(QDialog):
         p = Path(path)
         stem = p.stem if p.suffix.lower() in (".prism", ".png", ".svg", ".csv", ".xlsx",
                                               ".pdf", ".jpg", ".tif") else p.name
-        files = self.save_to(str(p.parent), stem)
-        if files:
-            QMessageBox.information(self, "Compare runs", "Saved:\n" + "\n".join(
-                plain_path(f) for f in files))
+        # 4.4: written by a background job - the window stays usable; a line at the
+        # bottom says 'Saved: ...' (no box to click away)
+        self.save_in_background(str(p.parent), stem)
 
     # ------------------------------------------------- V2.7 saved plot settings
     def plot_settings(self) -> dict:
@@ -4360,8 +4466,79 @@ class CompareWindow(QDialog):
                                                   self._default_folder())
         if not folder:
             return
-        res = self.batch_save(paths, folder)
-        QMessageBox.information(self, "Batch save", "\n".join(f"{n}: {t}" for n, t in res))
+        self.batch_save_in_background(paths, folder)
+
+    def batch_save_in_background(self, settings_paths: Sequence[str], folder: str):
+        """4.4: batch_save, but the files are written by ONE background job: each
+        saved plot setting is shown for a moment (to take what its files need), then
+        the view is put back and the window is free while the files are written.
+        Returns the task (None: nothing to save)."""
+        from .. import presets as PR
+        keep = self.plot_settings()
+        jobs, out = [], []
+        try:
+            for path in settings_paths:
+                try:
+                    blob = PR.read(path)
+                    note = self.apply_plot_settings(blob.get("plot"))
+                    name = PR.safe_name(blob.get("name") or Path(path).stem)
+                    formats = [k for k, cb in self.chk_fmt.items() if cb.isChecked()]
+                    job = self._save_job(folder, name, formats) if formats else None
+                    if job is None:
+                        out.append((str(blob.get("name")), (note + " " if note else "") +
+                                    "saved 0 file(s)"))
+                    else:
+                        jobs.append((str(blob.get("name")), name, note, job))
+                except (OSError, ValueError) as e:
+                    out.append((Path(path).stem, error_text(e)))
+        finally:
+            self.apply_plot_settings(keep)
+        if not jobs:
+            self.say("Batch save: " + html.escape("; ".join(f"{n}: {t}" for n, t in out)
+                                                  or "nothing to save"), "warn")
+            return None
+
+        def work(progress) -> list:
+            from .. import outlog
+            done, n = [], len(jobs)
+            for i, (shown, name, note, (write, sentence)) in enumerate(jobs):
+                try:
+                    files = write(lambda f=None, t="", i=i: progress(
+                        None if f is None else (i + float(f)) / n, t))
+                    outlog.record("compare", name, files, sentence)
+                    done.append((shown, (note + " " if note else "") +
+                                 f"saved {len(files)} file(s)", list(files),
+                                 bool(files) and not note))
+                except (OSError, ValueError) as e:
+                    done.append((shown, error_text(e), [], False))
+            return done
+
+        def finished(t) -> None:
+            if t.state == TK.FAILED:
+                self.say("Batch save did not finish: " + html.escape(str(t.error)), "warn")
+                return
+            if t.state != TK.DONE:
+                return
+            res = out + [(n_, txt) for n_, txt, _f, _ok in t.result]
+            files = [f for _n, _t, fs, _ok in t.result for f in fs]
+            self.saved = files
+            bad = [f"{n_}: {txt}" for n_, txt in out] + \
+                [f"{n_}: {txt}" for n_, txt, _f, fine in t.result if not fine]
+            text = (f"Batch save: {len(files)} file{'s' if len(files) != 1 else ''} saved "
+                    f"for {len(t.result)} plot setting{'s' if len(t.result) != 1 else ''}")
+            links = {}
+            if files:
+                text += " &nbsp; <a href='show'>Show in folder</a>"
+                links["show"] = lambda f=files[0]: W.reveal(f)
+            if bad:
+                text += "<br>" + html.escape("; ".join(bad))
+            self.say(text, "warn" if bad else "ok", links=links,
+                     tip_text="\n".join(f"{n_}: {txt}" for n_, txt in res))
+            self.batch_result = res
+
+        self.say(f"Batch save: writing the files of {len(jobs)} plot "
+                 f"setting{'s' if len(jobs) != 1 else ''} in the background…")
+        return self._submit(f"Batch save ({len(jobs)})", folder, work, finished)
 
     def _templates(self) -> None:
         from .templatedlg import TemplateDialog
@@ -4389,35 +4566,11 @@ class CompareWindow(QDialog):
                 QMessageBox.information(self, "Compare runs", "Tick at least one file type.")
             return []
         try:
-            if pl is not None:                          # V2.7: Y vs another measure
-                plines, pcols, sp, _w = pl
-                title = self.ed_title.text().strip() or f"{sp.y.short()} vs {sp.x.short()}"
-                right = None
-                if sp.y2 is not None:
-                    sp2 = XP.Spec(sp.y2, sp.x, None, sp.points, sp.at, sp.win, sp.x_axis)
-                    r2 = self._pairs_for(sp2)
-                    right = (r2[0], sp2) if r2 and r2[0] else None
-                notes = XP.notes_text(plines, sp, self.style)
-                files = W.run_with_progress(           # V2.9: a bar while writing
-                    self, f"Saving '{name}'",
-                    lambda _p: XP.save(folder, name, formats, plines, pcols, self.style, sp,
-                                       title, notes, right=right, progress=_p))
-            else:
-                sp = self.spec()
-                right = None
-                if sp is not None and sp.y2 is not None:
-                    right = (self._lines_for(sp.y2.comp, sp.y2.quantity)[0], sp.y2.comp,
-                             sp.y2.quantity)
-                title = self.title_text(comp, q)
-                notes = C.notes_text(lines, comp, q, self.style)
-                kin = self.kinetics_to_save() if kinetics is None else kinetics
-                same = self.chk_window.isChecked()
-                files = W.run_with_progress(           # V2.9: a bar while writing
-                    self, f"Saving '{name}'",
-                    lambda _p: C.save(folder, name, formats, lines, colours, self.style, comp,
-                                      q, title, notes, kinetics=kin,
-                                      kinetics_same_window=same, right=right,
-                                      progress=_p))
+            job = self._save_job(folder, name, formats, kinetics, got=(pl, lines, colours,
+                                                                       comp, q))
+            write, sentence = job
+            files = W.run_with_progress(               # V2.9: a bar while writing
+                self, f"Saving '{name}'", write)
         except (OSError, ValueError) as e:
             if not quiet:
                 QMessageBox.warning(self, "Compare runs", "The comparison could not be "
@@ -4425,6 +4578,621 @@ class CompareWindow(QDialog):
             return []
         self.saved = files
         from .. import outlog                    # V2.8: the log of every save
-        sp = self.spec()
-        outlog.record("compare", name, files, sp.sentence() if sp else "")
+        outlog.record("compare", name, files, sentence)
         return files
+
+    # ------------------------------------------- 4.4: saving in the background
+    def _save_job(self, folder: str, name: str, formats: Sequence[str],
+                  kinetics: Optional[Sequence[str]] = None, got=None):
+        """Everything a save needs, taken NOW (window thread): (write, sentence).
+        write(progress) -> the files written touches no widget, so it may run in a
+        background job while the window is used and the graph changed. save_to and
+        save_in_background both run it - the same functions with the same arguments,
+        so both write the same files. None: nothing is plotted."""
+        formats = list(formats)
+        if got is None:
+            pl = self.pair_lines()
+            lines, colours, comp, q, _w = self.current()
+            if not lines or (pl is not None and not pl[0]):
+                return None
+        else:
+            pl, lines, colours, comp, q = got
+        style = self.style            # (never changed in place: a new one replaces it)
+        if pl is not None:                          # V2.7: Y vs another measure
+            plines, pcols, sp, _w = pl
+            title = self.ed_title.text().strip() or f"{sp.y.short()} vs {sp.x.short()}"
+            right = None
+            if sp.y2 is not None:
+                sp2 = XP.Spec(sp.y2, sp.x, None, sp.points, sp.at, sp.win, sp.x_axis)
+                r2 = self._pairs_for(sp2)
+                right = (r2[0], sp2) if r2 and r2[0] else None
+            notes = XP.notes_text(plines, sp, style)
+
+            def write(progress=None):
+                return XP.save(folder, name, formats, plines, pcols, style, sp, title, notes,
+                               right=right, progress=progress)
+        else:
+            sp = self.spec()
+            right = None
+            if sp is not None and sp.y2 is not None:
+                right = (self._lines_for(sp.y2.comp, sp.y2.quantity)[0], sp.y2.comp,
+                         sp.y2.quantity)
+            title = self.title_text(comp, q)
+            notes = C.notes_text(lines, comp, q, style)
+            kin = list(self.kinetics_to_save() if kinetics is None else kinetics)
+            same = self.chk_window.isChecked()
+
+            def write(progress=None):
+                return C.save(folder, name, formats, lines, colours, style, comp, q, title,
+                              notes, kinetics=kin, kinetics_same_window=same, right=right,
+                              progress=progress)
+        sp = self.spec()
+        return write, (sp.sentence() if sp else "")
+
+    def _submit(self, title: str, folder: str, work, finished):
+        """Run work(progress) in a background job (kind 'export': the task list shows
+        it; closing this window or the program does not lose it - the program waits
+        for it at its end). finished(task) is heard in the window thread, unless this
+        window is gone by then. Returns the task."""
+        def fn(report, _cancelled):
+            def progress(fraction=None, text=""):
+                lines_ = str(text or "").splitlines()
+                report(fraction, detail=lines_[-1] if lines_ else None)
+            return work(progress)
+
+        def done(t) -> None:
+            self._bg_tasks.discard(t)
+            try:
+                finished(t)
+            except RuntimeError:                       # this window is gone
+                pass
+        t = TK.center().submit("export", title, fn, on_done=done,
+                               data={"folder": str(folder)})
+        self._bg_tasks.add(t)
+        return t
+
+    def save_in_background(self, folder: str, name: str,
+                           formats: Optional[Sequence[str]] = None,
+                           kinetics: Optional[Sequence[str]] = None, on_done=None):
+        """What save_to writes, written by a background job: what is shown now is taken
+        at once, then the window is free (change the graph, tick other movies, close
+        the window - the files are still written). A line at the bottom says 'Saved:
+        <file> - Show in folder', or in plain words why it could not be saved.
+        on_done(task) hears of the end. Returns the task (None: nothing to save)."""
+        formats = list(formats) if formats is not None else \
+            [k for k, cb in self.chk_fmt.items() if cb.isChecked()]
+        try:
+            job = self._save_job(folder, name, formats, kinetics)
+        except (OSError, ValueError) as e:
+            self.say("The comparison could not be saved: " + html.escape(error_text(e)), "warn")
+            return None
+        if job is None:
+            return None
+        if not formats:
+            self.say("Nothing was saved: tick at least one file type under Save...", "warn")
+            return None
+        write, sentence = job
+
+        def work(progress) -> list:
+            files = write(progress)
+            from .. import outlog                # the log of every save (also when this
+            outlog.record("compare", name, files, sentence)      # window is closed by now)
+            return files
+
+        def finished(t) -> None:
+            if t.state == TK.DONE:
+                self.saved = list(t.result or [])
+                self._say_saved(self.saved)
+            elif t.state == TK.FAILED:
+                self.say(f"Could not save '{html.escape(name)}': " + html.escape(str(t.error)),
+                         "warn")
+            if on_done is not None:
+                on_done(t)
+        self.say(f"Saving '{html.escape(name)}' in the background - you can keep working…")
+        return self._submit(f"Save '{name}'", folder, work, finished)
+
+    def exports_running(self) -> int:
+        """How many of this window's background saves are still being written."""
+        return len(self._bg_tasks)
+
+    def wait_exports(self, timeout: float = 600.0) -> bool:
+        """Wait (the window keeps working) until this window's background saves are
+        written and said; False on timeout. For scripts and tests - the window itself
+        never waits."""
+        from PySide6.QtWidgets import QApplication
+        t0 = time.perf_counter()
+        while (self._bg_tasks or self._after_load) and time.perf_counter() - t0 < timeout:
+            QApplication.processEvents()
+            time.sleep(0.003)
+        QApplication.processEvents()
+        return not self._bg_tasks and not self._after_load
+
+    # --------------------------------------------------- 4.4: the status line
+    def say(self, text: str, role: str = "", links: Optional[dict] = None,
+            tip_text: str = "") -> None:
+        """A calm line at the bottom of the window (never a box). text is rich text
+        (names through html.escape); role '' / 'ok' / 'warn'; links {href: what a
+        click on <a href='...'> does}; tip_text: its hover (e.g. the whole paths)."""
+        self._status_links = dict(links or {})
+        self.last_said = html.unescape(re.sub(r"<[^>]+>", " ", text.replace("&nbsp;", " ")))
+        self.last_said = re.sub(r"\s+", " ", self.last_said).strip()
+        lab = self.lbl_status
+        lab.setProperty("role", role or "")
+        lab.style().unpolish(lab)
+        lab.style().polish(lab)
+        lab.setText(text)
+        lab.setToolTip(tip_text)
+
+    def _status_link(self, href: str) -> None:
+        fn = self._status_links.get(str(href))
+        if fn is not None:
+            try:
+                fn()
+            except Exception:                                      # noqa: BLE001
+                pass
+
+    def _say_saved(self, files: Sequence[str], word: str = "Saved", tail: str = "") -> None:
+        files = [str(f) for f in files if f]
+        if not files:
+            return
+        more = f" and {len(files) - 1} more" if len(files) > 1 else ""
+        self.say(f"{word}: <b>{html.escape(Path(files[0]).name)}</b>{more} &nbsp; "
+                 "<a href='show'>Show in folder</a>" + (f" &nbsp; {tail}" if tail else ""),
+                 "warn" if tail else "ok",
+                 links={"show": lambda f=files[0]: W.reveal(f)},
+                 tip_text="\n".join(plain_path(f) for f in files))
+
+    # ------------------------------------------------- 4.4: starred graphs
+    def _star_count(self) -> int:
+        """The Starred page's title says how many there are."""
+        n = ST.count()
+        self.tabs.setTabText(2, f"★ Starred ({n})" if n else "★ Starred")
+        return n
+
+    def show_starred(self, select: Optional[str] = None) -> None:
+        """Open the Starred page (select: a star's id to select there)."""
+        if self.tabs.currentIndex() != 2:
+            self.tabs.setCurrentIndex(2)             # (reads the stars again)
+        else:
+            self.gallery.reload()
+            self._star_count()
+        if select:
+            self.gallery.select(select)
+
+    def _star_movies(self) -> List[dict]:
+        """The ticked (and loaded) movies as a star keeps them: the analysis file, the
+        key of its movie, and how the list shows it now (name, experiment, cell line,
+        colour)."""
+        try:
+            cmap = self._current_colour_map()
+        except Exception:                                          # noqa: BLE001
+            cmap = {}
+        by_run = self.mode() == "runs"
+        out = []
+        for r in self.chosen():
+            p = r.path
+            name, _cl, chosen = self.cell_line_of(p)
+            out.append(dict(
+                path=str(p), key=self.run_key(p), nd2=str(self._nd2.get(p, "")),
+                label=str(self._labels.get(p) or r.label),
+                group=str(self._groups.get(p, "")).strip(),
+                line=str(name) if chosen else "",
+                colour=str(cmap.get(p if by_run else self._group_of(p)) or "")))
+        return out
+
+    def _star_group_colours(self, movies: Sequence[dict]) -> Dict[str, str]:
+        """The colours of the experiments of these movies: the ones chosen here and,
+        when experiments are plotted, the ones shown."""
+        groups = {m["group"] or m["label"] for m in movies}
+        out = {g: c for g, c in self._group_colours.items() if g in groups and c}
+        if self.mode() != "runs":
+            try:
+                out.update({g: c for g, c in self._current_colour_map().items()
+                            if g in groups and c})
+            except Exception:                                      # noqa: BLE001
+                pass
+        return out
+
+    def star_view(self) -> dict:
+        """What a star keeps of the graph shown on the graph page that is open (see
+        page()): for 'Graphs across runs' the graph itself, for 'Averages & kinetics'
+        the plot settings (without the file types - those are choices for saving)
+        and what is shown (error bars, each cell)."""
+        if self.page() == "graphs":
+            sp = self.builder.spec()
+            return {"spec": sp.to_dict() if sp is not None else None,
+                    "line": self.builder.cmb_line.currentText(), "mode": self.mode()}
+        v = self.plot_settings()
+        v.pop("formats", None)
+        v.pop("kinetics", None)
+        v["show"] = dict(yerr=self.chk_yerr.isChecked(), xerr=self.chk_xerr.isChecked(),
+                         cells=self.chk_cells.isChecked())
+        return v
+
+    def star_title(self) -> str:
+        """The graph shown, in a few plain words (a new star's name)."""
+        if self.page() == "graphs":
+            t = self.builder.sentence()
+            for a, b in ((", per run", ", per movie"), (", per condition", ", per cell line"),
+                         (", per group", ", per experiment"), (" per run", " per movie"),
+                         (" per condition", " per cell line"), (" per group", " per experiment")):
+                t = t.replace(a, b)
+            return t
+        pl = self.pair_lines()
+        if pl is not None:
+            sp = pl[2]
+            t = self.ed_title.text().strip() or f"{sp.y.short()} vs {sp.x.short()}"
+        else:
+            t = self.title_text(self.cmb_comp.currentData() or "", self.cmb_q.currentText())
+            if self.graph() != GRAPH_TIME:
+                from .. import kinetics as K
+                t = f"{K.PARAM_NAMES.get(self.graph(), self.graph())} - {t}"
+        how = {"runs": "each movie", "dishes": "experiments (mean of movie means)",
+               "pooled": "experiments (all cells pooled)"}.get(self.mode(), "")
+        return f"{t}, {how}" if how else t
+
+    def _star_picture(self, widget) -> Optional[bytes]:
+        """The graph as shown, as a small PNG (the card's picture). None: no picture."""
+        try:
+            pm = widget.grab()
+            if pm.isNull() or pm.width() < 8:
+                return None
+            if pm.width() > STAR_PICTURE_W:
+                pm = pm.scaledToWidth(STAR_PICTURE_W, Qt.SmoothTransformation)
+            ba = QByteArray()
+            buf = QBuffer(ba)
+            buf.open(QIODevice.WriteOnly)
+            pm.save(buf, "PNG")
+            return bytes(ba)
+        except Exception:                                          # noqa: BLE001
+            return None
+
+    def _graph_problem(self) -> str:
+        """'' when the open graph page shows a graph, else why there is none."""
+        if not self.chosen():
+            return ("The ticked movies are still loading - try again in a moment."
+                    if self._loading_count() else "Tick at least one movie first.")
+        if self.page() == "graphs":
+            self._update_builder()
+            self.builder.settle()
+            res = self.builder.result()
+            if self.builder.spec() is None or res is None or self.builder.message() \
+                    or getattr(res, "error", ""):
+                return "There is no graph yet."
+            return ""
+        pl = self.pair_lines()
+        lines = self.current()[0]
+        if not lines or (pl is not None and not pl[0]):
+            return "There is no graph yet."
+        return ""
+
+    def star_now(self) -> Optional[dict]:
+        """One click: keep the graph shown now, with its movies. The same graph of
+        the same movies is not starred twice. A line at the bottom says where to find
+        it (no box). Returns the star (None: there was nothing to star)."""
+        if self.on_starred_page():
+            return None
+        why = self._graph_problem()
+        if why:
+            self.say("Nothing to star: " + html.escape(why), "warn")
+            return None
+        on_builder = self.page() == "graphs"
+        movies = self._star_movies()
+        star = ST.new_star("builder" if on_builder else "averages", self.star_title(),
+                           self.star_view(), movies,
+                           group_colours=self._star_group_colours(movies))
+        kept, new, problem = ST.add(star, self._star_picture(
+            self.builder.plot if on_builder else self.plot))
+        if kept is None:
+            self.say("This graph could not be starred: " + html.escape(problem), "warn")
+            return None
+        self._star_count()
+        sid = str(kept.get("id"))
+        self.say(("★ Starred: " if new else "Already starred: ") +
+                 f"<b>{html.escape(str(kept.get('name') or ''))}</b> - find it under "
+                 "<a href='starred'>★ Starred</a>", "ok" if new else "",
+                 links={"starred": lambda: self.show_starred(sid)})
+        return kept
+
+    def _find_star(self, star) -> Optional[dict]:
+        s = ST.get(star) if isinstance(star, str) else star
+        if not isinstance(s, dict):
+            self.say("This starred graph is no longer there.", "warn")
+            self.gallery.reload()
+            self._star_count()
+            return None
+        return s
+
+    def open_star(self, star, show: bool = True, then=None) -> dict:
+        """Show a starred graph again: tick its movies (a movie whose analysis file is
+        not in the list is added to it), give them the names, experiments, cell lines
+        and colours they had, and show the graph the star keeps - on its own page
+        when show. Only the star's movies are touched; the other movies keep their
+        experiments. Movies that are not on this computer are left out and counted in
+        plain words (never an error box). then(info) runs once the graph is shown.
+        Returns what was found: {wanted, found, missing} (the graph itself follows
+        when the movies are loaded: see last_star_info and wait_exports / wait_loaded)."""
+        from ..safety import exists
+        star = self._find_star(star)
+        if star is None:
+            return {}
+        movies = [m for m in (star.get("movies") or []) if isinstance(m, dict)]
+        rows: List[Tuple[dict, str]] = []
+        newer = 0
+        for m in movies:
+            p = str(m.get("path") or "")
+            row = self._row_of(p) if p else None
+            if row is None and p and exists(p):
+                try:
+                    if self.add_run_file(p, quiet=True, check=False):
+                        row = self._row_of(p)
+                except Exception:                                  # noqa: BLE001
+                    row = None
+            elif row is not None and not exists(row):
+                row = None                     # in the list, but its file is gone
+            if row is None:
+                # its analysis file is gone: the same movie, if the list has it
+                key = str(m.get("key") or "")
+                cands = [q for q in self._cells if key.startswith("fp:")
+                         and self.run_key(q) == key and exists(q)]
+                if cands:
+                    cur = self.current_analysis(cands[0])
+                    row = cur if cur in cands else cands[0]
+                    newer += 1
+            if row is not None and all(row != r for _m, r in rows):
+                rows.append((m, row))
+        n, found = len(movies), len(rows)
+        name = html.escape(str(star.get("name") or ""))
+        info = dict(star=str(star.get("id")), wanted=n, found=found, missing=n - found,
+                    other_analysis=newer, shown=0, note="")
+        self.last_star_info = info
+        if not rows:
+            self.say((f"None of the {n} movies of this star are on this computer"
+                      if n != 1 else "The movie of this star is not on this computer") +
+                     " - nothing was changed.", "warn")
+            return info
+        for m, row in rows:                     # names, experiments, cell lines: as starred
+            label = str(m.get("label") or "").strip()
+            if label and self._labels.get(row) != label:
+                self.set_label(row, label)
+        gr = {row: str(m.get("group") or "").strip() for m, row in rows
+              if self._groups.get(row, "").strip() != str(m.get("group") or "").strip()}
+        if gr:
+            self.set_groups(gr, ask=False)
+        for m, row in rows:
+            line = str(m.get("line") or "").strip()
+            if line and self.cell_line_of(row)[0] != line:
+                self.set_cell_line(row, line)
+        if show:
+            self.show_page("graphs" if star.get("page") == "builder" else "average")
+        self.set_checked([row for _m, row in rows], wait=False)
+        self.say(f"Opening <b>{name}</b>…")
+
+        def loaded() -> None:
+            shown = [row for _m, row in rows if self._is_on(row) and row in self._runs]
+            info["shown"] = len(shown)
+            info["missing"] = n - len(shown)
+            if not shown:
+                self.say(f"The movies of <b>{name}</b> could not be read (their rows in the "
+                         "list say why).", "warn")
+                return
+            info["note"] = self._apply_star_view(star, show)
+            self._star_colours(star, [(m, row) for m, row in rows if row in shown])
+            miss = info["missing"]
+            if miss:
+                text = (f"{miss} of {n} movies of this star are not on this computer - the "
+                        f"graph shows the other {len(shown)}.")
+            else:
+                text = (f"Opened <b>{name}</b>: its {n} movies are ticked." if n != 1 else
+                        f"Opened <b>{name}</b>: its movie is ticked.")
+            if newer:
+                text += (f" {newer} movie{'s are' if newer != 1 else ' is'} shown with the "
+                         "analysis in the list (the starred analysis file is gone).")
+            if info["note"]:
+                text += " " + html.escape(info["note"])
+            self.say(text, "warn" if (miss or newer or info["note"]) else "")
+            if then is not None:
+                then(info)
+        self._when_loaded(loaded)
+        return info
+
+    def _apply_star_view(self, star: dict, show: bool = True, mode: bool = True) -> str:
+        """Show the ticked movies the way the star's graph was made (on the star's
+        page when show). Returns a plain note ('' = all as starred)."""
+        view = star.get("view") if isinstance(star.get("view"), dict) else {}
+        if star.get("page") == "builder":
+            from .. import graphbuilder as GB
+            if mode and view.get("mode") and view.get("mode") != self.mode():
+                self.set_mode(str(view["mode"]))          # (the colours follow it)
+            if show:
+                self.show_page("graphs")
+            self._update_builder()
+            try:
+                sp = GB.GraphSpec.from_dict(view.get("spec"))
+            except Exception:                                      # noqa: BLE001
+                sp = None
+            if sp is None:
+                return "This star's graph could not be read - the graph is left as it was."
+            self.builder.set_spec(sp)
+            self.builder.redraw()
+            return self.builder.note()
+        if show:
+            self.show_page("average")
+        note = self.apply_plot_settings(view)
+        sh = view.get("show") if isinstance(view.get("show"), dict) else {}
+        for key, cb in (("yerr", self.chk_yerr), ("xerr", self.chk_xerr),
+                        ("cells", self.chk_cells)):
+            if isinstance(sh.get(key), bool) and cb.isChecked() != sh[key]:
+                cb.setChecked(sh[key])
+        return note
+
+    def _star_colours(self, star: dict, rows: Sequence[Tuple[dict, str]]) -> None:
+        """The colours the star's movies / experiments had - only where they differ
+        from what is shown now."""
+        changed = False
+        try:
+            cmap = self._current_colour_map()
+            if self.mode() == "runs":
+                for m, row in rows:
+                    c = str(m.get("colour") or "")
+                    if c and cmap.get(row) and cmap[row].lower() != c.lower():
+                        self.set_colour(row, c)
+                        changed = True
+            gc = star.get("group_colours") if isinstance(star.get("group_colours"), dict) else {}
+            for g, c in gc.items():
+                now = cmap.get(g) if self.mode() != "runs" else self._group_colours.get(g)
+                if c and str(now or "").lower() != str(c).lower():
+                    self.set_group_colour(str(g), str(c))
+                    changed = True
+        except Exception:                                          # noqa: BLE001
+            return
+        if changed and star.get("page") == "builder":
+            self._update_builder()
+            self.builder.redraw()
+
+    def use_star(self, star) -> bool:
+        """'Use on the ticked movies': the star's graph (only the view - what is
+        plotted and how) for whatever is ticked now. The ticks, names, experiments
+        and colours stay as they are."""
+        star = self._find_star(star)
+        if star is None:
+            return False
+        if not self.chosen() and not self._loading_count():
+            self.say("Tick the movies to use it on first (the list on the left).", "warn")
+            return False
+        name = html.escape(str(star.get("name") or ""))
+
+        def loaded() -> None:
+            note = self._apply_star_view(star, True, mode=star.get("page") != "builder")
+            n = len(self.chosen())
+            self.say(f"The {n} ticked movie{'s' if n != 1 else ''} shown the way of "
+                     f"<b>{name}</b>." + (" " + html.escape(note) if note else ""),
+                     "warn" if note else "")
+        self._when_loaded(loaded)
+        return True
+
+    def _starred_folder(self) -> str:
+        """Where a star's files go: 'Starred graphs' under the default save folder (a
+        folder that cannot be written: under the results folder of this user)."""
+        from ..safety import folder_problem
+        folder = Path(self._default_folder()) / STARRED_FOLDER
+        if folder_problem(str(folder)) is not None:
+            from .. import users
+            folder = users.results_home() / "Comparisons" / STARRED_FOLDER
+            if folder_problem(str(folder)) is not None:
+                folder = Path.home()
+        return str(folder)
+
+    def _ask_picture_path(self, folder: str, name: str) -> str:
+        """Where to save a star's picture ('' = cancelled). PNG, SVG or PDF."""
+        path, chosen = QFileDialog.getSaveFileName(
+            self, "Save the picture", str(Path(folder) / f"{name}.png"),
+            ";;".join(t for _k, t in PICTURE_TYPES), options=QFileDialog.DontConfirmOverwrite)
+        if not path:
+            return ""
+        if Path(path).suffix.lower().lstrip(".") not in [k for k, _t in PICTURE_TYPES]:
+            path += "." + next((k for k, t in PICTURE_TYPES if t == chosen), "png")
+        return path
+
+    def star_to_prism(self, star):
+        """'Send to Prism': the star's graph as a .prism file with the graph made, in
+        'Starred graphs' under the default save folder (never over an older file),
+        written by a background job, then opened in Prism."""
+        return self._star_export(star, "prism")
+
+    def star_picture(self, star):
+        """'Save picture...': the star's graph as a PNG / SVG / PDF picture where the
+        user says, written by a background job."""
+        return self._star_export(star, "picture")
+
+    def _star_export(self, star, kind: str):
+        star = self._find_star(star)
+        if star is None:
+            return None
+        return self.open_star(star, show=False,
+                              then=lambda info: self._star_write(star, kind, info))
+
+    def _star_write(self, star: dict, kind: str, info: Optional[dict] = None):
+        """The star's graph is shown (its movies are loaded): take what the file needs
+        and let a background job write it."""
+        stem = ST.file_name(star)
+        info = info or {}
+        tail = ""
+        if info.get("missing"):
+            tail = (f"({info['missing']} of {info['wanted']} movies of this star are not on "
+                    "this computer - made from the others)")
+        if kind == "picture":
+            path = self._ask_picture_path(self._starred_folder(), stem)
+            if not path:
+                self.say("")
+                return None
+            folder, stem = str(Path(path).parent), Path(path).stem
+            fmt = Path(path).suffix.lower().lstrip(".")
+        else:
+            folder, fmt = self._starred_folder(), "prism"
+        if star.get("page") == "builder":
+            from .. import graphbuilder as GB
+            b = self.builder
+            target = Path(folder) / f"{stem}.{fmt}"
+            if kind == "prism":
+                one = b.export_work(str(target), "prism")       # (draws what is asked)
+            else:
+                b.redraw()
+            res, spec, sentence = b.result(), b.spec(), b.sentence()
+            if res is None or spec is None or b.message() or getattr(res, "error", ""):
+                self.say("There is no graph to save for this star with these movies.", "warn")
+                return None
+            if kind != "prism":
+                def one() -> str:
+                    return GB.save_figure(target, res, spec, title=sentence)
+
+            def write(_progress=None) -> list:
+                return [str(one())]
+        else:
+            kin = [self.graph()] if self.graph() != GRAPH_TIME else []
+            try:
+                job = self._save_job(folder, stem, [fmt], kinetics=kin)
+            except (OSError, ValueError) as e:
+                self.say("This star could not be saved: " + html.escape(error_text(e)), "warn")
+                return None
+            if job is None:
+                self.say("There is no graph to save for this star with these movies.", "warn")
+                return None
+            write, sentence = job
+        kin_tag = ""                 # a kinetics graph: the ending of its own files
+        if star.get("page") != "builder" and self.graph() != GRAPH_TIME:
+            from .. import kinetics as K
+            kin_tag = str(K.FILE_TAGS.get(self.graph(), ""))
+        name = html.escape(str(star.get("name") or ""))
+
+        def work(progress) -> list:
+            files = [str(f) for f in write(progress)]
+            from .. import outlog
+            outlog.record("compare", stem, files, sentence)
+            return files
+
+        def finished(t) -> None:
+            if t.state == TK.FAILED:
+                self.say(f"<b>{name}</b> could not be saved: " + html.escape(str(t.error)),
+                         "warn")
+                return
+            if t.state != TK.DONE or not t.result:
+                return
+            files = list(t.result)
+            self.saved = list(files)
+            # a kinetics graph: its own file first (the time course is written with it)
+            main = next((f for f in files if kin_tag and re.search(
+                "_" + re.escape(kin_tag) + r"(_\d+)?$", Path(f).stem)), files[0])
+            files = [main] + [f for f in files if f != main]
+            if kind != "prism":
+                self._say_saved(files, tail=tail)
+                return
+            opened = False
+            try:
+                opened = bool(W.open_path(main))
+            except Exception:                                      # noqa: BLE001
+                opened = False
+            self._say_saved(files, "Sent to Prism" if opened else
+                            "Saved for Prism (it could not be opened from here)", tail=tail)
+        self.say(f"Writing <b>{name}</b> in the background…")
+        return self._submit(f"Star '{star.get('name')}'", folder, work, finished)

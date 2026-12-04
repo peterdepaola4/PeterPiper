@@ -570,6 +570,7 @@ def part_h():
                                                 QMessageBox.Yes)
             (OUT / "dup").mkdir()
             cw._save_clicked()
+            cw.wait_exports()              # 4.4: Save... writes in the background
             ok("H no twin can be ticked: saved without asking",
                not asked and len(paths) == 1 and (OUT / "dup" / "dupsave.csv").exists(),
                asked)

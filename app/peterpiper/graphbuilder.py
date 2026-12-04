@@ -900,7 +900,15 @@ def ramp_many(v: np.ndarray, lo: float, hi: float, log: bool = False) -> List[st
             v, lo, hi = np.log10(v), math.log10(lo) if lo > 0 else lo, \
                 math.log10(hi) if hi > 0 else hi
     span = (hi - lo) if hi > lo else 1.0
-    return [ramp((x - lo) / span) for x in v]
+    # 4.4: every value at once (a dot per cell per timepoint is over a million colours;
+    # one ramp() call each took seconds) - the same 129 shades, value for value:
+    # ramp() rounds t * 128 half-to-even exactly as np.round does
+    with np.errstate(invalid="ignore"):
+        t = (v - lo) / span
+        t = np.where(np.isfinite(t), t, 0.0)
+        q = np.round(np.clip(t, 0, 1) * 128).astype(int)
+    shades = [_ramp_q(i / 128.0) for i in range(129)]
+    return [shades[i] for i in q.ravel().tolist()]
 
 
 def bin_colours(n: int) -> List[str]:
@@ -1494,6 +1502,164 @@ def save_table(path, sentence: str, spec: GraphSpec, res: Result) -> str:
                                ("Methods", [["Methods"]] + head)])
     rows = head + [[]] + res.table() + [[]] + res.summary_table()
     return _write_csv(p.with_suffix(".csv"), rows)
+
+
+# ------------------------------------------------------------- 4.4: Prism
+PRISM_MAX_CELLS = 256        # more cells in one line than this: Prism gets the line's
+#                              mean (as plotted) instead of every cell side by side
+
+
+def _line_cells(res: Result) -> List[Tuple[GroupSeries, List[CellSeries]]]:
+    """Each line of the graph with its cells (a line's label is '<name> (n = ..)';
+    its cells carry <name>)."""
+    return [(g, [c for c in res.cells if c.group == g.label.rsplit(" (n = ", 1)[0]])
+            for g in res.groups]
+
+
+def _cell_name(c: CellSeries, many_runs: bool) -> str:
+    return (f"{c.run_name} cell {c.k + 1}" if many_runs else f"Cell {c.k + 1}").replace(",", " ")
+
+
+def _times_of(mem: Sequence[CellSeries]) -> np.ndarray:
+    """The times of a line's rows - the same expression compute() uses."""
+    return np.unique(np.round(np.concatenate([c.t for c in mem]), 9)) if mem else np.zeros(0)
+
+
+def _by_time(mem: Sequence[CellSeries], tt: np.ndarray, what: str) -> np.ndarray:
+    """(times x cells) of each cell's values (what: 'x' or 'y'), placed on the line's
+    times exactly as compute() placed them for the mean. No number is changed."""
+    M = np.full((len(tt), len(mem)), np.nan)
+    for j, c in enumerate(mem):
+        M[np.searchsorted(tt, np.round(c.t, 9)), j] = getattr(c, what)
+    return M
+
+
+def prism_content(spec: GraphSpec, res: Result) -> dict:
+    """What save_prism writes, as plain arrays (nothing computed again - every number
+    is one of res.cells / res.groups):
+        runs     [(line label, x, y (rows x replicates))] the graph's own table
+        stacked  each line its own block of rows (X is a measure, not time)
+        extra    more XY tables: (title, x, 'each', y (rows x columns), column names,
+                 y title, x title)
+        columns  column tables: (title, y title, [(line label, values, row names)])
+        look     changes to the graph look ({} = lines with symbols)
+        cells    True when the graph's table holds every cell (side by side, or one
+                 row each)"""
+    if res is None or res.error or not res.cells or not res.groups:
+        raise ValueError((res.error if res is not None and res.error else "") or
+                         "There is no graph to send to Prism yet.")
+    lines = _line_cells(res)
+    many = len({c.run for c in res.cells}) > 1
+    err = spec.error if spec.error in ("SD", "SEM", "95% CI") else ""
+    xl, yl = res.x_label or "X", res.y_label or "Y"
+    runs, extra, columns, look = [], [], [], {}
+    shape = res.shape
+    stacked = shape != "traces"
+    if shape == "traces":
+        fits = all(len(mem) <= PRISM_MAX_CELLS for _g, mem in lines)
+        for g, mem in lines:
+            names = ["Mean"] + ([err] if err else []) + ["n"]
+            cols = [g.y] + ([g.yerr] if err else []) + [np.asarray(g.n, float)]
+            extra.append((f"{g.label} - mean{', ' + err if err else ''}, n (as plotted)", g.x,
+                          "each", np.column_stack(cols), names, yl, xl))
+            runs.append((g.label, g.x, _by_time(mem, g.x, "y") if fits else
+                         np.asarray(g.y, float)[:, None]))
+        cells = fits
+    elif shape == "pairs":
+        # (dots coloured by time: compute() put the movies' time label in z_label)
+        tl = res.z_label if (res.z is None and res.z_label) else "Time from baseline"
+        for g, mem in lines:
+            tt = _times_of(mem)
+            runs.append((g.label, g.x, np.asarray(g.y, float)[:, None]))
+            names = ["X mean"] + ([f"X {err}"] if err else []) + ["Y mean"] + \
+                ([f"Y {err}"] if err else []) + ["n"]
+            cols = [g.x] + ([g.xerr] if err else []) + [g.y] + ([g.yerr] if err else []) + \
+                [np.asarray(g.n, float)]
+            extra.append((f"{g.label} - means at each time (as plotted)", tt, "each",
+                          np.column_stack(cols), names, yl, tl))
+            if len(mem) <= PRISM_MAX_CELLS:
+                nm = [_cell_name(c, many) for c in mem]
+                extra.append((f"{g.label} - Y each cell", tt, "each", _by_time(mem, tt, "y"),
+                              nm, yl, tl))
+                extra.append((f"{g.label} - X each cell", tt, "each", _by_time(mem, tt, "x"),
+                              nm, xl, tl))
+        cells = False
+    else:                                             # scatter / binned: one dot per cell
+        per = [(g, mem, [_cell_name(c, many) for c in mem]) for g, mem in lines]
+        columns.append((f"Y each cell - {yl}", yl,
+                        [(g.label, [float(c.y[0]) for c in mem], nm) for g, mem, nm in per]))
+        columns.append((f"X each cell - {xl}", xl,
+                        [(g.label, [float(c.x[0]) for c in mem], nm) for g, mem, nm in per]))
+        if res.z is not None:
+            columns.append((f"Split measure each cell - {res.z_label}", res.z_label or "Z",
+                            [(g.label, [float(c.z[0]) if len(c.z) else np.nan for c in mem], nm)
+                             for g, mem, nm in per]))
+        for g, mem, _nm in per:
+            names = ["Y mean"] + ([f"Y {err}"] if err else []) + \
+                ([f"X {err}"] if err and len(g.xerr) == len(g.x) else []) + ["n"]
+            cols = [g.y] + ([g.yerr] if err else []) + \
+                ([g.xerr] if err and len(g.xerr) == len(g.x) else []) + [np.asarray(g.n, float)]
+            extra.append((f"{g.label} - mean{', ' + err if err else ''}, n (as plotted)", g.x,
+                          "each", np.column_stack(cols), names, yl, xl))
+            if shape == "binned":                     # the line of bin means is the graph
+                runs.append((g.label, g.x, np.asarray(g.y, float)[:, None]))
+            else:                                     # every cell a dot
+                runs.append((g.label, np.array([float(c.x[0]) for c in mem]),
+                             np.array([[float(c.y[0])] for c in mem]).reshape(len(mem), 1)))
+        cells = shape == "scatter"
+        if cells:
+            look = {"mean_width": 0.0, "error": "none"}
+    return dict(runs=runs, stacked=stacked, extra=extra, columns=columns, look=look, cells=cells)
+
+
+def save_prism(path, sentence: str, spec: GraphSpec, res: Result,
+               style: Optional[dict] = None) -> str:
+    """4.4: the graph as a GraphPad Prism file (.prism, Prism 10 or newer) with the
+    graph already made - one data set per line of the graph, in the line's colour
+    (prismfile.write_compare_prism, the writer of every other .prism here):
+      * against Time: X = time, each line's cells side by side (replicates), so
+        Prism draws mean ± error itself; a line of more than PRISM_MAX_CELLS cells:
+        its mean as plotted;
+      * two traces against each other: each line's mean path (X mean, Y mean per time);
+        each cell's X and Y by time in tables of their own;
+      * one value per cell: every cell a dot (X, Y), one data set per line, plus
+        COLUMN tables - Y (and X) of every cell, one column per line - for a dot plot
+        with statistics; with bins, the line of bin means is the graph.
+    Each line's mean, error and n as plotted are in '... (as plotted)' tables; the
+    graph's sentence, rules and notes are the project notes. Every number is one of
+    `res` (written with the writer's own 7 significant digits). Never overwrites."""
+    from .prismfile import write_compare_prism
+    c = prism_content(spec, res)
+    st = dict(style or {})
+    st["error"] = spec.error if spec.error in ERRORS else "SD"
+    st.update(c["look"])
+    if c["stacked"] and st.get("x_min") is None and st.get("x_max") is None:
+        # X is a measure: the template's automatic X axis starts at 0 (made for time) -
+        # the range of the data with 5 % room (as xyplot.save does)
+        allx = np.concatenate([np.ravel(np.asarray(x, float)) for _l, x, _y in c["runs"]])
+        allx = allx[np.isfinite(allx)]
+        if allx.size:
+            lo, hi = float(allx.min()), float(allx.max())
+            pad = 0.05 * (hi - lo or abs(hi) or 1.0)
+            st.update(x_min=lo - pad, x_max=hi + pad)
+    notes = header_lines(sentence, spec, res)
+    notes.append("Prism: " + (
+        "each line's cells are side by side in the graph's table (Prism draws the mean and "
+        "the error from them)." if c["cells"] and not c["stacked"] else
+        "every cell is one row of the graph's table (X, Y); the column tables hold each "
+        "cell's value, one column per line." if c["cells"] else
+        "the graph's table holds each line's mean as plotted; its error and n are in the "
+        "'(as plotted)' tables."))
+    if spec.log_x or spec.log_y:
+        notes.append("The axes are linear in this file (set a log axis in Prism).")
+    p = Path(path)
+    title = " ".join(str(sentence or "").split()) or " "
+    return write_compare_prism(
+        str(p.with_suffix(".prism")), c["runs"], res.x_label or "X",
+        res.y.short() if res.y is not None else (res.y_label or "Y"), res.y_label or "Y",
+        title, [g.colour for g in res.groups], style=st, notes="\n".join(notes),
+        sheet_title=title[:60], extra=c["extra"], columns_extra=c["columns"],
+        stacked=c["stacked"], table_graphs=False, sen_tables=False)
 
 
 # ================================================================= recipes

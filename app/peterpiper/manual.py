@@ -1959,7 +1959,18 @@ def _env_int(name: str, default: int) -> int:
         return default
 
 
-TRACK_PROCS = _env_int("PETERPIPER_TRACK_PROCS", min(8, max(1, (os.cpu_count() or 2) // 2)))
+def _default_procs() -> int:
+    """4.3: half the processors (at most 8) AND only as many as the free memory
+    carries (sysmem.track_workers: ~150 MB each, 1.5 GB always left free) - a small
+    laptop never runs out of memory. The count never changes a result."""
+    try:
+        from . import sysmem
+        return sysmem.track_workers()
+    except Exception:                                              # noqa: BLE001
+        return min(8, max(1, (os.cpu_count() or 2) // 2))
+
+
+TRACK_PROCS = _env_int("PETERPIPER_TRACK_PROCS", _default_procs())
 PROC_MIN_CELLS = _env_int("PETERPIPER_TRACK_PROC_MIN", 48)  # fewer tracked ROIs: one by one
 PROCS_WHEN_FROZEN = False     # an app bundle (PyInstaller) must call
                               # multiprocessing.freeze_support() first, then set this

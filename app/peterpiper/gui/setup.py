@@ -1054,11 +1054,51 @@ class SetupDialog(QDialog):
         self.tabs.setCurrentIndex(0)
 
     # ---------------------------------------------------- recent analyses
-    def _fill_recent(self) -> None:
+    def _fill_recent(self, wait_s: float = 0.3) -> None:
+        """The recent analyses list. 4.3: looked up in a background thread; when that
+        takes longer than wait_s (run files on a slow or sleeping drive) the window
+        shows at once with 'Looking for your recent analyses ...' and the list fills
+        in when ready (it used to wait - coming Back from the analysis window, the
+        start window could freeze)."""
+        import threading
+        box = {"done": False, "got": []}
+
+        def work() -> None:
+            try:
+                box["got"] = recent_analyses(RECENT_N)
+            except Exception:                                      # noqa: BLE001
+                box["got"] = []
+            box["done"] = True
+        self._recent_seq = getattr(self, "_recent_seq", 0) + 1
+        seq = self._recent_seq
+        th = threading.Thread(target=work, daemon=True, name="PeterPiper recent analyses")
+        th.start()
+        th.join(max(0.0, float(wait_s)))
+        if box["done"]:
+            self._show_recent(box["got"])
+            return
+        self.tree_recent.clear()
+        row = QTreeWidgetItem(["Looking for your recent analyses ...", "", "", ""])
+        row.setFlags(Qt.NoItemFlags)
+        self.tree_recent.addTopLevelItem(row)
+        self._recent = []
+        self._recent_buttons()
+        timer = QTimer(self)
+        timer.setInterval(100)
+
+        def poll() -> None:
+            if not box["done"]:
+                return
+            timer.stop()
+            timer.deleteLater()
+            if seq == self._recent_seq:            # not asked again meanwhile
+                self._show_recent(box["got"])
+        timer.timeout.connect(poll)
+        timer.start()
+
+    def _show_recent(self, recent: List[dict]) -> None:
         from .historydlg import when_text
-        self._recent = W.run_with_progress(       # 1.2: a bar when the drives are slow
-            self, "Finding your recent analyses",
-            lambda _p: recent_analyses(RECENT_N, progress=_p))
+        self._recent = list(recent or [])
         self.tree_recent.clear()
         for i, r in enumerate(self._recent):
             kind = KIND_WORDS.get(r["kind"], r["kind"] or "Saved")

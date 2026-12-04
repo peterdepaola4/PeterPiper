@@ -69,9 +69,10 @@ def bg_why() -> Path:
     th = np.linspace(0, 2 * np.pi, 80)
     ax.plot(2 + 26 * 38 / 120 + 3.0 * np.cos(th), 3 + 26 * (1 - 40 / 120) + 3.0 * np.sin(th),
             color="#FFD400", lw=2, zorder=3)
-    ax.add_patch(Rectangle((12.6, 3.8), 5.6, 4.4, fill=False, ls="--", lw=2.2, ec="#3CFF3C",
+    # 4.3: the background square holds the dim (untransfected) cell, no bright one
+    ax.add_patch(Rectangle((4.2, 5.6), 8.6, 8.6, fill=False, ls="--", lw=2.2, ec="#3CFF3C",
                            zorder=3))
-    ax.text(15.4, 9.0, "Background", color="#3CFF3C", fontsize=9, ha="center",
+    ax.text(8.5, 15.0, "Background", color="#3CFF3C", fontsize=9, ha="center",
             fontweight="bold", zorder=4)
     ax.text(10.2, 25.8, "Cell", color="#FFD400", fontsize=9, ha="center", fontweight="bold",
             zorder=4)
@@ -88,9 +89,56 @@ def bg_why() -> Path:
     ax.text(38.5, 11.9, "5.2x", color="#F0E442", fontsize=13, fontweight="bold")
     ax.text(45, 11.9, "background", color="#E1E4E8", fontsize=9)
     ax.text(31, 6.4, "1.0x = no brighter than the background.", fontsize=9.5, color=MUTED)
-    ax.text(31, 3.4, "Pick a dark, empty place: no cells, no specks.", fontsize=9.5,
-            color=MUTED)
+    ax.text(31, 3.4, "Background: dim (untransfected) cells, no bright.",
+            fontsize=9, color=MUTED)
     return _save(fig, "view_bg_why")
+
+
+def bg_cells() -> Path:
+    """4.3: a good background square holds dim (untransfected) cells and no bright
+    (transfected) cell; an empty one misses their glow."""
+    fig, ax = _fig()
+    rng = np.random.default_rng(5)
+    n = 160
+    img = np.full((n, n), 0.10) + rng.normal(0, 0.012, (n, n))
+    yy, xx = np.mgrid[0:n, 0:n]
+    bright = ((30, 112), (58, 132), (122, 120), (100, 70), (14, 88))
+    dim = ((40, 22), (64, 40), (30, 46), (128, 26), (140, 58), (88, 20))
+    for cy, cx in bright:
+        img += 0.85 * np.exp(-((yy - cy) ** 2 + (xx - cx) ** 2) / (2 * 8.0 ** 2))
+    for cy, cx in dim:
+        img += 0.16 * np.exp(-((yy - cy) ** 2 + (xx - cx) ** 2) / (2 * 7.5 ** 2))
+    x0, y0, s = 2.0, 2.0, 28.0                          # the field on the figure
+    ax.imshow(np.clip(img, 0, 1), cmap="gray", extent=(x0, x0 + s, y0, y0 + s), vmin=0,
+              vmax=1, zorder=1)
+
+    def fx(px):
+        return x0 + s * px / n
+
+    def fy(py):
+        return y0 + s * (1 - py / n)
+    # good: holds 3 dim cells, no bright one (green, dashed)
+    ax.add_patch(Rectangle((fx(8), fy(76)), s * 58 / n, s * 58 / n, fill=False, ls="--",
+                           lw=2.4, ec="#3CFF3C", zorder=3))
+    ax.text(fx(37), fy(80) - 1.6, "✓", color="#3CFF3C", fontsize=14, ha="center",
+            va="center", fontweight="bold", zorder=4)
+    # not this: a bright cell inside (red)
+    ax.add_patch(Rectangle((fx(92), fy(150)), s * 46 / n, s * 46 / n, fill=False, lw=2.0,
+                           ec="#FF5A5A", zorder=3))
+    ax.text(fx(115), fy(98), "✗", color="#FF5A5A", fontsize=14, ha="center", va="center",
+            fontweight="bold", zorder=4)
+    ax.text(33, 27, "The background square", fontsize=12, fontweight="bold", color=INK)
+    ax.text(33, 22.6, "✓  holds a few DIM cells", fontsize=10.5, color=GREEN,
+            fontweight="bold")
+    ax.text(35.2, 19.6, "(untransfected: their own glow\nis part of the background)",
+            fontsize=8.8, color=MUTED, va="top")
+    ax.text(33, 12.4, "✗  no BRIGHT cell inside", fontsize=10.5, color="#C83737",
+            fontweight="bold")
+    ax.text(35.2, 9.4, "(transfected cells are what\nyou measure)", fontsize=8.8, color=MUTED,
+            va="top")
+    ax.text(33, 2.6, "No nuclear stain? Then an empty, dark square.", fontsize=8.8,
+            color=MUTED)
+    return _save(fig, "view_bg_cells")
 
 
 def nxbg() -> Path:
@@ -161,7 +209,7 @@ def pages() -> Path:
 
 
 def main() -> list:
-    return [bg_why(), nxbg(), baseline(), pages()]
+    return [bg_why(), bg_cells(), nxbg(), baseline(), pages()]
 
 
 if __name__ == "__main__":

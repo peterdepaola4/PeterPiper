@@ -254,6 +254,12 @@ class _SessionWriter(QObject):
         self._jobs: Dict[str, tuple] = {}            # file -> newest snapshot (in order)
         self._thread = None                          # 4.0: the running task (tasks.Task)
         self._alive = True                           # False once the window is gone
+        self.after_close = None                      # 4.3: fn(nd2, out) after a write then
+
+    def closing(self) -> None:
+        """4.3: the window is closing - not waited for: what is submitted is written
+        by the task center; afterwards (no window to tell) after_close runs."""
+        self._alive = False
 
     def submit(self, path: Path, blob: dict, nd2_path: str, out_dir: str = "") -> None:
         with self._lock:
@@ -281,6 +287,11 @@ class _SessionWriter(QObject):
             t = time.perf_counter()
             err = ""
             try:
+                if callable(blob):                   # 4.3: packed here (the window closed)
+                    got = blob()
+                    if got is None:                  # exactly what was saved last
+                        continue
+                    path, blob = got
                 write_session_blob(path, blob)
             except Exception as exc:                               # noqa: BLE001
                 err = error_text(exc)
@@ -292,7 +303,11 @@ class _SessionWriter(QObject):
             try:
                 if self._alive:
                     self.done.emit(str(path), err, ms)
+                elif not err and self.after_close is not None:
+                    self.after_close(nd2, out)       # 4.3: e.g. the second copy
             except RuntimeError:                     # the window (and this object) is gone
+                pass
+            except Exception:                                      # noqa: BLE001
                 pass
 
     def flush(self, timeout: float = 60.0) -> None:
@@ -550,6 +565,8 @@ class ClickWindow(QMainWindow):
         self._bg_label = ""                           # 'BG 2' / 'your own region' ...
         self._bg_changing = False                     # 'Change' pressed: the picker is open
         self._bg_drawing = False                      # 'Draw my own' lasso is on
+        self._bg_boxing = False                       # 4.3: 'Draw a box' (two corners) is on
+        self._bg_pending = None                       # 4.3: (Roi, kind, label) chosen while busy
         self._badge_main_graph: Optional[str] = None  # the channel the graph shows
         self._graph_widget: Optional[QWidget] = None  # part 'graphs' (set_graph_widget)
         self._comp_prev = "nucleus"
@@ -577,9 +594,13 @@ class ClickWindow(QMainWindow):
         frame_bytes = exp.n_channels * exp.height * exp.width * 2
         # V2.9: a half-size display copy for big frames (made by the readers)
         side = min(int(getattr(exp, "height", 0) or 0), int(getattr(exp, "width", 0) or 0))
-        self.store = FrameStore(src, exp.n_timepoints, frame_bytes,
-                                preview_f=2 if side >= 1600 else 1)
+        # 4.3: sized from this computer's free memory, the movie preloaded in the
+        # background (gui/framecache.PreloadStore; a bar under the time slider)
+        from .framecache import PreloadStore
+        self.store = PreloadStore(src, exp.n_timepoints, frame_bytes,
+                                  preview_f=2 if side >= 1600 else 1)
         self.store.ready.connect(self._frame_ready)
+        self.store.progress.connect(self._preload_progress)
         from .. import measure                     # 4.1: the low-vs-background flag
         measure.set_min_snr(getattr(self.settings, "ratio_min_snr", 5.0))
         measure.set_low_bg(getattr(self.settings, "low_bg_multiple", 1.5))
@@ -665,7 +686,8 @@ class ClickWindow(QMainWindow):
         self.view.lasso_done.connect(self._on_lasso)
         self.view.polyline_done.connect(self._on_boundary_line)
         # 4.0: the proposed background places on the image ('+' / a click inside one)
-        self.view.bg_plus_clicked.connect(self._accept_background)
+        self.view.bg_plus_clicked.connect(self._bg_plus)
+        self.view.rect_done.connect(self._on_bg_rect)              # 4.3: 'Draw a box'
         self.view.bg_region_clicked.connect(self._bg_region_clicked)
         self.view.set_roi_info(self._roi_info)          # hover: the ROI's exact numbers
         self._extend_k: Optional[int] = None          # Add to cell: the cell being added to
@@ -716,6 +738,26 @@ class ClickWindow(QMainWindow):
         self.cmb_fps.currentIndexChanged.connect(self._fps_changed)
         nl.addWidget(self.cmb_fps)
         ll.addWidget(nav)
+        # 4.3: how much of the movie is preloaded into memory (a thin bar under the slider)
+        from PySide6.QtWidgets import QProgressBar
+        self.bar_preload = QProgressBar()
+        self.bar_preload.setObjectName("preloadBar")
+        self.bar_preload.setRange(0, max(1, self.exp.n_timepoints))
+        self.bar_preload.setValue(0)
+        self.bar_preload.setTextVisible(True)
+        self.bar_preload.setAlignment(Qt.AlignCenter)
+        self.bar_preload.setFormat("Preloading the movie ...")
+        fnt = self.bar_preload.font()
+        fnt.setPointSizeF(max(6.5, fnt.pointSizeF() * 0.72))
+        self.bar_preload.setFont(fnt)
+        self.bar_preload.setFixedHeight(max(11, int(self.bar_preload.fontMetrics().height())))
+        # only the size here: the colours are the theme's (they follow a theme change)
+        self.bar_preload.setStyleSheet(
+            "QProgressBar#preloadBar { min-height: 0px; border-radius: 4px; padding: 0px; "
+            "margin: 0px 2px; } QProgressBar#preloadBar::chunk { border-radius: 3px; "
+            "background: palette(mid); }")
+        ll.addWidget(self.bar_preload)
+        self._preload_progress(self.store.cached(), self.store.wanted(), self.exp.n_timepoints)
 
         disp = QWidget()
         dl = QHBoxLayout(disp)
@@ -1095,7 +1137,8 @@ class ClickWindow(QMainWindow):
         self.picker = BgPicker()
         self.picker.candidate_changed.connect(self._bg_browse)
         self.picker.accepted.connect(self._accept_background)
-        self.picker.draw_own.connect(self._bg_draw_own)
+        self.picker.draw_own.connect(self._bg_draw_box)           # 4.3: a rectangle
+        self.picker.draw_lasso.connect(self._bg_draw_own)         # ... or by hand
         self.picker.show_all_changed.connect(lambda on: self.view.set_bg_show_all(on))
         lay.addWidget(self.picker)
 
@@ -2687,6 +2730,40 @@ class ClickWindow(QMainWindow):
         if getattr(self, "_bg_wait_t", None) == t and self._choosing_bg():
             self._propose_background()             # 4.0: the frame for the proposals
 
+    def _preload_progress(self, n: int, want: int, total: int) -> None:
+        """4.3: the bar under the time slider - how much of the movie is in memory
+        (frames there show at once when you scrub or Play)."""
+        bar = getattr(self, "bar_preload", None)
+        if bar is None or self._closed:
+            return
+        from .. import sysmem
+        total = max(1, int(total))
+        info = self.store.info() if hasattr(self.store, "info") else {}
+        n = int(min(n, total))
+        bar.setRange(0, total)
+        bar.setValue(n)
+        if n >= total:
+            bar.setFormat(f"Whole movie in memory ({total} / {total})")
+        elif info.get("low") and n >= want:
+            bar.setFormat(f"In memory: {n} / {total} (as many as this computer's memory "
+                          f"allows)")
+        elif info.get("paused"):
+            bar.setFormat(f"Preloaded {n} / {total} - paused while a job runs")
+        else:
+            bar.setFormat(f"Preloaded {n} / {total}")
+        used = sysmem.gb(info.get("used", 0))
+        limit = sysmem.gb(info.get("limit", 0))
+        rs = info.get("read_s")
+        bar.setToolTip(
+            f"<b>The movie in memory</b><br>{n} of {total} timepoints are read into memory "
+            f"in the background, nearest the one shown first; those show at once when you "
+            f"drag the time slider or Play. The others are read when you get to them."
+            f"<br><br>Memory used: <b>{used}</b> (limit {limit} - at most a quarter of the "
+            f"{sysmem.gb(info.get('available', 0))} that was free when the movie opened, so "
+            f"the computer never runs short).<br>{info.get('text', '')}"
+            + (f"<br>Reading one timepoint takes about {rs:.2f} s on this drive." if rs else "")
+            + "<br><br>Nothing measured comes from here: tracking reads the file itself.")
+
     def _update_time_label(self, loading: bool = False) -> None:
         b = int(min(max(1, self.q_base.value()), self.exp.n_timepoints)) - 1
         self.lbl_t.setText(f"{self.cur_t + 1} / {self.exp.n_timepoints}  "
@@ -2875,6 +2952,7 @@ class ClickWindow(QMainWindow):
             self._show_page(P_DRAW)                   # the tools' page
         if key is not None:
             self._bg_drawing = False                  # one drawing at a time
+            self._bg_boxing = False
         self.tool = key
         comp = LABELS[self.comp].upper()
         for k, b in self._tool_btn.items():
@@ -4222,6 +4300,10 @@ class ClickWindow(QMainWindow):
             self._bg_drawing = False
             if self.view.mode == "lasso":
                 self.view.cancel_draw()
+        if getattr(self, "_bg_boxing", False):
+            self._bg_boxing = False
+            if self.view.mode == "rect":
+                self.view.cancel_draw()
 
     def _occupied(self) -> Optional[np.ndarray]:
         rois = [r for cell in self.cells for r in cell.values() if r is not None]
@@ -4260,7 +4342,7 @@ class ClickWindow(QMainWindow):
             t_ = time.perf_counter()
             got = BP.propose(stack, exp, occupied=occ)
             return got, (time.perf_counter() - t_) * 1000.0
-        self.picker.lbl_hint.setText("Looking for empty, dark places ...")
+        self.picker.lbl_hint.setText("Looking for squares with dim (untransfected) cells ...")
 
         def done(res) -> None:
             if self._closed:
@@ -4270,8 +4352,15 @@ class ClickWindow(QMainWindow):
             self._bg_cands, self._bg_cands_t = list(cands), t
             self.picker.set_candidates(self._bg_cands, list(self.exp.channels),
                                        self.exp.um_per_px)
-            self.picker.lbl_hint.setText("Green squares on the image are empty, dark places. "
-                                         "Browse them, then press + to use one.")
+            from .bgpicker import HINT
+            if self._bg_cands and not any(getattr(c, "dim_seen", False) or
+                                          getattr(c, "kind", "") == "cells"
+                                          for c in self._bg_cands):
+                self.picker.lbl_hint.setText(   # 4.3: no nuclear / accessory stain to see them
+                    "No untransfected cells seen (no nuclear or other stain?): the green "
+                    "squares are empty, dark places. Browse them, then press + to use one.")
+            else:
+                self.picker.lbl_hint.setText(HINT)
             if self._choosing_bg():
                 self.view.set_bg_candidates(self._bg_cands, 0, self.picker.show_all())
         self._bg_job = JobRunner(FuncJob(work), on_done=done,
@@ -4294,12 +4383,22 @@ class ClickWindow(QMainWindow):
         self.picker.set_current(i)
         self.view.set_bg_current(i)
 
+    def _bg_plus(self, i: int) -> None:
+        """The '+' on the image: candidate i - or, while your own region is shown on
+        the picker's card (the only one on the image), that region (4.3: it used to
+        take proposal i instead)."""
+        own = getattr(self.picker, "_own", None)
+        if own is not None:
+            self._accept_background(getattr(own, "roi", own))
+        else:
+            self._accept_background(i)
+
     def _accept_background(self, which) -> None:
         """'+ Use this background' / the '+' on the image: candidate i (int) or your
-        own region (Roi). Undo takes it back."""
-        if self._busy_now():
-            self.set_status("Please wait - a job is running (see the bar under the image).")
-            return
+        own region (Roi). Undo takes it back. 4.3: chosen while a job runs, it is
+        kept and used as soon as the job has finished (it used to be dropped); after
+        tracking (also a loaded run, whatever its version) only the background is
+        measured again - the cells are not tracked again."""
         if isinstance(which, (int, np.integer)):
             i = int(which)
             if not (0 <= i < len(self._bg_cands)):
@@ -4310,6 +4409,26 @@ class ClickWindow(QMainWindow):
             roi, kind, label = which, "hand", "your own region"
             if roi is None:
                 return
+        if self._busy_now():
+            self._bg_pending = (roi, kind, label)
+            self.picker.set_chosen(f"{label} - used when the running job ends")
+            self.set_status(f"Background: {label} is used as soon as the running job has "
+                            f"finished (see the bar under the image).")
+            return
+        self._bg_pending = None
+        self._use_background(roi, kind, label)
+
+    def _apply_pending_background(self) -> None:
+        """4.3: the background chosen while a job ran, now that it has finished."""
+        got, self._bg_pending = self._bg_pending, None
+        if got is None or self._closed:
+            return
+        if self._busy_now():                       # another job started meanwhile
+            self._bg_pending = got
+            return
+        self._use_background(*got)
+
+    def _use_background(self, roi: Roi, kind: str, label: str) -> None:
         self._push_undo()
         roi.kind = "background"
         self.background, self._bg_auto, self._bg_kind = roi, False, kind
@@ -4321,9 +4440,42 @@ class ClickWindow(QMainWindow):
         self._structure_changed()
         self._sync_bg_ui()
         um2 = roi.area * self.exp.um_per_px ** 2
-        self.set_status(f"Background: {label} ({um2:,.0f} µm²). Now the cells: pick the "
-                        f"Compartment and ADD, or AUTO-DETECT. Each cell shows how many times "
-                        f"brighter than this background it is.")
+        if self.track is not None or self._prev_track is not None:
+            self.set_status(f"Background: {label} ({um2:,.0f} µm²). Only the background is "
+                            f"measured again - the cells keep their tracking; the numbers "
+                            f"update in a moment.")
+        else:
+            self.set_status(f"Background: {label} ({um2:,.0f} µm²). Now the cells: pick the "
+                            f"Compartment and ADD, or AUTO-DETECT. Each cell shows how many "
+                            f"times brighter than this background it is.")
+
+    def _bg_draw_box(self) -> None:
+        """4.3 'Draw a box': click two opposite corners - a rectangle background."""
+        if self._busy_now():
+            return
+        if self.tool is not None:
+            self._set_tool(None)
+        if self.background is not None:
+            self._bg_changing = True
+        self._bg_drawing = False
+        self._bg_boxing = True
+        self.view.start_rect()
+        self.set_status("Draw the background box: click two opposite corners on the image. Put "
+                        "a few dim (untransfected) cells in it and no bright one (Esc cancels).")
+
+    def _on_bg_rect(self, rect) -> None:
+        """The box drawn with 'Draw a box' (x, y, w, h): shown on the picker's card."""
+        if not getattr(self, "_bg_boxing", False):
+            return
+        self._bg_boxing = False
+        x, y, w_, h_ = rect
+        r = Roi.from_rect(x, y, w_, h_, (self.exp.height, self.exp.width))
+        if r is None or r.area < 16:
+            self.set_status("That box was too small - draw a bigger one.")
+            QTimer.singleShot(0, self._bg_draw_box)
+            return
+        r.source = "hand"
+        self._bg_own_drawn(r)
 
     def _bg_change_clicked(self) -> None:
         """'Change' (open the picker again) / 'Keep it' (close it)."""
@@ -4341,6 +4493,7 @@ class ClickWindow(QMainWindow):
         if self.background is not None:
             self._bg_changing = True
         self._bg_drawing = True
+        self._bg_boxing = False
         self.view.start_lasso()
         self.set_status("Draw the background region: hold the left mouse button and draw "
                         "around an empty, dark place; release to finish (Esc cancels).")
@@ -4364,8 +4517,9 @@ class ClickWindow(QMainWindow):
                 return
             self.picker.set_own(cand)
             self.view.set_bg_candidates([cand], 0, True)
-            self.set_status(f"Your region: {cand.reason}. Press + Use this background to use "
-                            f"it, or draw again.")
+            what = getattr(cand, "cells_text", "") or ""
+            self.set_status(f"Your region: {(what + '; ') if what else ''}{cand.reason}. Press "
+                            f"+ Use this background to use it, or draw again.")
         self._bg_own_job = JobRunner(FuncJob(work), on_done=done,
                                      on_fail=lambda m, d: self._accept_background(roi),
                                      parent=self, exclusive=False, name="your background")
@@ -4669,9 +4823,15 @@ class ClickWindow(QMainWindow):
             self.traces.set_undo_enabled(False)
         self.btn_stop.setEnabled(on)
         self._progress_shown(on)
+        if hasattr(self.store, "set_paused"):        # 4.3: the job reads the movie itself
+            self.store.set_paused(on)
+            self._preload_progress(self.store.cached(), self.store.wanted(),
+                                   self.exp.n_timepoints)
         if not on:
             self._update_hint()
             self._update_next()
+            if getattr(self, "_bg_pending", None) is not None:      # 4.3: chosen meanwhile
+                QTimer.singleShot(0, self._apply_pending_background)
         if on:
             self.flow.set_next(self.flow.btn_next.text().replace("&&", "&").rstrip(" ▶"), False)
             self.flow.set_hint("Working... see the progress bar under the image (Stop cancels).")
@@ -5664,7 +5824,7 @@ class ClickWindow(QMainWindow):
         self._update_next()
 
     # ========================================================= ROI files
-    def _roi_state(self, kind: str = "saved"):
+    def _roi_state(self, kind: str = "saved", cached_fp: bool = False):
         """Everything an ROI file records (DESIGN_V23 Contract 2): the V2.2 keys
         (an older PeterPiper still reads the ROIs) plus where / when / with what it
         was made. kind: "session" (autosave) | "export" | "saved" (Save ROIs now)."""
@@ -5689,7 +5849,7 @@ class ClickWindow(QMainWindow):
                      # v2.3 (Contract 2)
                      saved=datetime.now().isoformat(timespec="seconds"),
                      session_id=self.session_id, nd2_path=str(e.nd2_path),
-                     fingerprint=self._fp(),
+                     fingerprint=self._fp(cached_only=cached_fp),
                      exp=dict(um_per_px=float(e.um_per_px),
                               seconds_per_frame=float(e.seconds_per_frame),
                               n_timepoints=int(e.n_timepoints), width=int(e.width),
@@ -5980,8 +6140,9 @@ class ClickWindow(QMainWindow):
         """V3.0: a run whose background region was placed automatically (before V3.0,
         or by Batch analysis) - say so and offer to place it again by hand."""
         msg = ("The background region of this run was placed automatically - check it (green "
-               "box): it may sit on cells. If it does, place it again (Background > Add / Draw "
-               "by hand, or right-click an empty area) and TRACK & MEASURE again.")
+               "outline). A better one: a square with a few dim (untransfected) cells and no "
+               "bright one - 'Place it again' shows such squares. The cells keep their "
+               "tracking; only the background is measured again.")
         self.set_status(self.lbl_status.text() + "  " + msg)
         W.Toast(self, "Check the background", msg, ("Place it again", self._pick_background),
                 ms=15000)
@@ -6036,8 +6197,11 @@ class ClickWindow(QMainWindow):
                 self.traces.set_style(dict(gs))
 
     # ===================================================== session memory
-    def _fp(self) -> dict:
-        """The .nd2's fingerprint (history.nd2_fingerprint), worked out once."""
+    def _fp(self, cached_only: bool = False) -> dict:
+        """The .nd2's fingerprint (history.nd2_fingerprint), worked out once.
+        cached_only (4.3, closing): {} when not worked out yet (no file read here)."""
+        if cached_only and not (self._fingerprint or {}).get("quick"):
+            return {}
         if not self._fingerprint or not self._fingerprint.get("quick"):
             self._fingerprint = history.nd2_fingerprint(self.exp.nd2_path)
         return dict(self._fingerprint)
@@ -6052,9 +6216,11 @@ class ClickWindow(QMainWindow):
         if getattr(self.settings, "autosave_sessions", True):
             self._save_timer.start()                  # restarts: debounced
 
-    def _autosave(self, even_if_busy: bool = False) -> bool:
+    def _autosave(self, even_if_busy: bool = False, closing: bool = False) -> bool:
         """Save this window's session file now if anything changed (packed here,
-        written in the background). True if a save was started."""
+        written in the background). True if a save was started. 4.3 closing=True
+        (the window closes): only what to save is gathered here; the file name, the
+        packing and the writing all happen in the task center."""
         if not getattr(self.settings, "autosave_sessions", True) or not self._dirty:
             return False
         if self._busy_now() and not even_if_busy:
@@ -6062,6 +6228,8 @@ class ClickWindow(QMainWindow):
             return False
         if not any(self.cells):
             return False                              # nothing to keep
+        if closing:
+            return self._autosave_closing()
         t = time.perf_counter()
         try:
             if self._session_file is None:            # first save: a name of our own
@@ -6089,6 +6257,46 @@ class ClickWindow(QMainWindow):
         self._save_log.append(dict(pack_ms=(time.perf_counter() - t) * 1000.0,
                                    tracked=self.track is not None, n=len(self.cells)))
         self._writer.submit(self._session_file, blob, self.exp.nd2_path, self.exp.out_dir)
+        return True
+
+    def _autosave_closing(self) -> bool:
+        """4.3: the last autosave as the window closes, without waiting: the state is
+        taken now (cheap: references to the ROIs and the tracking, which nothing
+        changes any more), the rest - choosing the file name, the movie's
+        fingerprint if not known yet, packing, the 'same as last time' check and
+        writing - runs in the task center."""
+        try:
+            state, anchors, comps, bg, shape, t0 = self._roi_state("session",
+                                                                   cached_fp=True)
+            trk = self._track_to_save()
+        except Exception as exc:                                   # noqa: BLE001
+            self.lbl_saved.setText(f"Could not save your work automatically: {error_text(exc)}")
+            return False
+        self._dirty = False
+        nd2, out, sid, fixed = self.exp.nd2_path, self.exp.out_dir, self.session_id, \
+            self._session_file
+        last_key = self._last_key
+
+        def pack():
+            import json as _json
+            path = fixed
+            if path is None:                          # first save: a name of our own
+                base, i, s_id = sid, 2, sid
+                path = history.session_path(out, nd2, s_id)
+                while exists(path):
+                    s_id = f"{base}_{i}"
+                    i += 1
+                    path = history.session_path(out, nd2, s_id)
+                state["session_id"] = s_id
+            if not state.get("fingerprint"):
+                state["fingerprint"] = history.nd2_fingerprint(nd2)
+            blob = session_blob(anchors, bg, shape, t0 + 1, state=state, comps=comps, track=trk)
+            key = str(_json.loads(str(blob["state_json"])).get("content_key") or "")
+            if key and key == last_key:
+                return None                           # exactly what was saved last
+            return path, blob
+        self._writer.after_close = lambda n, o: keep_copy_task(n, o)
+        self._writer.submit(fixed or history.session_path(out, nd2, sid), pack, nd2, out)
         return True
 
     def _on_session_saved(self, path: str, err: str, ms: float) -> None:
@@ -6388,35 +6596,33 @@ class ClickWindow(QMainWindow):
             "V2.2 hold no tracking: you are asked whether to track them now.")
 
     def closeEvent(self, ev) -> None:                              # noqa: N802
+        """4.3: closing (Back to the start window, Next movie, the window's X) never
+        waits on the window's thread - it used to wait for the session file to be
+        written to the results folder (a slow / sleeping drive or a synced folder:
+        seconds), for a pending tracking update (up to a minute), for running jobs
+        and for the frame readers before closing the movie file. Now: the last
+        changes are packed and written by the task center (it carries on after the
+        window is gone; the program waits for it before it ends), a pending update is
+        saved as 'not up to date yet' with what it was made from (loading the run
+        finishes it - nothing is lost), jobs are told to stop, and the movie file is
+        closed in the background once nothing reads it any more."""
+        t_close = time.perf_counter()
+        stop_main = None
         if self._busy_now():
             ans = QMessageBox.question(self, "A job is still running", "Stop it and close?")
             if ans != QMessageBox.Yes:
                 ev.ignore()
                 return
-            # cancel, and wait until the job has really stopped: it reads the
-            # .nd2, which is closed below
-            self.set_status("Stopping the running job before closing ...")
-            QApplication.setOverrideCursor(Qt.WaitCursor)
-            try:
-                stopped = self._runner.stop_and_wait(120.0, QApplication.processEvents)
-            finally:
-                QApplication.restoreOverrideCursor()
-            if not stopped:
-                QMessageBox.warning(self, "Still stopping",
-                                    "The running job has not stopped yet. Wait a moment and "
-                                    "close the window again.")
-                ev.ignore()
-                return
+            # cancelled, not waited for: the .nd2 is closed once it has really stopped
+            self.set_status("Stopping the running job ...")
+            stop_main = self._runner
+            stop_main.cancel()
         self._play.stop()
         self._save_timer.stop()
-        if self._prev_track is not None and self.track is None:
-            QApplication.setOverrideCursor(Qt.WaitCursor)
-            try:                                   # 4.0: a pending update finishes first
-                self._settle_tracking(60.0)
-            finally:
-                QApplication.restoreOverrideCursor()
-        self._autosave(even_if_busy=True)          # the last changes (if any)...
-        self._writer.flush()                       # ...are on disk before the window goes
+        self._retrack_timer.stop()
+        # a pending automatic update (self._prev_track) is NOT waited for: the session
+        # keeps the earlier tracking, marked stale with its snapshot (_roi_state)
+        self._autosave(even_if_busy=True, closing=True)   # packed + written in the background
         if not self._closed:                       # 1.1
             self._closed = True
             try:
@@ -6429,13 +6635,14 @@ class ClickWindow(QMainWindow):
             save_settings(self.settings, self.exp)
         except Exception:                                          # noqa: BLE001
             pass
-        self._writer._alive = False
+        self._writer.closing()                     # its last write: no window to tell
         self._retrack_timer.stop()
         still = []
-        for r in (self._bg_job, getattr(self, "_bg_own_job", None), self._retrack_runner):
-            if r is not None and not r.is_finished():           # 4.0: short jobs
-                if not r.stop_and_wait(10.0, QApplication.processEvents):
-                    still.append(r)
+        for r in (stop_main, self._bg_job, getattr(self, "_bg_own_job", None),
+                  self._retrack_runner):
+            if r is not None and not r.is_finished() and r not in still:
+                r.cancel()                         # 4.3: told to stop, not waited for
+                still.append(r)
         src, local = self.src, self._local_movie
 
         def release() -> None:
@@ -6448,22 +6655,36 @@ class ClickWindow(QMainWindow):
                 src.close()
             except Exception:                                      # noqa: BLE001
                 pass
-        self.store.close()
         if still:
-            # a job that reads the movie has not stopped yet: its reader is closed when
-            # it has (never under a running thread); keep the runners alive until then
-            _LINGER.extend(still)
-            left = {"n": len(still)}
-
-            def one_done(r=None) -> None:
-                left["n"] -= 1
-                if left["n"] <= 0:
-                    release()
-                    for x in still:
-                        if x in _LINGER:
-                            _LINGER.remove(x)
+            # jobs that read the movie keep running until they notice: kept alive (not
+            # deleted with this window) until they have stopped
             for r in still:
-                r.thread.finished.connect(one_done)
-        else:
+                try:
+                    r.setParent(None)
+                except RuntimeError:
+                    pass
+                # their results / 'stopped' notes are for this window: not any more
+                r._cb = dict(done=None, fail=None, progress=None, cancel=None)
+            _LINGER.extend(still)
+
+            def forget(rs=tuple(still)) -> None:
+                for x in rs:
+                    if x in _LINGER and x.job.stopped.is_set():
+                        _LINGER.remove(x)
+            for r in still:
+                r.thread.finished.connect(forget)
+        stopped = [r.job.stopped for r in still]
+
+        def close_movie() -> None:                 # (a background thread)
+            for e in stopped:
+                e.wait(600)                        # the jobs reading the movie have stopped
             release()
+        if hasattr(self.store, "release"):         # 4.3: the readers are not waited for
+            self.store.close(wait_s=0)
+            self.store.release(close_movie)
+        else:
+            self.store.close()
+            threading.Thread(target=close_movie, daemon=True,
+                             name="PeterPiper movie close").start()
+        self._close_ms = (time.perf_counter() - t_close) * 1000.0
         super().closeEvent(ev)

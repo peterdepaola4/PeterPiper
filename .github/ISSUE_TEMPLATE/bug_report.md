@@ -5,7 +5,7 @@ title: ""
 labels: bug
 ---
 
-**PeterPiper version** (in the window title, e.g. PeterPiperV4.2):
+**PeterPiper version** (in the window title, e.g. PeterPiperV4.3):
 
 **Computer check** (Help > Computer check... - long paths on/off, Python version):
 

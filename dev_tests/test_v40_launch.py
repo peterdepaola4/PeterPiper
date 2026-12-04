@@ -1,6 +1,6 @@
 """
 Developer test (not shipped): PeterPiper 4.0 part "launch" - ONE download for
-Windows AND macOS (platforms.py, PeterPiperV4.2.bat, PeterPiperV4.2.command,
+Windows AND macOS (platforms.py, PeterPiperV4.3.bat, PeterPiperV4.3.command,
 the uv fallback, build_zip.py, absorb.py on a Mac, updater.py with the one zip).
 
     python dev_tests/test_v40_launch.py
@@ -45,18 +45,19 @@ F) build_zip.py: one zip with both launchers, the .command 0755 and LF inside,
    lab_paths.json; a missing .command stops the build.
 G) the audit: no sys.platform / os.name / os.startfile / winreg / windll left in
    the launch part's own files outside platforms.py (and syscheck's elevation).
-H) 4.2 takes over 4.1 AND 4.0 (as 4.1 took over 4.0): APP_NAME PeterPiperV4.2 /
-   4.2.x; both launchers reuse an identical ~/.PeterPiperV4.2 install first,
-   then ~/.PeterPiperV4.0; absorb on a fake Mac with 4.0 and 4.1 finds both
-   (program folders via shortcuts_for.txt, their .PeterPiperV4.x), re-points
-   the launcher-made ~/Applications/PeterPiper.app from 4.1's .command (and,
-   on another fake Mac, from 4.0's) to 4.2's (a foreign target is left), moves
-   their program files and private Pythons to the fake Trash and keeps the
-   user's files; developer copies (.git) of 4.1 and 4.0 next to the program
-   are left alone with the private Pythons they use (a wrapper app starting
-   one is not re-pointed); a reused 4.1 venv is kept ("PeterPiper 4.2 uses
-   it"); the updaters of 4.0.x and 4.1.x see PeterPiperV4.2.zip as a new
-   program folder; a 4.2 release's dmg names are picked per chip.
+H) 4.3 takes over 4.2, 4.1 AND 4.0 (as 4.2 took over 4.1 and 4.0): APP_NAME
+   PeterPiperV4.3 / 4.3.x; both launchers reuse an identical ~/.PeterPiperV4.2
+   install first, then 4.1's, then 4.0's; absorb on a fake Mac with 4.0, 4.1 and
+   4.2 finds all three (program folders via shortcuts_for.txt, their
+   .PeterPiperV4.x), re-points the launcher-made ~/Applications/PeterPiper.app
+   from 4.2's .command (and, on other fake Macs, from 4.1's / 4.0's) to 4.3's (a
+   foreign target is left), moves their program files and private Pythons to
+   the fake Trash and keeps the user's files; developer copies (.git) of 4.0,
+   4.1 and 4.2 next to the program are left alone with the private Pythons
+   they use (a wrapper app starting one is not re-pointed); a reused 4.2 venv
+   is kept ("PeterPiper 4.3 uses it"); the updaters of 4.0.x, 4.1.x and 4.2.x
+   see PeterPiperV4.3.zip as a new program folder; a 4.3 release's dmg names
+   are picked per chip.
 """
 from __future__ import annotations
 
@@ -86,8 +87,8 @@ from peterpiper import platforms as P                                 # noqa: E4
 from peterpiper import updater as U                                   # noqa: E402
 
 WIN = sys.platform == "win32"
-BAT = REPO / "PeterPiperV4.2.bat"
-CMD = REPO / "PeterPiperV4.2.command"
+BAT = REPO / "PeterPiperV4.3.bat"
+CMD = REPO / "PeterPiperV4.3.command"
 N = [0]
 FAILS = []
 
@@ -126,7 +127,7 @@ def part_a():
     try:
         ok("A TEST_HOOKS['system'] fakes the system for the functions",
            P.system() == "darwin" and P.trash_name() == "Trash" and U.launcher_name()
-           == "PeterPiperV4.2.command")
+           == "PeterPiperV4.3.command")
     finally:
         P.TEST_HOOKS.clear()
     ok("A exactly one of IS_WIN / IS_MAC / IS_LINUX on this computer",
@@ -140,9 +141,9 @@ def part_a():
     ok("A logs: ~/Library/Logs/PeterPiper on a Mac, PeterPiper data/logs elsewhere",
        P.logs_dir("darwin", home) == home / "Library" / "Logs" / "PeterPiper"
        and P.logs_dir("win32", home) == home / "PeterPiper data" / "logs")
-    ok("A install folder: ~/.PeterPiperV4.2, or PETERPIPER_HOME",
-       P.install_home("PeterPiperV4.2", {}, home) == home / ".PeterPiperV4.2"
-       and P.install_home("PeterPiperV4.2", {"PETERPIPER_HOME": "X"}, home) == Path("X"))
+    ok("A install folder: ~/.PeterPiperV4.3, or PETERPIPER_HOME",
+       P.install_home("PeterPiperV4.3", {}, home) == home / ".PeterPiperV4.3"
+       and P.install_home("PeterPiperV4.3", {"PETERPIPER_HOME": "X"}, home) == Path("X"))
     ok("A private Python: Scripts\\pythonw.exe on Windows, bin/python on a Mac",
        P.venv_python(Path("v"), True, "win32") == Path("v/Scripts/pythonw.exe")
        and P.venv_python(Path("v"), True, "darwin") == Path("v/bin/python"))
@@ -211,7 +212,7 @@ def part_a():
 
     # ---- the Mac wrapper app
     apps = OUT / "Applications & (test)"
-    launcher = OUT / "Lab's PeterPiper" / "PeterPiperV4.2.command"
+    launcher = OUT / "Lab's PeterPiper" / "PeterPiperV4.3.command"
     icns = REPO / "app" / "peterpiper" / "assets" / "PeterPiper.icns"
     app = P.write_mac_app(apps, launcher, icns, "4.0.0")
     info = plistlib.loads((app / "Contents" / "Info.plist").read_bytes()) if app else {}
@@ -246,12 +247,12 @@ def part_a():
         ok("A ... start script passes bash -n", r.returncode == 0, r.stderr[:200])
     # ---- shortcuts
     calls = []
-    made = P.make_shortcuts(OUT / "prog" / "PeterPiperV4.2.bat", None, "4.0.0", sysn="win32",
+    made = P.make_shortcuts(OUT / "prog" / "PeterPiperV4.3.bat", None, "4.0.0", sysn="win32",
                             writer=lambda lnk, tgt, ico, desc: calls.append((lnk, tgt, desc)) or True)
     ok("A make_shortcuts (Windows, fake writer): PeterPiper.lnk next to the .bat (+ Desktop / "
        "Start menu where Windows has them), all starting the .bat",
        calls and calls[0][0] == OUT / "prog" / "PeterPiper.lnk"
-       and all(c[1] == OUT / "prog" / "PeterPiperV4.2.bat" and c[0].name == "PeterPiper.lnk"
+       and all(c[1] == OUT / "prog" / "PeterPiperV4.3.bat" and c[0].name == "PeterPiper.lnk"
                for c in calls) and len(made) == len(calls) and "4.0.0" in calls[0][2],
        str([str(c[0]) for c in calls]))
     mhome = OUT / "mac user"
@@ -321,55 +322,55 @@ def part_b():
 
 # ===================================================================== C
 def part_c():
-    rel = {"assets": [{"name": "PeterPiperV4.2.zip"},
-                      {"name": "PeterPiper-4.2.0-macOS-AppleChip.dmg"},
-                      {"name": "PeterPiper-4.2.0-macOS-Intel.dmg"}]}
+    rel = {"assets": [{"name": "PeterPiperV4.3.zip"},
+                      {"name": "PeterPiper-4.3.0-macOS-AppleChip.dmg"},
+                      {"name": "PeterPiper-4.3.0-macOS-Intel.dmg"}]}
     ok("C a zip install (Windows OR Mac) takes the one zip",
-       U.pick_asset(rel, "zip")["name"] == "PeterPiperV4.2.zip")
+       U.pick_asset(rel, "zip")["name"] == "PeterPiperV4.3.zip")
     ok("C the Mac app takes its .dmg: Apple chip / Intel",
        U.pick_asset(rel, "mac_app", "arm64")["name"].endswith("AppleChip.dmg")
        and U.pick_asset(rel, "mac_app", "x86_64")["name"].endswith("Intel.dmg"))
     ok("C ... a release without a .dmg -> the zip (dmg is optional)",
-       U.pick_asset({"assets": [{"name": "PeterPiperV4.2.zip"}]}, "mac_app")["name"]
-       == "PeterPiperV4.2.zip")
+       U.pick_asset({"assets": [{"name": "PeterPiperV4.3.zip"}]}, "mac_app")["name"]
+       == "PeterPiperV4.3.zip")
     f = OUT / "zip only command"
     mk(f / "app" / "peterpiper" / "__init__.py")
-    mk(f / "PeterPiperV4.2.command", "#!/bin/bash\n")
+    mk(f / "PeterPiperV4.3.command", "#!/bin/bash\n")
     ok("C a folder with only the .command (and app/) is a zip install",
        U.kind_of_install(f) == "zip")
     ok("C the launcher's name per system",
-       U.launcher_name("win32") == "PeterPiperV4.2.bat"
-       and U.launcher_name("darwin") == "PeterPiperV4.2.command")
+       U.launcher_name("win32") == "PeterPiperV4.3.bat"
+       and U.launcher_name("darwin") == "PeterPiperV4.3.command")
     # permissions kept through an update (posix; Windows has none to keep)
     z = OUT / "upd.zip"
     with zipfile.ZipFile(z, "w") as zz:
-        for name, mode in (("PeterPiperV4.2/PeterPiperV4.2.command", 0o100755),
-                           ("PeterPiperV4.2/app/requirements.txt", 0o100644),
-                           ("PeterPiperV4.2/app/peterpiper/__init__.py", 0o100644)):
+        for name, mode in (("PeterPiperV4.3/PeterPiperV4.3.command", 0o100755),
+                           ("PeterPiperV4.3/app/requirements.txt", 0o100644),
+                           ("PeterPiperV4.3/app/peterpiper/__init__.py", 0o100644)):
             zi = zipfile.ZipInfo(name)
             zi.create_system = 3
             zi.external_attr = mode << 16
             zz.writestr(zi, "#!/bin/bash\necho new\n" if name.endswith(".command") else "x\n")
     ok("C zip_mode reads the stored permissions",
-       U.zip_mode(zipfile.ZipFile(z).getinfo("PeterPiperV4.2/PeterPiperV4.2.command")) == 0o755)
-    inst = OUT / "inst" / "PeterPiperV4.2"
+       U.zip_mode(zipfile.ZipFile(z).getinfo("PeterPiperV4.3/PeterPiperV4.3.command")) == 0o755)
+    inst = OUT / "inst" / "PeterPiperV4.3"
     mk(inst / "app" / "requirements.txt", b"x\n")                # same packages: in place
     mk(inst / "app" / "peterpiper" / "__init__.py", b"y\n")
-    mk(inst / "PeterPiperV4.2.command", b"#!/bin/bash\necho old\n")
+    mk(inst / "PeterPiperV4.3.command", b"#!/bin/bash\necho old\n")
     if not WIN:
-        os.chmod(inst / "PeterPiperV4.2.command", 0o644)       # the zip's 0755 must win
+        os.chmod(inst / "PeterPiperV4.3.command", 0o644)       # the zip's 0755 must win
     p = U.plan(z, inst)
     r = U.apply_in_place(z, inst, p)
-    good = p["mode"] == "in_place" and "PeterPiperV4.2.command" in r["replaced"]
+    good = p["mode"] == "in_place" and "PeterPiperV4.3.command" in r["replaced"]
     if not WIN:
-        good = good and stat.S_IMODE((inst / "PeterPiperV4.2.command").stat().st_mode) == 0o755
+        good = good and stat.S_IMODE((inst / "PeterPiperV4.3.command").stat().st_mode) == 0o755
     ok("C an in-place update replaces the .command" + ("" if WIN else " and keeps it executable"),
        good, str(r))
     mkdirs(OUT / "inst2" / "old")
     dest = U.unpack_new_folder(z, OUT / "inst2" / "old")
-    good = (dest / "PeterPiperV4.2.command").is_file()
+    good = (dest / "PeterPiperV4.3.command").is_file()
     if not WIN:
-        good = good and os.access(dest / "PeterPiperV4.2.command", os.X_OK)
+        good = good and os.access(dest / "PeterPiperV4.3.command", os.X_OK)
     ok("C a new-folder update unpacks the .command" + ("" if WIN else " executable"), good)
 
 
@@ -429,9 +430,10 @@ def part_d():
        set(own) <= {"UV_PYTHON_INSTALL_DIR", "UV_PYTHON_BIN_DIR", "UV_CACHE_DIR", "UV_NO_CONFIG",
                     "UV_PYTHON_PREFERENCE"}, str(own))
     loop = next(ln for ln in bat.splitlines() if ln.startswith("for %%P in ("))
-    ok("D reuse list starts with 4.1, 4.0 (4.2 takes them in), 1.2, 1.1, 1.0 (newest first)",
-       loop.startswith("for %%P in (.PeterPiperV4.1 .PeterPiperV4.0 .PeterPiperV1.2 "
-                       ".PeterPiperV1.1 .PeterPiperV1.0 "))
+    ok("D reuse list starts with 4.2, 4.1, 4.0 (4.3 takes them in), 1.2, 1.1, 1.0 (newest "
+       "first)", loop.startswith("for %%P in (.PeterPiperV4.2 .PeterPiperV4.1 "
+                                 ".PeterPiperV4.0 .PeterPiperV1.2 .PeterPiperV1.1 "
+                                 ".PeterPiperV1.0 "))
     ok("D --selftest: runs the self-test in the window, never asks",
        'if /i "%~1"=="--selftest" set "SELFTEST=1"' in bat and ":selftest" in bat
        and "if defined SELFTEST set \"NOASK=1\"" in bat)
@@ -529,7 +531,7 @@ def part_e():
                        r"\$\{[A-Za-z_]+\^\^", r"\|&", r"&>>", r"\bcoproc\b", r"\bglobstar\b")
            if re.search(p, code)]
     ok("E ... no bash-4-only features (macOS ships bash 3.2)", not bad, str(bad))
-    ok("E ... Mac parts: curl https-only, shasum -a 256, ~/.PeterPiperV4.2/venv, quarantine "
+    ok("E ... Mac parts: curl https-only, shasum -a 256, ~/.PeterPiperV4.3/venv, quarantine "
        "removed after a start, ~/Applications app via platforms.py, Apple's python3 never used",
        "--proto '=https'" in code and "shasum -a 256" in code and 'HOME_DIR="$HOME/.$PP_NAME"'
        in code and "xattr -dr com.apple.quarantine" in code and "platforms.py\" shortcuts" in code
@@ -575,7 +577,7 @@ def part_e():
         rc, out = run_bash(bash, f'bash "{posix(CMD)}"', {"PETERPIPER_HOME": posix(OUT / "h0")},
                            "cmd_notmac.log")
         ok("E not a Mac -> 'is for macOS ... double-click the .bat', exit 1",
-           rc == 1 and "is for macOS" in out and "PeterPiperV4.2.bat" in out, f"rc={rc}")
+           rc == 1 and "is for macOS" in out and "PeterPiperV4.3.bat" in out, f"rc={rc}")
     lone = OUT / "cmd lone"
     mkdirs(lone)
     shutil.copy2(CMD, lone / CMD.name)
@@ -614,21 +616,21 @@ def part_f():
     bz = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(bz)
     tracked = bz.git_tracked() or set()
-    if "PeterPiperV4.2.command" not in tracked or "app/peterpiper/platforms.py" not in tracked:
+    if "PeterPiperV4.3.command" not in tracked or "app/peterpiper/platforms.py" not in tracked:
         print("SKIP F (the launch files are not committed / added to git yet)")
         return
     z = bz.build(OUT / "zip", force=True)
     with zipfile.ZipFile(z) as zz:
         names = zz.namelist()
-        ci = zz.getinfo("PeterPiperV4.2/PeterPiperV4.2.command")
-        cmd, bat = zz.read(ci), zz.read("PeterPiperV4.2/PeterPiperV4.2.bat")
-    ok("F one zip, both launchers inside", "PeterPiperV4.2/PeterPiperV4.2.bat" in names
-       and "PeterPiperV4.2/PeterPiperV4.2.command" in names, z.name)
+        ci = zz.getinfo("PeterPiperV4.3/PeterPiperV4.3.command")
+        cmd, bat = zz.read(ci), zz.read("PeterPiperV4.3/PeterPiperV4.3.bat")
+    ok("F one zip, both launchers inside", "PeterPiperV4.3/PeterPiperV4.3.bat" in names
+       and "PeterPiperV4.3/PeterPiperV4.3.command" in names, z.name)
     ok("F the .command: 0755 (unix) in the zip entry, LF only; the .bat CRLF",
        ci.create_system == 3 and (ci.external_attr >> 16) & 0o777 == 0o755 and b"\r" not in cmd
        and bat.count(b"\r\n") == bat.count(b"\n"), oct(ci.external_attr >> 16))
     ok("F app/, platforms.py, the install helper and READ ME are in it",
-       all(f"PeterPiperV4.2/{n}" in names for n in
+       all(f"PeterPiperV4.3/{n}" in names for n in
            ("app/PeterPiper.py", "app/peterpiper/platforms.py", "app/install_progress.py",
             "READ ME.txt", "app/requirements.txt")))
     bad = [n for n in names if any(part in ("_out", "_home", "_work", "release", "dev_tests",
@@ -685,150 +687,155 @@ def _old_install(profile: Path, folder: Path, ver: str) -> Path:
 
 def part_h():
     import peterpiper
-    ok("H this is PeterPiper 4.2: APP_NAME PeterPiperV4.2, version 4.2.x, its launchers",
-       peterpiper.APP_NAME == "PeterPiperV4.2" and peterpiper.__version__.startswith("4.2.")
-       and BAT.name == "PeterPiperV4.2.bat" and CMD.name == "PeterPiperV4.2.command"
-       and not (REPO / "PeterPiperV4.1.bat").exists()
-       and not (REPO / "PeterPiperV4.1.command").exists()
-       and not (REPO / "PeterPiperV4.0.bat").exists())
+    ok("H this is PeterPiper 4.3: APP_NAME PeterPiperV4.3, version 4.3.x, its launchers",
+       peterpiper.APP_NAME == "PeterPiperV4.3" and peterpiper.__version__.startswith("4.3.")
+       and BAT.name == "PeterPiperV4.3.bat" and CMD.name == "PeterPiperV4.3.command"
+       and not any((REPO / f"PeterPiperV{v}.{e}").exists()
+                   for v in ("4.0", "4.1", "4.2") for e in ("bat", "command")))
     cmd = CMD.read_text(encoding="ascii")
-    ok("H the .command reuses an identical install newest first: 4.1, 4.0, 1.2, 1.1, 1.0",
-       "for p in .PeterPiperV4.1 .PeterPiperV4.0 .PeterPiperV1.2 .PeterPiperV1.1 "
-       ".PeterPiperV1.0; do" in cmd
-       and 'PP_NAME="PeterPiperV4.2"' in cmd and 'PP_TITLE="PeterPiper 4.2"' in cmd)
+    ok("H the .command reuses an identical install newest first: 4.2, 4.1, 4.0, 1.2, 1.1, 1.0",
+       "for p in .PeterPiperV4.2 .PeterPiperV4.1 .PeterPiperV4.0 .PeterPiperV1.2 "
+       ".PeterPiperV1.1 .PeterPiperV1.0; do" in cmd
+       and 'PP_NAME="PeterPiperV4.3"' in cmd and 'PP_TITLE="PeterPiper 4.3"' in cmd)
 
-    # absorb: a fake Mac where 4.0 and then 4.1 were installed; the wrapper app starts 4.1
-    base = OUT / "take in 4.1 and 4.0"
+    # absorb: a fake Mac where 4.0, 4.1 and then 4.2 were installed; the wrapper app
+    # starts 4.2
+    base = OUT / "take in 4.2 4.1 4.0"
     profile, data = base / "Users" / "you", base / "data"
     apps1, apps2 = base / "Applications", profile / "Applications"
     mkdirs(profile, data, apps1)
-    old40 = program4x(base / "Lab's PeterPiper" / "PeterPiperV4.0", "4.0")
-    old41 = program4x(base / "Lab's PeterPiper" / "PeterPiperV4.1", "4.1")
-    mk(old41 / "my notes.txt", "keep me\n")
-    new = base / "PeterPiperV4.2"
-    mk(new / "PeterPiperV4.2.command", "#!/bin/bash\n")
+    olds = {v: program4x(base / "Lab's PeterPiper" / f"PeterPiperV{v}", v)
+            for v in ("4.0", "4.1", "4.2")}
+    mk(olds["4.2"] / "my notes.txt", "keep me\n")
+    new = base / "PeterPiperV4.3"
+    mk(new / "PeterPiperV4.3.command", "#!/bin/bash\n")
     mk(new / "app" / "peterpiper" / "assets" / "PeterPiper.icns", b"icns")
-    h40 = _old_install(profile, old40, "4.0")
-    h41 = _old_install(profile, old41, "4.1")
-    P.write_mac_app(apps2, old41 / "PeterPiperV4.1.command", None, "4.1.0")
+    homes = {v: _old_install(profile, olds[v], v) for v in olds}
+    P.write_mac_app(apps2, olds["4.2"] / "PeterPiperV4.2.command", None, "4.2.0")
     pl = A.Places(profile=profile, program=new, data=data, app_dirs=[apps1, apps2],
-                  running=(4, 2), running_bat=new / "PeterPiperV4.2.command")
+                  running=(4, 3), running_bat=new / "PeterPiperV4.3.command")
     found = A.find(pl)
     byv = {f.version: f for f in found}
-    f40, f41 = byv.get((4, 0)), byv.get((4, 1))
-    ok("H Mac: 4.2 finds 4.0 AND 4.1 - their program folders (from shortcuts_for.txt) and "
-       "~/.PeterPiperV4.x; the launcher-made app is not an old version",
-       len(found) == 2 and f40 is not None and f41 is not None
-       and f40.programs == [old40] and f40.home == h40
-       and f41.programs == [old41] and f41.home == h41
-       and not f40.apps and not f41.apps and f41.running_label == "PeterPiper 4.2", str(found))
+    fs = {v: byv.get(tuple(int(x) for x in v.split("."))) for v in olds}
+    ok("H Mac: 4.3 finds 4.0, 4.1 AND 4.2 - their program folders (from shortcuts_for.txt) "
+       "and ~/.PeterPiperV4.x; the launcher-made app is not an old version",
+       len(found) == 3 and all(fs[v] is not None and fs[v].programs == [olds[v]]
+                               and fs[v].home == homes[v] and not fs[v].apps for v in olds)
+       and fs["4.2"].running_label == "PeterPiper 4.3", str(found))
     app = apps2 / "PeterPiper.app"
     moved = []
-    out40 = A.absorb(f40, pl, recycler=lambda i: moved.append(i) or "",
-                     checker=lambda i: "") if f40 else None
-    ok("H ... absorbing 4.0 leaves the app that starts 4.1 (still there) as it is",
-       out40 is not None and not out40.problem and not out40.shortcuts
-       and P.mac_app_launcher(app) == str(old41 / "PeterPiperV4.1.command"),
-       str(out40.shortcuts if out40 else None))
-    out41 = A.absorb(f41, pl, recycler=lambda i: moved.append(i) or "",
-                     checker=lambda i: "") if f41 else None
-    ok("H ... absorbing 4.1 re-points ~/Applications/PeterPiper.app to 4.2's .command "
-       "(version 4.2.x, still the launcher's own app)",
-       out41 is not None and not out41.problem
-       and P.mac_app_launcher(app) == str(new / "PeterPiperV4.2.command")
+    outs = {}
+    for v in ("4.0", "4.1"):
+        outs[v] = A.absorb(fs[v], pl, recycler=lambda i: moved.append(i) or "",
+                           checker=lambda i: "") if fs[v] else None
+    ok("H ... absorbing 4.0 and 4.1 leaves the app that starts 4.2 (still there) as it is",
+       all(o is not None and not o.problem and not o.shortcuts for o in outs.values())
+       and P.mac_app_launcher(app) == str(olds["4.2"] / "PeterPiperV4.2.command"),
+       str({v: (o.shortcuts if o else None) for v, o in outs.items()}))
+    out42 = A.absorb(fs["4.2"], pl, recycler=lambda i: moved.append(i) or "",
+                     checker=lambda i: "") if fs["4.2"] else None
+    ok("H ... absorbing 4.2 re-points ~/Applications/PeterPiper.app to 4.3's .command "
+       "(version 4.3.x, still the launcher's own app)",
+       out42 is not None and not out42.problem
+       and P.mac_app_launcher(app) == str(new / "PeterPiperV4.3.command")
        and P.mac_app_version(app) == peterpiper.__version__ and P.is_our_mac_app(app)
-       and any("now starts PeterPiperV4.2.command" in s for s in out41.shortcuts)
+       and any("now starts PeterPiperV4.3.command" in s for s in out42.shortcuts)
        and (app / "Contents" / "Resources" / "PeterPiper.icns").is_file(),
-       str(out41.shortcuts if out41 else None))
+       str(out42.shortcuts if out42 else None))
     names = [str(i.relative_to(base)).replace("\\", "/") for i in moved]
-    want = {f"Lab's PeterPiper/PeterPiperV{v}/{n}" for v in ("4.0", "4.1")
+    want = {f"Lab's PeterPiper/PeterPiperV{v}/{n}" for v in olds
             for n in (f"PeterPiperV{v}.bat", f"PeterPiperV{v}.command", "app", "READ ME.txt")}
-    want |= {"Users/you/.PeterPiperV4.0/venv", "Users/you/.PeterPiperV4.1/venv"}
-    ok("H ... 4.0's and 4.1's program files and private Pythons go to the (fake) Trash; "
-       "the user's file stays", want <= set(names) and (old41 / "my notes.txt").is_file()
+    want |= {f"Users/you/.PeterPiperV{v}/venv" for v in olds}
+    ok("H ... 4.0's, 4.1's and 4.2's program files and private Pythons go to the (fake) "
+       "Trash; the user's file stays",
+       want <= set(names) and (olds["4.2"] / "my notes.txt").is_file()
        and not any(i.name == "PeterPiper.app" for i in moved), str(sorted(names)))
 
-    # a Mac where the wrapper app still starts 4.0: re-pointed when 4.0 is taken in
-    base1 = OUT / "take in 4.0 (app)"
-    prof1, apps4 = base1 / "you", base1 / "you" / "Applications"
-    o40 = program4x(base1 / "PeterPiperV4.0", "4.0")
-    _old_install(prof1, o40, "4.0")
-    P.write_mac_app(apps4, o40 / "PeterPiperV4.0.command", None, "4.0.1")
-    new1 = base1 / "PeterPiperV4.2"
-    mk(new1 / "PeterPiperV4.2.command", "#!/bin/bash\n")
-    pl1 = A.Places(profile=prof1, program=new1, data=base1 / "data", app_dirs=[apps4],
-                   running=(4, 2), running_bat=new1 / "PeterPiperV4.2.command")
-    fa = A.find(pl1)
-    outa = A.absorb(fa[0], pl1, recycler=lambda i: "", checker=lambda i: "") if fa else None
-    ok("H Mac: an app that still starts 4.0's .command is re-pointed to 4.2's too",
-       len(fa) == 1 and fa[0].version == (4, 0) and outa is not None and not outa.problem
-       and P.mac_app_launcher(apps4 / "PeterPiper.app") == str(new1 / "PeterPiperV4.2.command"),
-       str(fa))
+    # Macs where the wrapper app still starts 4.0's / 4.1's .command: re-pointed when that
+    # version is taken in
+    for v in ("4.0", "4.1"):
+        base1 = OUT / f"take in {v} (app)"
+        prof1, apps4 = base1 / "you", base1 / "you" / "Applications"
+        o = program4x(base1 / f"PeterPiperV{v}", v)
+        _old_install(prof1, o, v)
+        P.write_mac_app(apps4, o / f"PeterPiperV{v}.command", None, f"{v}.1")
+        new1 = base1 / "PeterPiperV4.3"
+        mk(new1 / "PeterPiperV4.3.command", "#!/bin/bash\n")
+        pl1 = A.Places(profile=prof1, program=new1, data=base1 / "data", app_dirs=[apps4],
+                       running=(4, 3), running_bat=new1 / "PeterPiperV4.3.command")
+        fa = A.find(pl1)
+        outa = A.absorb(fa[0], pl1, recycler=lambda i: "", checker=lambda i: "") if fa else None
+        ok(f"H Mac: an app that still starts {v}'s .command is re-pointed to 4.3's too",
+           len(fa) == 1 and fa[0].version == tuple(int(x) for x in v.split("."))
+           and outa is not None and not outa.problem
+           and P.mac_app_launcher(apps4 / "PeterPiper.app")
+           == str(new1 / "PeterPiperV4.3.command"), str(fa))
 
-    # 4.2 started with 4.1's reused private Python; the wrapper starts something else
-    base2 = OUT / "take in 4.1 b"
+    # 4.3 started with 4.2's reused private Python; the wrapper starts something else
+    base2 = OUT / "take in 4.2 b"
     prof2, apps3 = base2 / "you", base2 / "you" / "Applications"
-    old2 = program4x(base2 / "PeterPiperV4.1", "4.1")
-    _old_install(prof2, old2, "4.1")
+    old2 = program4x(base2 / "PeterPiperV4.2", "4.2")
+    _old_install(prof2, old2, "4.2")
     other = base2 / "Code" / "PeterPiperV1.2.command"
     P.write_mac_app(apps3, other, None, "1.2.2")
-    new2 = base2 / "PeterPiperV4.2"
-    mk(new2 / "PeterPiperV4.2.command", "#!/bin/bash\n")
-    venv41 = prof2 / ".PeterPiperV4.1" / "venv"
+    new2 = base2 / "PeterPiperV4.3"
+    mk(new2 / "PeterPiperV4.3.command", "#!/bin/bash\n")
+    venv42 = prof2 / ".PeterPiperV4.2" / "venv"
     pl2 = A.Places(profile=prof2, program=new2, data=base2 / "data", app_dirs=[apps3],
-                   in_use=[venv41], running=(4, 2), running_bat=new2 / "PeterPiperV4.2.command")
+                   in_use=[venv42], running=(4, 3), running_bat=new2 / "PeterPiperV4.3.command")
     fb = A.find(pl2)
-    ok("H 4.2 started with 4.1's reused private Python: that venv is kept "
-       "('kept: PeterPiper 4.2 uses it')",
-       len(fb) == 1 and fb[0].version == (4, 1)
-       and fb[0].keep_home == "kept: PeterPiper 4.2 uses it", str(fb))
+    ok("H 4.3 started with 4.2's reused private Python: that venv is kept "
+       "('kept: PeterPiper 4.3 uses it')",
+       len(fb) == 1 and fb[0].version == (4, 2)
+       and fb[0].keep_home == "kept: PeterPiper 4.3 uses it", str(fb))
     moved2 = []
     out2 = A.absorb(fb[0], pl2, recycler=lambda i: moved2.append(i) or "",
                     checker=lambda i: "") if fb else None
     ok("H ... the venv is not moved; a wrapper app that starts another version stays as it is",
-       out2 is not None and not out2.problem and venv41.is_dir()
-       and not any(_same_path(i, venv41) for i in moved2) and not out2.shortcuts
+       out2 is not None and not out2.problem and venv42.is_dir()
+       and not any(_same_path(i, venv42) for i in moved2) and not out2.shortcuts
        and P.mac_app_launcher(apps3 / "PeterPiper.app") == str(other), str(moved2))
 
-    # developer copies (git checkouts) of 4.0 and 4.1 next to the running 4.2: left alone
+    # developer copies (git checkouts) of 4.0, 4.1 and 4.2 next to the running 4.3: left alone
     base3 = OUT / "dev copies"
     prof3, code, apps5 = base3 / "you", base3 / "CODE", base3 / "you" / "Applications"
     devs = {}
-    for v in ("4.0", "4.1"):
+    for v in ("4.0", "4.1", "4.2"):
         d = program4x(code / f"PeterPiperV{v}", v)
         (d / ".git").mkdir(parents=True, exist_ok=True)
         _old_install(prof3, d, v)
         devs[v] = d
-    P.write_mac_app(apps5, devs["4.1"] / "PeterPiperV4.1.command", None, "4.1.0")
-    new3 = code / "PeterPiperV4.2"                 # the zip unpacked next to them
-    mk(new3 / "PeterPiperV4.2.command", "#!/bin/bash\n")
+    P.write_mac_app(apps5, devs["4.2"] / "PeterPiperV4.2.command", None, "4.2.0")
+    new3 = code / "PeterPiperV4.3"                 # the zip unpacked next to them
+    mk(new3 / "PeterPiperV4.3.command", "#!/bin/bash\n")
     pl3 = A.Places(profile=prof3, program=new3, data=base3 / "data", app_dirs=[apps5],
-                   running=(4, 2), running_bat=new3 / "PeterPiperV4.2.command")
+                   running=(4, 3), running_bat=new3 / "PeterPiperV4.3.command")
     fd = A.find(pl3)
-    ok("H developer copies (.git) of 4.0 and 4.1: found as developer copies only, never "
+    ok("H developer copies (.git) of 4.0, 4.1 and 4.2: found as developer copies only, never "
        "offered as program files; their private Pythons kept",
-       len(fd) == 2 and all(not f.programs and len(f.dev_copies) == 1
+       len(fd) == 3 and all(not f.programs and len(f.dev_copies) == 1
                             and f.keep_home.startswith("kept: the developer copy")
                             for f in fd), str(fd))
-    moved3, outs = [], []
+    moved3, outs3 = [], []
     for f in fd:
-        outs.append(A.absorb(f, pl3, recycler=lambda i: moved3.append(i) or "",
-                             checker=lambda i: ""))
-    ok("H ... absorbing moves nothing of them, and the app that starts the 4.1 developer "
+        outs3.append(A.absorb(f, pl3, recycler=lambda i: moved3.append(i) or "",
+                              checker=lambda i: ""))
+    ok("H ... absorbing moves nothing of them, and the app that starts the 4.2 developer "
        "copy is not re-pointed",
-       not moved3 and all(not o.shortcuts for o in outs)
+       not moved3 and all(not o.shortcuts for o in outs3)
        and all((d / "app").is_dir() and (d / ".git").is_dir() for d in devs.values())
-       and (prof3 / ".PeterPiperV4.1" / "venv").is_dir()
+       and (prof3 / ".PeterPiperV4.2" / "venv").is_dir()
        and P.mac_app_launcher(apps5 / "PeterPiper.app")
-       == str(devs["4.1"] / "PeterPiperV4.1.command"), str(moved3))
+       == str(devs["4.2"] / "PeterPiperV4.2.command"), str(moved3))
 
-    # 4.0.x's and 4.1.x's "Check for updates": PeterPiperV4.2.zip is a NEW program folder
-    z = OUT / "PeterPiperV4.2.zip"
+    # 4.0.x's, 4.1.x's and 4.2.x's "Check for updates": PeterPiperV4.3.zip is a NEW
+    # program folder
+    z = OUT / "PeterPiperV4.3.zip"
     with zipfile.ZipFile(z, "w") as zz:
-        for n in ("PeterPiperV4.2/PeterPiperV4.2.bat", "PeterPiperV4.2/app/requirements.txt",
-                  "PeterPiperV4.2/app/peterpiper/__init__.py"):
+        for n in ("PeterPiperV4.3/PeterPiperV4.3.bat", "PeterPiperV4.3/app/requirements.txt",
+                  "PeterPiperV4.3/app/peterpiper/__init__.py"):
             zz.writestr(n, "x\n")
-    for v in ("4.0", "4.1"):
+    for v in ("4.0", "4.1", "4.2"):
         inst = program4x(OUT / f"inst{v}" / f"PeterPiperV{v}", v)
         saved = U.APP_NAME
         U.APP_NAME = f"PeterPiperV{v}"               # as the running 4.x program sees it
@@ -836,17 +843,17 @@ def part_h():
             p = U.plan(z, inst)
         finally:
             U.APP_NAME = saved
-        ok(f"H {v}.x updater: PeterPiperV4.2.zip -> a new folder ('its program folder is "
-           f"new'), never over {v}", p["mode"] == "new_folder" and p["top"] == "PeterPiperV4.2"
+        ok(f"H {v}.x updater: PeterPiperV4.3.zip -> a new folder ('its program folder is "
+           f"new'), never over {v}", p["mode"] == "new_folder" and p["top"] == "PeterPiperV4.3"
            and p["why"] == "its program folder is new", str(p))
-    rel = {"assets": [{"name": "PeterPiper-4.2.0-macOS-Intel.dmg"},
-                      {"name": "PeterPiper-4.2.0-macOS-AppleChip.dmg"},
-                      {"name": "PeterPiperV4.2.zip"}]}
-    ok("H ... a 4.2 release: the one zip for zip installs, PeterPiper-4.2.0-macOS-<chip>.dmg "
+    rel = {"assets": [{"name": "PeterPiper-4.3.0-macOS-Intel.dmg"},
+                      {"name": "PeterPiper-4.3.0-macOS-AppleChip.dmg"},
+                      {"name": "PeterPiperV4.3.zip"}]}
+    ok("H ... a 4.3 release: the one zip for zip installs, PeterPiper-4.3.0-macOS-<chip>.dmg "
        "for the Mac app",
-       U.pick_asset(rel, "zip")["name"] == "PeterPiperV4.2.zip"
-       and U.pick_asset(rel, "mac_app", "arm64")["name"] == "PeterPiper-4.2.0-macOS-AppleChip.dmg"
-       and U.pick_asset(rel, "mac_app", "x86_64")["name"] == "PeterPiper-4.2.0-macOS-Intel.dmg")
+       U.pick_asset(rel, "zip")["name"] == "PeterPiperV4.3.zip"
+       and U.pick_asset(rel, "mac_app", "arm64")["name"] == "PeterPiper-4.3.0-macOS-AppleChip.dmg"
+       and U.pick_asset(rel, "mac_app", "x86_64")["name"] == "PeterPiper-4.3.0-macOS-Intel.dmg")
 
 
 def _same_path(a: Path, b: Path) -> bool:

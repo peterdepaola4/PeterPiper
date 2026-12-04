@@ -361,6 +361,79 @@ def install_word_watch() -> bool:
     return True
 
 
+class WheelGuard(QObject):
+    """4.3: the mouse wheel never changes a dropdown (QComboBox) or a number box
+    (QSpinBox, QDoubleSpinBox, any QAbstractSpinBox - also the time / baseline boxes)
+    by accident while the pointer merely passes over it: the wheel is handed on to
+    the nearest list / panel around it that can scroll, so lists and panels still
+    scroll. An OPEN dropdown list is its own window and scrolls as always. Nothing
+    else is touched: the image (wheel over a cell resizes its ROI, elsewhere zooms),
+    graph zoom and sliders keep their wheel. A widget with the property
+    'wheel_ok' = True is left alone. One instance per app (install_wheel_guard)."""
+
+    def eventFilter(self, obj, ev):                                # noqa: N802
+        if ev.type() != QEvent.Wheel:
+            return False
+        try:
+            box = self.guarded(obj)
+        except RuntimeError:                       # a widget being deleted
+            return False
+        if box is None:
+            return False
+        self._hand_on(box, ev)
+        ev.accept()                                # handled: not passed up a second time
+        return True                                # the box itself never sees it
+
+    @staticmethod
+    def guarded(obj):
+        """The dropdown / number box this widget is (or is part of), else None.
+        Stops at the window: an open dropdown's list (a popup window) is never
+        guarded."""
+        from PySide6.QtWidgets import QAbstractSpinBox
+        w = obj if isinstance(obj, QWidget) else None
+        while w is not None:
+            if isinstance(w, (QComboBox, QAbstractSpinBox)):
+                return None if w.property("wheel_ok") else w
+            if w.isWindow():
+                return None
+            w = w.parentWidget()
+        return None
+
+    @staticmethod
+    def _hand_on(box, ev) -> bool:
+        """Scroll the nearest list / panel around `box` that can scroll in the wheel's
+        direction (its scroll bar takes the wheel). False: nothing could scroll."""
+        from PySide6.QtWidgets import QAbstractScrollArea, QApplication
+        d = ev.angleDelta()
+        vertical = abs(d.y()) >= abs(d.x())
+        w = box.parentWidget()
+        while w is not None:
+            if isinstance(w, QAbstractScrollArea):
+                sb = w.verticalScrollBar() if vertical else w.horizontalScrollBar()
+                if sb is not None and sb.maximum() > sb.minimum():
+                    QApplication.sendEvent(sb, ev)
+                    return True
+            if w.isWindow():
+                break
+            w = w.parentWidget()
+        return False
+
+
+_GUARD: list = []
+
+
+def install_wheel_guard(app=None) -> WheelGuard:
+    """4.3: install the WheelGuard on the application (once; returns it)."""
+    from PySide6.QtWidgets import QApplication
+    app = app or QApplication.instance()
+    if _GUARD and _GUARD[0][1] is app:
+        return _GUARD[0][0]
+    g = WheelGuard(app)
+    app.installEventFilter(g)
+    _GUARD[:] = [(g, app)]
+    return g
+
+
 def _maybe_watch() -> None:
     """Watch for the word only while it can still give a crown."""
     try:

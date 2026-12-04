@@ -11,7 +11,9 @@ window's Graphs & export page (one movie).
     Only cells where  rows of dropdowns (4.1 CondRow; 'included cells' is the default
                       rule) + '+ Add a rule'
     [ the plot: wheel zooms, drag pans; or a plain centred message ]
-    40 cells from 2 movies      [Reset zoom] [Save picture] [Export table] [Options ▾] [Graphs ▾]
+    40 cells from 2 movies      (a note / the hover read-out)
+          [Reset zoom] [Save picture] [Export table] [Options ▾] [Graphs ▾] [?]
+                                    (4.3: a second line when narrow - never cut)
 
 Only valid choices: the compartment / channel lists hold what EVERY movie given to
 set_runs has (graphbuilder.common_options); a choice that stops being valid switches
@@ -117,12 +119,14 @@ def _bold(text: str) -> QLabel:
 class FlowLayout(QLayout):
     """Widgets left to right, wrapping onto the next line when the width runs out
     (hidden widgets take no room); each line's widgets centred on the line. Every
-    widget gets its full size hint - nothing is ever squeezed or cut."""
+    widget gets its full size hint - nothing is ever squeezed or cut. right=True:
+    each line sits at the right edge (4.3: the graph panel's buttons)."""
 
-    def __init__(self, parent=None, spacing: int = 3) -> None:
+    def __init__(self, parent=None, spacing: int = 3, right: bool = False) -> None:
         super().__init__(parent)
         self._items: list = []
         self._sp = spacing
+        self._right = right
         self.setContentsMargins(0, 0, 0, 0)
 
     def addItem(self, item) -> None:                                 # noqa: N802
@@ -179,6 +183,9 @@ class FlowLayout(QLayout):
             h = max(it.sizeHint().height() for it in ln)
             if not test:
                 x = rect.x()
+                if self._right:
+                    used = sum(it.sizeHint().width() for it in ln) + self._sp * (len(ln) - 1)
+                    x = rect.x() + max(0, rect.width() - used)
                 for it in ln:
                     hint = it.sizeHint()
                     it.setGeometry(QRect(QPoint(x, y + (h - hint.height()) // 2), hint))
@@ -964,9 +971,10 @@ class GraphBuilder(QWidget):
         self.lbl_read.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
         line.addWidget(self.lbl_read, 1)
         lay.addLayout(line)
-        bot = QHBoxLayout()
-        bot.setSpacing(4)
-        bot.addStretch(1)
+        # 4.3: the buttons always show their whole text: at the right, and on a second
+        # line when the panel is too narrow for one (a FlowLayout never squeezes them)
+        self.bar_buttons = QWidget()
+        bot = FlowLayout(self.bar_buttons, spacing=4, right=True)
         self.btn_reset = self._button("Reset zoom", "Show the whole graph again (after zooming "
                                       "with the mouse wheel or moving it by dragging).",
                                       self.reset_zoom, "Reset zoom")
@@ -1009,7 +1017,7 @@ class GraphBuilder(QWidget):
             "cell's trajectory). <b>Split by</b> a measure: groups (bins) by it, each with its "
             "mean ± error, or colour by it. Mouse wheel zooms, drag moves.",
             title="How graphs are made", pic="graphs_shapes"))
-        lay.addLayout(bot)
+        lay.addWidget(self.bar_buttons)
         # timers: parse after typing pauses, draw after changes settle, remember recents
         self._parse_timer = QTimer(self)
         self._parse_timer.setSingleShot(True)

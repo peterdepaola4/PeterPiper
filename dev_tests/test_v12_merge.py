@@ -374,7 +374,8 @@ def check_fits(w, tag):
         fit = all(text_fits(w, k) for k in w._tool_btn)
         ok(f"B {tag} {sw}x{sh}: no scroll bars, every tool button's text (plain and the "
            f"bold '● ...ING') fits whole",
-           not bad and not big and b.isVisible() and fit,
+           # 4.4 look: Merge is an entry of the 'More tools' button, not a button of its own
+           not bad and not big and (b.isVisible() or w.btn_tools.isVisible()) and fit,
            "; ".join(bad) + str([(x.text(), x.width()) for x in w._tool_btn.values()]))
         p = SHOTS / f"v12_merge_{tag}_{sw}x{sh}.png"
         w.grab().save(str(p))

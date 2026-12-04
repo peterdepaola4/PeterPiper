@@ -9,21 +9,26 @@ PeterPiper 4.0: the page header of the analysis window's 4-page flow.
 - '◀ Back' is always there: the previous page (on page 2 it means "back to the
   start window" - the window decides, back() is only the request);
 - 'Next ▶' carries a short state text ("Track 18 cells") and can be disabled;
-- one quiet line under it says what to do now (set_hint).
+- 4.4: ONE message area under it, two lines: line 1 says what to do now (set_hint,
+  normal text), line 2 the last thing that happened (set_last: quiet, small, one
+  line - shortened with '...' when long; the whole text on hover and behind the
+  'More about this' link, which shows it in a small popup).
 Every page name has a hover explanation. Colours come from the theme.
 
     PageFlow(pages=None, tips=None)
       set_page(i) / page()   set_done(i, bool)   set_enabled(i, bool)
-      set_next(text, enabled=True)   set_hint(text)
+      set_next(text, enabled=True)   set_hint(text)   set_last(text, short="")
+      add_tool(widget)   a further button at the right of the first row
     signals: page_requested(int), back(), next()
 """
 from __future__ import annotations
 
+import re
 from typing import List, Optional, Sequence
 
 from PySide6.QtCore import Qt, Signal
-from PySide6.QtWidgets import (QHBoxLayout, QLabel, QPushButton, QSizePolicy, QToolButton,
-                               QVBoxLayout, QWidget)
+from PySide6.QtWidgets import (QFrame, QHBoxLayout, QLabel, QPushButton, QSizePolicy,
+                               QToolButton, QVBoxLayout, QWidget)
 
 from . import widgets as W
 from .tips import tip
@@ -39,6 +44,51 @@ PAGE_TIPS = [
     "Build graphs of any quantity (per cell, per run, across runs) and save Excel, "
     "Prism or CSV files.",
 ]
+
+
+_SENTENCE_END = re.compile(r"(?<=[.!?])" + r"\s+(?=[A-Z0-9'" + '"' + r"(\[])")
+SHORT_MIN = 25                  # a first sentence shorter than this takes the next one too
+
+
+def first_sentence(text: str) -> str:
+    """The first sentence of a message (two when the first is only a word or two) -
+    what line 2 of the message area shows; '' when the message is one sentence."""
+    text = " ".join(str(text or "").split())
+    end = 0
+    for m in _SENTENCE_END.finditer(text):
+        if text[:m.start()].endswith(("e.g.", "i.e.", "approx.", "vs.", "etc.")):
+            continue
+        end = m.start()
+        if end >= SHORT_MIN:
+            break
+    return text[:end] if 0 < end < len(text) else ""
+
+
+class _LastLine(W.ElidedLabel):
+    """Line 2 of the message area. text() is the whole message (as before 4.4, when
+    it was the status bar's line); what is drawn is its short form (set_short: the
+    first sentence), cut with '...' if even that is too long. It tells the page
+    header when the two differ (the 'More about this' link follows that)."""
+    elided_changed = None
+    _short = ""
+
+    def set_message(self, text: str, short: str = "") -> None:
+        self._short = " ".join(str(short or "").split())
+        self.setText(text)
+
+    def shown_text(self) -> str:
+        w = max(0, self.contentsRect().width())
+        return self.fontMetrics().elidedText(self._short or self.text(), self._mode, w)
+
+    def sizeHint(self):                                               # noqa: N802
+        hint = super().sizeHint()             # (as wide as the words that are drawn)
+        hint.setWidth(min(1600, self.fontMetrics().horizontalAdvance(
+            self._short or self.text()) + 6))
+        return hint
+
+    def _tip(self) -> None:                   # (called on every new text and resize)
+        if callable(self.elided_changed):
+            self.elided_changed()
 
 
 class PageFlow(QWidget):
@@ -88,11 +138,38 @@ class PageFlow(QWidget):
         self.btn_next.clicked.connect(self.next.emit)
         row.addWidget(self.btn_next)
         lay.addLayout(row)
+        self._row = row
+        # 4.4: the one message area. Line 1: what to do now
         self.lbl_hint = W.ElidedLabel("", Qt.ElideRight)
-        self.lbl_hint.setProperty("muted", True)
+        self.lbl_hint.setObjectName("messageNow")
         self.lbl_hint.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
         lay.addWidget(self.lbl_hint)
+        # ... line 2: the last result (quiet, one line) + 'More about this'
+        row2 = QHBoxLayout()
+        row2.setContentsMargins(0, 0, 0, 0)
+        row2.setSpacing(8)
+        self.lbl_last = _LastLine("", Qt.ElideRight)
+        self.lbl_last.setObjectName("messageLast")
+        self.lbl_last.setProperty("muted", True)
+        self.lbl_last.setProperty("small", True)
+        self.lbl_last.elided_changed = self._sync_more
+        row2.addWidget(self.lbl_last)
+        self.btn_more = QToolButton()
+        self.btn_more.setObjectName("messageMore")
+        self.btn_more.setText("More about this")
+        self.btn_more.setAutoRaise(True)
+        self.btn_more.setCursor(Qt.PointingHandCursor)
+        self.btn_more.setProperty("small", True)
+        self.btn_more.clicked.connect(self.show_more)
+        tip(self.btn_more, "Shows the whole message (the line beside this is shortened "
+                           "to fit).", "More about this")
+        row2.addWidget(self.btn_more)
+        row2.addStretch(1)                     # (the link sits right after the words)
+        lay.addLayout(row2)
+        self._pop: Optional[QFrame] = None
+        self.popup_text = ""                   # what the popup last showed
         self._next_text = ""
+        self._sync_more()
         self._update()
 
     # ------------------------------------------------------------ public
@@ -141,6 +218,75 @@ class PageFlow(QWidget):
     def hint(self) -> str:
         return self.lbl_hint.text()
 
+    def add_tool(self, w: QWidget) -> None:
+        """A further button in the first row, right of 'Next' (Results folder ...)."""
+        self._row.addWidget(w)
+
+    def set_last(self, text: str, short: Optional[str] = None) -> None:
+        """Line 2: the last thing that happened - ONE quiet line. A long message
+        shows its first sentence (or `short`), cut with '...' if that is still too
+        long; the whole message is on hover and behind 'More about this'.
+        lbl_last.text() / last() stay the whole message."""
+        text = str(text or "")
+        self.lbl_last.set_message(text, first_sentence(text) if short is None else short)
+        self._sync_more()
+
+    def last(self) -> str:
+        return self.lbl_last.text()
+
+    def last_shown(self) -> str:
+        """What line 2 shows now."""
+        return self.lbl_last.shown_text()
+
+    def last_full(self) -> str:
+        """Everything 'More about this' shows: the whole message."""
+        return self.lbl_last.text()
+
+    def _sync_more(self) -> None:
+        """The link is there only when there is more to read than the line shows."""
+        if not hasattr(self, "btn_more"):
+            return
+        on = self.lbl_last.is_elided()
+        if self.btn_more.isHidden() == on:
+            self.btn_more.setVisible(on)
+        self.lbl_last.setToolTip(self.last_full() if on else "")
+
+    def show_more(self) -> None:
+        """'More about this': the whole message in a small popup under the link (it
+        closes with a click anywhere else)."""
+        from . import theme as TH
+        text = self.last_full()
+        if not text:
+            return
+        old = self._pop
+        if old is not None:
+            try:
+                old.close()
+            except RuntimeError:
+                pass
+        pop = QFrame(self.window(), Qt.Popup)
+        pop.setObjectName("messagePop")
+        if TH._current is not None:
+            t = TH.current()
+            pop.setStyleSheet(f"QFrame#messagePop {{ background: {t.surface}; border: 1px solid "
+                              f"{t.accent}; border-radius: 10px; }} QFrame#messagePop QLabel "
+                              f"{{ color: {t.text}; background: transparent; }}")
+        lay = QVBoxLayout(pop)
+        lay.setContentsMargins(12, 10, 12, 10)
+        lab = QLabel(text)
+        lab.setTextFormat(Qt.PlainText)
+        lab.setWordWrap(True)
+        lab.setTextInteractionFlags(Qt.TextSelectableByMouse)
+        lab.setFixedWidth(int(max(280, min(520, self.width() * 0.5))))
+        lay.addWidget(lab)
+        pop.adjustSize()
+        g = self.btn_more.mapToGlobal(self.btn_more.rect().bottomRight())
+        left = self.mapToGlobal(self.rect().topLeft()).x()
+        pop.move(max(left, g.x() - pop.width()), g.y() + 4)
+        pop.show()
+        self._pop = pop
+        self.popup_text = text
+
     # ------------------------------------------------------------ inside
     def _crumb(self, i: int) -> None:
         if i != self._cur and self.is_enabled(i):
@@ -183,6 +329,12 @@ class PageFlow(QWidget):
                            f"QToolButton#pageCrumb:disabled {{ color: {muted}; }}")
                 if b.styleSheet() != css:
                     b.setStyleSheet(css)
+            if hasattr(self, "btn_more"):     # a quiet link in the theme's accent
+                css = (f"QToolButton#messageMore {{ color: {acc}; border: none; "
+                       f"background: transparent; padding: 0px 4px; "
+                       f"text-decoration: underline; }}")
+                if self.btn_more.styleSheet() != css:
+                    self.btn_more.setStyleSheet(css)
         finally:
             self._styling = False
         back_tip = ("Back to the start window (your work here is saved first)."

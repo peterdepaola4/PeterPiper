@@ -681,6 +681,17 @@ def wrapped_label(text: str, muted: bool = False) -> QLabel:
     return lab
 
 
+def set_small(w: QWidget, on: bool = True) -> QWidget:
+    """4.4: the 'small' text size of the theme (theme.small_pt: one point under the
+    normal size, never under 7) - for quiet notes. The three sizes of a window are
+    the theme's title (QLabel role 'title'), normal and this one."""
+    if bool(w.property("small")) != bool(on):
+        w.setProperty("small", bool(on))
+        w.style().unpolish(w)
+        w.style().polish(w)
+    return w
+
+
 def make_foldable(box: QGroupBox) -> None:
     """V2.9: a box that folds to its title (set_folded); clicking the title
     folds / opens it. Its contents move into one inner widget (same layout)."""
@@ -781,6 +792,13 @@ def apply_font_pt(pt: float) -> float:
     return pt
 
 
+# 4.4: in a small window the text is this much of its normal size, not less (0.85
+# before: too small to read comfortably on a 1366 x 768 screen). One number for every
+# window: two windows with different floors would restyle the whole program each time
+# the user goes from one to the other.
+TEXT_FLOOR = 0.92
+
+
 class FontScaler(QObject):
     """
     Scales the whole app's text with the size of a window: make the window
@@ -789,9 +807,10 @@ class FontScaler(QObject):
     """
 
     def __init__(self, window: QWidget, get_user_pt: Callable[[], float],
-                 ref: Tuple[int, int]) -> None:
+                 ref: Tuple[int, int], smallest: float = TEXT_FLOOR) -> None:
         super().__init__(window)
         self._w, self._get, self._ref = window, get_user_pt, ref
+        self._smallest = float(smallest)      # 4.4: the text never shrinks below this
         self._last = 0.0
         self._timer = QTimer(self)
         self._timer.setSingleShot(True)
@@ -807,7 +826,7 @@ class FontScaler(QObject):
     def apply(self) -> None:
         w, h = self._w.width(), self._w.height()
         f = min(w / self._ref[0], h / self._ref[1])
-        f = float(min(max(f, 0.85), 1.8))
+        f = float(min(max(f, self._smallest), 1.8))
         pt = (self._get() or base_font_pt()) * f
         if abs(pt - self._last) >= 0.3:
             self._last = pt
@@ -1228,6 +1247,7 @@ class Toast(QFrame):
         self.setGraphicsEffect(self._eff)
         self._anim = QPropertyAnimation(self._eff, b"opacity", self)
         self._anim.setDuration(220)
+        self._closing = False                 # fading out (finished -> close, set once)
         self._timer = QTimer(self)
         self._timer.setSingleShot(True)
         self._timer.timeout.connect(self._maybe_fade)
@@ -1290,11 +1310,9 @@ class Toast(QFrame):
         self._anim.stop()
         self._anim.setStartValue(self._eff.opacity())
         self._anim.setEndValue(0.0)
-        try:
-            self._anim.finished.disconnect()
-        except (RuntimeError, TypeError):
-            pass
-        self._anim.finished.connect(self.close)
+        if not self._closing:                 # 4.4: connected once (a second fade - the
+            self._closing = True              # timer and the x - only restarts it)
+            self._anim.finished.connect(self.close)
         self._anim.start()
 
 

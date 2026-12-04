@@ -26,7 +26,7 @@ import threading
 from typing import List, Optional
 
 import numpy as np
-from PySide6.QtCore import QObject, QPointF, QRectF, Qt, Signal
+from PySide6.QtCore import QObject, QPointF, QRectF, QTimer, Qt, Signal
 from PySide6.QtGui import QColor, QImage, QPainter, QPainterPath, QPen, QPixmap
 from PySide6.QtWidgets import (QDialog, QFrame, QGridLayout, QHBoxLayout, QLabel,
                                QProgressBar, QPushButton, QSizePolicy, QSlider, QVBoxLayout,
@@ -228,6 +228,21 @@ class _Bridge(QObject):
     result = Signal(object)
     progress = Signal(float, str)
     finished = Signal()
+
+
+# 4.4: the thread that tries the ideas holds the window and its signal bridge. Python
+# must never let go of them FROM that thread (a Qt object has to end in the window's own
+# thread - seen as a rare crash just after the troubleshooter closed), so both are kept
+# here until the thread has ended, and are let go from the window's thread.
+_KEEP: list = []
+_SWEEP = {"on": False}
+
+
+def _sweep() -> None:
+    _KEEP[:] = [e for e in _KEEP if e[2].is_alive()]
+    _SWEEP["on"] = bool(_KEEP)
+    if _KEEP:
+        QTimer.singleShot(400, _sweep)
 
 
 class TroubleDialog(QDialog):
@@ -442,7 +457,11 @@ class TroubleDialog(QDialog):
                 br.finished.emit()
 
         self._thread = threading.Thread(target=work, daemon=True)
+        _KEEP.append((self, br, self._thread))         # 4.4: see _KEEP
         self._thread.start()
+        if not _SWEEP["on"]:
+            _SWEEP["on"] = True
+            QTimer.singleShot(400, _sweep)
 
     def _on_progress(self, f: float, msg: str) -> None:
         if f >= 0:

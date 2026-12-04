@@ -1142,6 +1142,56 @@ class ClickWindow(QMainWindow):
 
         # =========================================================== page 2: Draw
         lay = self._new_page(P_DRAW)
+        # ---- 4.4: 'Do it like ...' (a kind of movie you taught - used ONLY when you
+        # pick it) and the quick mode (one click per question)
+        self._taught: Optional[dict] = None           # the kind picked (name, detector ...)
+        self._like_prev: Optional[tuple] = None       # (settings, taught) before the pick
+        self._outline_steps: Optional[int] = None     # 'Resize all' notches after AUTO-DETECT
+        self._outline_sessions = 0
+        self.like_row = QWidget()
+        kl = QHBoxLayout(self.like_row)
+        kl.setContentsMargins(0, 0, 0, 0)
+        kl.setSpacing(6)
+        self.btn_like = QToolButton()
+        self.btn_like.setText("Do it like ...")
+        self.btn_like.setPopupMode(QToolButton.InstantPopup)
+        self.btn_like.setToolButtonStyle(Qt.ToolButtonTextOnly)
+        self.btn_like.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Fixed)
+        self.btn_like.setMinimumWidth(60)
+        tip(self.btn_like, "The kinds of movie you taught PeterPiper (Track & check page: "
+                           "'Teach PeterPiper this kind of movie'). Pick one and this movie is "
+                           "set up the same way: what is followed, how cells are picked, the "
+                           "checks, baseline and graph look. Nothing is ever set by itself - "
+                           "only when you pick one here; Undo puts your settings back.",
+            "Do it like ...")
+        self.like_menu = QMenu(self.btn_like)
+        self.like_menu.setToolTipsVisible(True)
+        self.like_menu.aboutToShow.connect(self._fill_like_menu)
+        self.btn_like.setMenu(self.like_menu)
+        kl.addWidget(self.btn_like, 1)
+        self.btn_quick = W.button("Quick mode: just pick", self._quick_mode)
+        self.btn_quick.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Fixed)
+        self.btn_quick.setMinimumWidth(60)
+        tip(self.btn_quick, "The whole movie in a few clicks: PeterPiper shows two or three "
+                            "pictures at a time and you click the best one - where the "
+                            "background is, which outline fits, keep or leave out a cell, did "
+                            "it follow the cell. Every click does exactly what the buttons on "
+                            "these pages do; 'Stop here' keeps what was done.", "Quick mode")
+        kl.addWidget(self.btn_quick, 1)
+        lay.addWidget(self.like_row)
+        self.like_line = QWidget()
+        kl = QHBoxLayout(self.like_line)
+        kl.setContentsMargins(2, 0, 0, 0)
+        kl.setSpacing(6)
+        self.lbl_like = W.ElidedLabel("", Qt.ElideRight)
+        self.lbl_like.setProperty("muted", True)
+        kl.addWidget(self.lbl_like, 1)
+        self.btn_like_undo = W.button("Undo", self._like_undo)
+        tip(self.btn_like_undo, "Put back the settings and rules you had before you picked "
+                                "'Do it like ...'.", "Undo 'Do it like ...'")
+        kl.addWidget(self.btn_like_undo)
+        self.like_line.hide()
+        lay.addWidget(self.like_line)
         # ---- a) the background, FIRST
         self.bg_line = QWidget()
         bl = QHBoxLayout(self.bg_line)
@@ -1403,6 +1453,9 @@ class ClickWindow(QMainWindow):
         self.btn_bound_rm.clicked.connect(lambda: self._remove_boundary(None))
         bl.addWidget(self.btn_bound_rm)
         form.addRow(brow)
+        # 4.4: keep how this movie was done, for the next movie of this kind
+        self.btn_teach = self._teach_button()
+        form.addRow(self.btn_teach)
         lay.addWidget(box)
         # the tracking settings: folded
         box, form = self._fold_box("Tracking settings (advanced)")
@@ -1557,6 +1610,8 @@ class ClickWindow(QMainWindow):
         form.addRow(brow)
         self.lbl_save_info = W.wrapped_label("Not saved yet.", muted=True)
         form.addRow(self.lbl_save_info)
+        self.btn_teach2 = self._teach_button()        # 4.4 (also on Track & check)
+        form.addRow(self.btn_teach2)
         lay.addWidget(box)
         lay.addStretch(1)
 
@@ -2027,15 +2082,134 @@ class ClickWindow(QMainWindow):
                                     "This file holds plot settings only (use it in the Compare "
                                     "window).")
             return
+        self._use_settings(s)
+        self.set_status(f"Analysis settings loaded from {Path(path).name}: tracking rules, "
+                        f"detection, QC, baseline, export list and graph look. Press "
+                        f"AUTO-DETECT / TRACK again to use them on this file.")
+
+    def _use_settings(self, s: Settings) -> None:
+        """These analysis settings from now on ('Load analysis settings...' and 4.4
+        'Do it like ...' - one path, so both give the same Settings)."""
         self.settings = s
         self._set_rules(self._start_rules())
         self.q_base.setValue(int(min(max(1, s.baseline_timepoint), self.exp.n_timepoints)))
         if hasattr(self, "traces"):
             self.traces.set_style(dict(s.graph_style or {}))
         save_settings(self.settings, self.exp)
-        self.set_status(f"Analysis settings loaded from {Path(path).name}: tracking rules, "
-                        f"detection, QC, baseline, export list and graph look. Press "
-                        f"AUTO-DETECT / TRACK again to use them on this file.")
+
+    # ------------------------ 4.4 teach / 'Do it like ...' / the quick mode
+    def _teach_button(self) -> QPushButton:
+        b = _ElideButton()
+        from PySide6.QtWidgets import QSizePolicy
+        b.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Fixed)
+        b.setMinimumWidth(60)
+        b.set_full_text("Teach PeterPiper this kind of movie", "Teach this kind of movie",
+                        "Teach ...")
+        b.clicked.connect(self._teach)
+        b.setEnabled(False)
+        tip(b, "Keep how you did this movie under a name: what is followed, how the cells are "
+               "picked, the checks, the baseline and the graph look. On the next movie with the "
+               "same channels, pick it under 'Do it like ...' (Draw page) and it is set up the "
+               "same way. Ready once the cells are tracked.",
+            "Teach PeterPiper this kind of movie")
+        return b
+
+    def _teach(self) -> None:
+        """'Teach PeterPiper this kind of movie': a small window (name, what will be
+        remembered, Save)."""
+        if self.track is None or self._busy_now():
+            self.set_status("Teach PeterPiper this kind of movie: track the cells first.")
+            return
+        from .teachdlg import TeachDialog
+        self.settings.baseline_timepoint = int(self.q_base.value())
+        dlg = TeachDialog(self)
+        if dlg.exec() == QDialog.Accepted and dlg.saved is not None:
+            self.set_status(f"Taught: '{dlg.saved.name}'. For the next movie of this kind: "
+                            f"Draw page > Do it like ... > {dlg.saved.name}.")
+
+    def _fill_like_menu(self) -> None:
+        """The taught kinds: those that fit this movie's channel names first, the others
+        greyed (why, on hover). Rebuilt each time the menu opens."""
+        from .. import teach as TE
+        m = self.like_menu
+        m.clear()
+        names = list(self.exp.channels)
+        try:
+            kinds = TE.listing(names)
+        except Exception:                                          # noqa: BLE001
+            kinds = []
+        fit = [k for k in kinds if k.fits(names)]
+        rest = [k for k in kinds if not k.fits(names)]
+        for k in fit:
+            a = m.addAction(k.name)
+            a.setToolTip(k.describe() + ".")
+            a.triggered.connect(lambda _c=False, k=k: self._like_pick(k))
+        if not kinds:
+            a = m.addAction("Nothing taught yet")
+            a.setEnabled(False)
+            a.setToolTip("Analyse one movie, then press 'Teach PeterPiper this kind of movie' "
+                         "on the Track & check page.")
+        if rest:
+            if fit:
+                m.addSeparator()
+            for k in rest:
+                a = m.addAction(k.name)
+                a.setEnabled(False)
+                a.setToolTip(k.why_not(names))
+        if kinds:
+            m.addSeparator()
+            a = m.addAction("Rename or delete ...")
+            a.setToolTip("Rename or delete a kind of movie you taught.")
+            a.triggered.connect(self._like_manage)
+
+    def _like_manage(self) -> None:
+        from .teachdlg import ManageDialog
+        ManageDialog(self).exec()
+
+    def _like_pick(self, kind) -> None:
+        """'Do it like <kind>': its settings, rules and trained auto-detect, now. The
+        ROIs and any tracking already made are not changed."""
+        if self._busy_now():
+            return
+        from .. import teach as TE
+        try:
+            got = TE.apply(kind, self.settings, list(self.exp.channels))
+        except ValueError as e:
+            self.set_status(error_text(e))
+            return
+        if self._like_prev is None:                   # Undo: back to before the first pick
+            self._like_prev = (self.settings, self._taught)
+        self._use_settings(got.settings)
+        self._set_track_settings(self._track_settings())      # the boxes show them
+        self._taught = dict(name=kind.name, detector=got.detector,
+                            outline_steps=got.outline_steps)
+        self.btn_like.setText(f"Like: {kind.name}")
+        self.lbl_like.setText(got.said)
+        self.like_line.show()
+        self.set_status(got.said)
+
+    def _like_undo(self) -> None:
+        """The settings and rules from before 'Do it like ...'."""
+        if self._like_prev is None or self._busy_now():
+            return
+        (s, taught), self._like_prev = self._like_prev, None
+        self._use_settings(s)
+        self._set_track_settings(self._track_settings())
+        self._taught = taught
+        self.btn_like.setText(f"Like: {taught['name']}" if taught else "Do it like ...")
+        self.like_line.hide()
+        self.set_status("Your settings from before 'Do it like ...' are back.")
+
+    def _quick_mode(self) -> None:
+        """'Quick mode: just pick': the whole movie by one click per question
+        (gui/quickpick.py) - every answer goes through the buttons' own code."""
+        if self._busy_now():
+            return
+        from .quickpick import QuickPick
+        dlg = QuickPick(self)
+        dlg.exec()
+        if dlg.want_teach:
+            self._teach()
 
     def _saved_files(self) -> None:
         """V2.8: every file PeterPiper saved, newest first (peterpiper.outlog)."""
@@ -3137,6 +3311,8 @@ class ClickWindow(QMainWindow):
         if on and live:
             self._push_undo()
             self._start_live(live, self.comp)
+            if getattr(self, "_live_roi", None) is not None:
+                self._live_roi["all"] = True       # 4.4 (see _on_wheel)
         elif not on:
             self.set_status("Resize one cell: click it, then scroll.")
 
@@ -3303,6 +3479,9 @@ class ClickWindow(QMainWindow):
         eta = self._eta_s(n) if n else 0
         if hasattr(self, "btn_trouble"):
             self.btn_trouble.setEnabled(tracked and not busy)
+        for b in (getattr(self, "btn_teach", None), getattr(self, "btn_teach2", None)):
+            if b is not None:                         # 4.4: once the cells are tracked
+                b.setEnabled(tracked and not busy)
         if busy:
             f.set_next(f.btn_next.text().replace("&&", "&").rstrip(" ▶") or "Next", False)
             f.set_hint("Working... see the progress bar under the image (Stop cancels).")
@@ -3795,6 +3974,7 @@ class ClickWindow(QMainWindow):
         for _k in range(added):                        # 1.1: found by AUTO-DETECT
             self._emit("roi_added", nd2=str(self.exp.nd2_path), manual=False,
                        n_cells=self._n_cells())
+        self._outline_steps, self._outline_sessions = 0, 0     # 4.4: outlines as found
         self.sl_auto.blockSignals(True)
         self.sl_auto.setRange(1, len(cands))
         self.sl_auto.setValue(len(cands))
@@ -3982,6 +4162,12 @@ class ClickWindow(QMainWindow):
         if not L["changed"]:
             L["changed"] = True
             self._structure_changed()              # tracked results no longer match
+            if L.get("all"):                       # 4.4: one 'Resize all' after AUTO-DETECT
+                self._outline_sessions += 1        # can be taught (how many notches)
+        if L.get("all") and self._outline_steps is not None:
+            st = {e["steps"] for e in L["entries"]}
+            self._outline_steps = st.pop() if self._outline_sessions == 1 and len(st) == 1 \
+                else None
         self._mark_dirty()                         # saved a moment after the last notch
         self._refresh()
         x = total / max(base_total, 1e-9)
@@ -4882,6 +5068,7 @@ class ClickWindow(QMainWindow):
                     comp=comp or self.comp,
                     overrides=dict(self.overrides), snap=self._track_snap,
                     prev=(self._prev_track, self._prev_snap),
+                    outline=(self._outline_steps, self._outline_sessions),
                     rules=(self._rules_key(), tuple(sorted(self._track_settings().items()))))
 
     def _push_undo(self, comp: Optional[str] = None) -> None:
@@ -4907,6 +5094,7 @@ class ClickWindow(QMainWindow):
         self._bg_kind = s.get("bg_kind", "auto" if self._bg_auto else "click")
         self._bg_label = s.get("bg_label", "")
         self.boundaries = s.get("bounds", {})
+        self._outline_steps, self._outline_sessions = s.get("outline") or (None, 0)
         if self._auto_batch is not None:              # the auto-detected set is undone
             self._auto_batch = None
             self.auto_row.hide()
@@ -4947,6 +5135,7 @@ class ClickWindow(QMainWindow):
         for w in (self.btn_track, self.btn_load, self.btn_train, self.cmb_comp, self.btn_row,
                   self._rows_box, self.btn_auto, self.det_box, self.btn_next, self.btn_skip,
                   self.picker, self.btn_bg_change, self.flow.btn_next,
+                  self.btn_like, self.btn_quick, self.btn_like_undo,
                   *self._tool_btn.values()):
             w.setEnabled(not on)
         self.btn_export.setEnabled(not on and self.track is not None)
@@ -5240,14 +5429,19 @@ class ClickWindow(QMainWindow):
                             frame_t0=frame)
         if dlg.exec() != QDialog.Accepted:
             return
-        new = dlg.new_overrides()
+        self._use_cell_overrides(k, comp, dlg.new_overrides())
+
+    def _use_cell_overrides(self, k: int, comp: str, new: dict) -> bool:
+        """The troubleshooter's choice for cell k (also the quick mode's 'Try to fix
+        it'): that cell is tracked again with it. False: nothing changed."""
         if new == self.overrides:
-            return
+            return False
         self._push_undo()
         self.overrides = dict(new)
         self._structure_changed()
         self.set_status(f"Cell {k + 1}'s {LABELS.get(comp, comp).lower()}: the chosen rule / "
                         f"settings are used - updating it now.")
+        return True
 
     def _wait_frame_then_troubleshoot(self, t0: int, k: int, comp: str) -> None:
         """4.3: the drawn timepoint is still being read: a small 'Getting the ROI

@@ -282,6 +282,16 @@ class BatchDialog(QDialog):
                 continue
             if isinstance(blob.get("analysis"), dict):
                 self.cmb.addItem(PR.describe(blob)[:140], str(p))
+        # 4.4: the kinds of movie you taught (teach.py) - each is a settings file too
+        try:
+            from .. import teach as TE
+            for k in TE.listing():
+                self.cmb.addItem(f"Do it like: {k.name} - {k.describe()}"[:140], str(k.path))
+        except Exception:                                          # noqa: BLE001
+            pass
+        self.cmb.setToolTip("The settings every file is analysed with: the ones in use now, "
+                            "a saved-settings file, or a kind of movie you taught ('Do it "
+                            "like: ...': its settings and tracking rules).")
         lay.addWidget(W.row(W.wrapped_label("Settings:"), self.cmb,
                             W.button("Other file...", self._other)))
         # 1.2: where the exports go (the runs themselves stay in each movie's results folder)

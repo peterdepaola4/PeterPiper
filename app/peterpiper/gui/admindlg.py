@@ -179,7 +179,10 @@ class AdminDialog(QDialog):
             grid.addWidget(b, i // 2, i % 2)
         lay.addLayout(grid)
         lay.addLayout(_close_row(self))
-        self.setMinimumWidth(760)
+        # 4.4: wide enough for the longest line under a choice, whatever the text size
+        # and the letters' width (on a Mac that line was shortened with '...' at 760)
+        self.setMinimumWidth(max(760, 2 * max(b.whole_width() for b in self.buttons.values())
+                                 + grid.spacing() + 32 + 8))
 
     def _run(self, make) -> None:
         try:

@@ -92,6 +92,18 @@ def load_run_when_ready(window, run: str, delay_ms: int = 300) -> None:
     QTimer.singleShot(delay_ms, go)
 
 
+def update_waits() -> bool:
+    """4.4: True when an update was put into this folder and the new version is to
+    open once this copy has ended (updater.ask_restart). From then on this copy opens
+    no further window: its program files on the disk are the new version's, so the
+    next window closed is the end - whatever was clicked in it."""
+    try:
+        from . import updater
+        return updater.restart_asked() is not None
+    except Exception:                                              # noqa: BLE001
+        return False
+
+
 def run_loop(ui) -> int:
     """
     The start screen, the analysis window, and back - until the user really
@@ -126,6 +138,8 @@ def run_loop(ui) -> int:
         else:
             dialog, accepted = ui.start(preload)
             preload = None
+            if update_waits():
+                return 0
             if not accepted:
                 if getattr(dialog, "switch_user", False) and ui.pick_user():
                     continue
@@ -139,6 +153,8 @@ def run_loop(ui) -> int:
                 return 0
             run = getattr(dialog, "open_run", None)
         window, code = ui.analyse(src, exp, s, run)
+        if update_waits():
+            return code
         req = request_of(window)
         if req is not None:
             pending = req
@@ -272,6 +288,7 @@ def main() -> int:
         transfers.program_end(shutdown=False)  # the quit backup (options) - only here
         tasks.center().shutdown(5)
         stop_workers()
+        stop_troubleshooters()
         delete_closed_windows()
         try:                              # 4.4: after an update, open again by itself
             from . import updater
@@ -377,6 +394,20 @@ def stop_workers(timeout: float = 10.0) -> bool:
     t.start()
     t.join(timeout)
     return not t.is_alive()
+
+
+def stop_troubleshooters(timeout: float = 5.0) -> bool:
+    """4.4: an ROI troubleshooter that was closed while it was still trying an idea has
+    a thread that goes on for a moment. It is told to stop and waited for here, before
+    the windows are deleted (gui/troubledlg.stop_all). True when none is left running;
+    nothing to do when the troubleshooter was never opened."""
+    mod = sys.modules.get(f"{__package__}.gui.troubledlg")
+    if mod is None:
+        return True
+    try:
+        return bool(mod.stop_all(timeout))
+    except Exception:                                              # noqa: BLE001
+        return False
 
 
 def delete_closed_windows() -> int:

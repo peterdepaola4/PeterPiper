@@ -1,6 +1,6 @@
 # Changelog
 
-## PeterPiper 4.4.0 (not released yet)
+## PeterPiper 4.4.0 (2026-12-04)
 
 Tracking and the measured values are unchanged from 4.3: the same movie gives the same
 ROIs and the same numbers. One thing changes on purpose: a movie whose time step changes
@@ -75,11 +75,19 @@ guide and a 1-minute movie for new users come with the program (item 11).
    of their own. The other colour themes are shown in the Theme list with a lock.
 7. **Smaller things.** Compare no longer says "Not every movie has ..." for a channel
    that none of the movies has. The choices in Compare's *Show* box are short enough
-   to be read whole. A rare crash just after the ROI troubleshooter closed is fixed.
+   to be read whole. Two causes of a rare crash around the ROI troubleshooter are
+   fixed: its window is kept until its background thread has ended, and when
+   PeterPiper closes, a troubleshooter still at work is stopped and waited for first.
+   (The test machines still saw one such crash on a slow Mac, cause not yet found;
+   if PeterPiper ever closes by itself, the error report that opens says where.)
    When the program ends it now deletes its closed windows one by one, in order;
    left to be cleared all at once, they could (rarely) stop the program with "closed
    unexpectedly" after everything was done and saved.
    The cell list on the Track & check page fills fast, also with hundreds of cells.
+   Found on the Mac test machines (and true on Windows with bigger text): the Admin
+   window is now as wide as its longest line needs (one line was cut short with
+   "..."), and Compare's *Star this graph* button says less - *☆ Star*, then *☆* -
+   where the row of tabs is short (the tabs slid under the button and got arrows).
 8. **A movie whose time step changes part-way gets the right times.** 4.3 only warned
    about such a movie (fast first, then slow: "times after it are not right here"). 4.4
    reads the movie's own time stamps and uses its steps. A new time step counts when
@@ -121,10 +129,13 @@ guide and a 1-minute movie for new users come with the program (item 11).
      "PeterPiper was updated (N file(s)). It closes now and opens again by itself."
      Nothing more to click: PeterPiper closes (an open analysis is saved or asked
      about as on every close), its launcher window opens, installs anything new and
-     brings you back to the start window.
+     brings you back to the start window. After an update the copy that is still
+     open opens no further window: the window you close next is its end, whatever
+     was clicked in it (its program files on the disk are already the new version's).
    - If the new version needs other packages, the next start shows "PeterPiper was
      updated - getting the packages it needs (a few minutes, once)", gets only the
      packages that changed into the same install (it needs internet), then opens.
+     It waits 3 seconds first, so the copy that is closing has let go of them.
    - Files that a newer release no longer has are removed - only files named in the old
      release's list `app/RELEASE_FILES.txt` and not in the new one; never a file of
      yours.
@@ -140,7 +151,8 @@ guide and a 1-minute movie for new users come with the program (item 11).
      folder `PeterPiper` next to the old `PeterPiperV4.3` folder and opens it. The 4.3
      message names a file `PeterPiperV4.3.bat` (Mac: `PeterPiperV4.3.command`): the new
      folder has a small file of that name, which only starts `PeterPiper.bat` /
-     `PeterPiper.command` and is removed once PeterPiper has started (4.3 itself cannot
+     `PeterPiper.command` (in the same window, which closes by itself when you quit
+     PeterPiper) and is removed once PeterPiper has started (4.3 itself cannot
      be changed any more, so that one double-click stays; 4.0 - 4.2 name their own
      file: double-click `PeterPiper.bat` / `PeterPiper.command`). The Desktop / Start-menu
      shortcut (Mac: PeterPiper in Applications) then starts the new folder, and 4.4
@@ -179,8 +191,17 @@ guide and a 1-minute movie for new users come with the program (item 11).
 
 New developer tests: `test_v44_stars.py` (124 checks), `test_v44_teach.py` (86),
 `test_v44_admin.py` (167), `test_v44_themegift.py` (27), `test_v44_times.py` (83),
-`test_v44_onefolder.py` (114), `test_v44_look.py` (126) and `test_v44_firstlook.py`
-(12).
+`test_v44_onefolder.py` (122), `test_v44_look.py` (126) and `test_v44_firstlook.py`
+(12). The 4.4 suites also run on GitHub's Mac test machines (Apple chip and Intel).
+
+Tried for real before the release, on a Windows PC: a first install through
+`PeterPiper.bat`; an update to a made-up next version through the program's own update
+window (the folder afterwards equal to that release, file for file); the program
+closing and its launcher opening again by itself and bringing the packages up to
+date; the real 4.3 program unpacking this zip, also in a folder renamed `PeterPiper`;
+and the small file `PeterPiperV4.3.bat`. On the Mac test machines: the install, the
+self-test, the launcher's steps and `PeterPiperV4.3.command`. Not tried by a person on
+a Mac screen.
 
 ## PeterPiper 4.3.0 (2026-12-04)
 

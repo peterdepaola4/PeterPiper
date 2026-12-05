@@ -59,6 +59,7 @@ env:
   QT_QPA_PLATFORM: offscreen
   MPLBACKEND: Agg
   PYTHONIOENCODING: utf-8
+  PYTHONFAULTHANDLER: "1"          # a crash prints where every thread was (4.4)
   PETERPIPER_NO_SHORTCUTS: "1"     # never touch the runner's Desktop / Start menu
   PETERPIPER_NO_ABSORB: "1"
 
@@ -194,6 +195,20 @@ jobs:
           # 4.4: one folder, updated in place (also runs the .command's own steps with a
           # stand-in Python, on this Mac's own bash)
           PETERPIPER_NO_SHORTCUTS=1 PETERPIPER_HOME="$RUNNER_TEMP/home_v44" "$VPY" dev_tests/test_v44_onefolder.py
+      - name: 5b. (4.4) After an update the launcher opens again by itself - in Terminal, for real
+        run: |
+          # PeterPiper's own last step after an update (updater.restart_if_asked): the
+          # launcher is opened as by a double-click. Here the launcher is a stand-in that
+          # only writes a file. Reported, not a stop: a test machine has nobody logged in
+          # at a screen, and Terminal may not open there.
+          export HOME="$RUNNER_TEMP/fresh home"
+          VPY="$HOME/.PeterPiper/venv/bin/python"
+          if PETERPIPER_NO_SHORTCUTS=1 PETERPIPER_HOME="$RUNNER_TEMP/home_v44r" "$VPY" dev_tests/test_v44_onefolder.py --real-start; then
+            echo "- After an update the launcher opened in Terminal by itself: **ok** (macOS ${{ matrix.label }}, ${{ matrix.mode }})" >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "::warning::the launcher was not opened in Terminal on this test machine"
+            echo "- After an update the launcher opening in Terminal by itself: **not confirmed here** (macOS ${{ matrix.label }}, ${{ matrix.mode }})" >> "$GITHUB_STEP_SUMMARY"
+          fi
       - name: 6. The developer tests on this Mac (with the install the launcher made)
         if: matrix.mode == 'python'
         run: |

@@ -1249,6 +1249,12 @@ def main():
         part_f()
         part_d(planes)
     TK.center().wait_all(30)
+    # 4.4: end as the program ends (app.main's last steps): a troubleshooter thread still
+    # at work is stopped and waited for, then the closed windows are deleted in order
+    from peterpiper import app as PROGRAM
+    PROGRAM.stop_troubleshooters(30)
+    pump(0.2)
+    PROGRAM.delete_closed_windows()
     print("\nTimings:")
     for k, v in TIMES.items():
         print(f"  {k}: {v}")

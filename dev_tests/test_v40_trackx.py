@@ -441,6 +441,23 @@ try:
     dlg2.reject()
     ok("H6 Quit keeps the tracking (nothing chosen)", dlg2.chosen is None
        and dlg2.new_overrides() == {})
+    # 4.4: the program's end while a troubleshooter is still trying ideas - its thread is
+    # told to stop and waited for before the windows are deleted (app.main's last steps)
+    from peterpiper import app as PROGRAM
+    from peterpiper.gui import troubledlg as TD
+    dlg3 = TroubleDialog(src3, exp3, cells3, bg3, 4, prev3, k, "nucleus", dict(rules=R_ONLY))
+    dlg3.show()
+    app.processEvents()
+    was_running = dlg3._thread.is_alive()
+    dlg3.close()
+    ts = time.time()
+    stopped = PROGRAM.stop_troubleshooters(30)
+    ok("H7 the program's end with a troubleshooter still at work: its thread is stopped and "
+       "waited for (then the closed windows are deleted)", was_running and stopped
+       and not dlg3._thread.is_alive() and not TD._KEEP and time.time() - ts < 30,
+       f"{time.time() - ts:.2f} s")
+    app.processEvents()
+    PROGRAM.delete_closed_windows()
 except Exception as exc:                                            # noqa: BLE001
     import traceback
     traceback.print_exc()

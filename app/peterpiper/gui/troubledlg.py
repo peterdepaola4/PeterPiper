@@ -245,6 +245,27 @@ def _sweep() -> None:
         QTimer.singleShot(400, _sweep)
 
 
+def stop_all(timeout: float = 5.0) -> bool:
+    """4.4: at the program's end. A troubleshooter thread that is still trying an idea
+    is told to stop and is waited for (a thread that speaks to a window while the
+    program is ending can stop it with "closed unexpectedly"). Called from the window's
+    thread (app.stop_troubleshooters). True when no such thread is left running."""
+    import time
+    for dlg, _br, _th in list(_KEEP):
+        try:
+            dlg._cancel.set()
+        except Exception:                                          # noqa: BLE001
+            pass
+    end = time.time() + max(0.0, float(timeout))
+    for _dlg, _br, th in list(_KEEP):
+        try:
+            th.join(max(0.0, end - time.time()))
+        except Exception:                                          # noqa: BLE001
+            pass
+    _KEEP[:] = [e for e in _KEEP if e[2].is_alive()]
+    return not _KEEP
+
+
 class TroubleDialog(QDialog):
     def __init__(self, src, exp, cells, background, t0: int, previous_out: dict, k: int,
                  comp: str, track_kw: dict, overrides: Optional[dict] = None,

@@ -150,8 +150,8 @@ from typing import Dict, List, Optional, Sequence, Tuple
 
 import numpy as np
 import pyqtgraph as pg
-from PySide6.QtCore import (QBuffer, QByteArray, QIODevice, QObject, QSize, QStringListModel, Qt,
-                            QTimer, Signal)
+from PySide6.QtCore import (QBuffer, QByteArray, QEvent, QIODevice, QObject, QSize,
+                            QStringListModel, Qt, QTimer, Signal)
 from PySide6.QtGui import QBrush, QColor, QKeySequence, QPalette, QShortcut
 from PySide6.QtWidgets import (QAbstractItemView, QCheckBox, QColorDialog, QComboBox, QDialog,
                                QFileDialog, QGridLayout, QGroupBox, QHeaderView, QInputDialog,
@@ -217,6 +217,9 @@ LOADING = "loading…"
 LINE_OPTIONS = ["movie", "experiment", "cell line", "all pooled"]
 # 4.4: starred graphs
 STAR_TEXT = "☆ Star this graph"
+# 4.4: the same button where the row of tabs is short (a narrow right side, bigger
+# text, a Mac's wider letters): fewer words, never cut-off ones (_fit_tab_row)
+STAR_TEXTS = (STAR_TEXT, "☆ Star", "☆")
 STARRED_FOLDER = "Starred graphs"         # under the default save folder: Send to Prism
 STAR_PICTURE_W = 520                      # px: the small picture kept with a star
 PICTURE_TYPES = (("png", "PNG picture (*.png)"), ("svg", "SVG picture (*.svg)"),
@@ -1261,7 +1264,11 @@ class CompareWindow(QDialog):
                            "click - find it again under <b>★ Starred</b>, where you can open "
                            "it, use it on other movies, send it to Prism or save its picture.",
             title="Star this graph")
+        self.btn_star.setAccessibleName("Star this graph")
+        self._stars_n = 0
+        self._fitting_tabs = False
         self.tabs.setCornerWidget(self.btn_star, Qt.TopRightCorner)
+        self.tabs.installEventFilter(self)       # (the row of tabs: _fit_tab_row)
         self.tabs.currentChanged.connect(self._page_changed)
         rwrap = QWidget()
         rwl = QVBoxLayout(rwrap)
@@ -4951,8 +4958,44 @@ class CompareWindow(QDialog):
     def _star_count(self) -> int:
         """The Starred page's title says how many there are."""
         n = ST.count()
+        self._stars_n = n
         self.tabs.setTabText(2, f"★ Starred ({n})" if n else "★ Starred")
+        self._fit_tab_row()
         return n
+
+    def _fit_tab_row(self) -> None:
+        """4.4: the three tabs and the star button side by side, every word whole.
+        Where the row is short the button says less - '☆ Star this graph', '☆ Star',
+        '☆' (its hover tip says the rest) - and only then the Starred tab does
+        ('★ Starred (3)' -> '★ 3'). Before, the tabs slid under the button and got
+        arrows (seen on a Mac, and on Windows with bigger text)."""
+        if self._fitting_tabs:
+            return
+        self._fitting_tabs = True
+        try:
+            tb = self.tabs.tabBar()
+            n = self._stars_n
+            shown = self.tabs.isVisible() and self.tabs.width() > 100
+            room = self.tabs.width() if shown else 10 ** 6    # not laid out: all words
+            for tab_text, texts in ((f"★ Starred ({n})" if n else "★ Starred", STAR_TEXTS),
+                                    (f"★ {n}" if n else "★", STAR_TEXTS[1:])):
+                if self.tabs.tabText(2) != tab_text:
+                    self.tabs.setTabText(2, tab_text)
+                for text in texts:
+                    if self.btn_star.text() != text:
+                        self.btn_star.setText(text)
+                    if tb.sizeHint().width() + self.btn_star.sizeHint().width() + 4 <= room:
+                        return
+        finally:
+            self._fitting_tabs = False
+
+    def eventFilter(self, obj, ev) -> bool:                        # noqa: N802
+        if obj is getattr(self, "tabs", None):
+            if ev.type() in (QEvent.Resize, QEvent.Show):
+                self._fit_tab_row()
+            elif ev.type() in (QEvent.FontChange, QEvent.StyleChange):
+                QTimer.singleShot(0, self._fit_tab_row)      # (once the new size is in)
+        return super().eventFilter(obj, ev)
 
     def show_starred(self, select: Optional[str] = None) -> None:
         """Open the Starred page (select: a star's id to select there)."""

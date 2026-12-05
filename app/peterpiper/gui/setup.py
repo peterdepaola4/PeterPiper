@@ -371,6 +371,17 @@ class BigChoice(QPushButton):
     def sub_text(self) -> str:
         return self._sub.text()
 
+    def whole_width(self) -> int:
+        """4.4: the width at which both lines are shown whole (the line under the
+        title is shortened with '...' where there is less room). A window that must
+        never shorten it sets its own width from this."""
+        for lab in (self._title, self._sub):
+            lab.ensurePolished()
+        m = self.layout().contentsMargins()
+        words = max(self._title.sizeHint().width(),
+                    self._sub.fontMetrics().horizontalAdvance(self._sub.text()) + 6)
+        return words + m.left() + m.right() + 4
+
     def set_texts(self, title: Optional[str] = None, sub: Optional[str] = None) -> None:
         if title is not None:
             self._title.setText(title)

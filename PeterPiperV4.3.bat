@@ -8,4 +8,7 @@ if not exist "%~dp0PeterPiper.bat" (
   pause
   exit /b 1
 )
-start "" "%~dp0PeterPiper.bat" %*
+rem Not with "start" (that window would stay open as an empty prompt after
+rem PeterPiper is closed) and not with "call": this line hands this window over to
+rem PeterPiper.bat for good, so this file can be removed while PeterPiper runs.
+"%~dp0PeterPiper.bat" %*

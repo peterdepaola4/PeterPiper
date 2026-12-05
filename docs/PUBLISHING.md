@@ -99,3 +99,26 @@ This puts the address in Help > About PeterPiper, `CITATION.cff`, the manual's c
    and validation; `python _work/changelog.py` (or write the CHANGELOG entry by hand).
 3. Commit, push, release as above. User profiles live in `%USERPROFILE%\PeterPiper data`, so every
    version finds them.
+
+## What keeps "Check for updates" working (do not change these)
+
+Every installed PeterPiper finds and takes a new version by these, so they stay as they are
+in every later version:
+
+- The release's tag is `v<x.y.z>` and it is GitHub's **latest** release (not a draft, not a
+  pre-release). The program reads only `releases/latest`.
+- The release carries one file named `PeterPiperV<x.y>.zip` (built by `build/build_zip.py`;
+  do not rename it), and the one folder inside it is `PeterPiper`.
+- In that folder: `PeterPiper.bat`, `PeterPiper.command` (the shortcuts on people's Desktops
+  and in Applications point at these two names) and `app/RELEASE_FILES.txt` (the build writes
+  it; an update removes old program files by it).
+- `PeterPiperV4.3.bat` / `PeterPiperV4.3.command` stay in the repository. A person who still
+  has 4.3 is told by 4.3 to double-click that name, whatever the newest version is. They only
+  start the real launcher and are removed at the program's first start.
+- Build the zip on one kind of checkout (the releases so far: Windows, `core.autocrlf=true`).
+  The same text with other line endings counts as changed files - an update still works, it
+  only replaces more files.
+- After publishing: in an installed copy of the version before, press *Check for updates* >
+  *Update now*. It must close, open again by itself and show the new version.
+  `dev_tests/test_v44_onefolder.py` checks all of this with made-up releases, and runs the
+  real 4.3 updater on the new zip.

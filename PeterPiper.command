@@ -386,6 +386,9 @@ pp_install() {
         say "  for a few minutes - that is normal, it is still working."
         say "  PeterPiper opens by itself when it is done."
         say ""
+        # 4.4: after an update PeterPiper starts this file as its very last step, so
+        # the copy that is closing may still use the packages for a moment: wait 3 s
+        sleep 3
     else
         say "  $PP_TITLE - first-time setup"
         say "  ---------------------------------"

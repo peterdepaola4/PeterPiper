@@ -1295,9 +1295,148 @@ def part_i():
        and "updater.remove_stand_ins()" in prog)
 
 
+def real_start(wait_s: float = 60.0) -> bool:
+    """Start a launcher for real, the way PeterPiper opens again after an update
+    (updater.restart_if_asked: as a double-click on it - Windows: cmd.exe, Mac:
+    Terminal). The launcher here is a stand-in that only writes a file, in a folder
+    with a space in its name. True when that file appeared."""
+    folder = OUT / "j" / "real start" / "PeterPiper"
+    mark = folder / "started.txt"
+    if WIN:
+        mk(folder / U.LAUNCHERS[0], b'@echo off\r\n> "%~dp0started.txt" echo started\r\n')
+    else:
+        mk(folder / U.LAUNCHERS[1],
+           b'#!/bin/bash\necho started > "$(dirname "$0")/started.txt"\n').chmod(0o755)
+    old_env = os.environ.pop("PETERPIPER_NO_RESTART", None)
+    try:
+        U.ask_restart(folder)
+        if not U.restart_if_asked():
+            return False
+        end = time.time() + wait_s
+        while time.time() < end and not mark.exists():
+            time.sleep(0.2)
+        return mark.exists()
+    finally:
+        if old_env is not None:
+            os.environ["PETERPIPER_NO_RESTART"] = old_env
+
+
+def part_j():
+    """4.4: the copy that was updated opens no further window; the launchers wait a
+    moment before they change packages after an update; the launcher really starts."""
+    import types
+    from peterpiper import app as PROGRAM
+    folder = OUT / "j" / "PeterPiper"
+    old_env = os.environ.get("PETERPIPER_NO_RESTART")
+    os.environ["PETERPIPER_NO_RESTART"] = "1"          # nothing is started by these checks
+
+    class UI:
+        """run_loop's windows, made up: `update_in` says in which window the update is
+        done; `leave` is what the analysis window leaves when it closes."""
+
+        def __init__(self, update_in="", leave=None):
+            self.calls, self.update_in, self.leave = [], update_in, dict(leave or {})
+
+        def start(self, preload):
+            self.calls.append("start")
+            if len(self.calls) > 6:
+                raise RuntimeError("the loop went on")
+            if self.update_in == "start":
+                U.ask_restart(folder)
+            return types.SimpleNamespace(switch_user=False, open_run=None,
+                                         result_tuple=("src", "exp", "s")), True
+
+        def prepare(self, nd2):
+            self.calls.append("prepare")
+            return "src", "exp", "s"
+
+        def analyse(self, src, exp, s, run):
+            self.calls.append("analyse")
+            if self.update_in == "analyse":
+                U.ask_restart(folder)
+            back = self.leave.pop("go_back", False)
+            return types.SimpleNamespace(go_back=back, **self.leave), 0
+
+        def pick_user(self):
+            return True
+
+        def error(self, *a):
+            self.calls.append("error")
+
+    try:
+        usual = UI(leave={"go_back": True})
+        PROGRAM.run_loop(usual)
+        ok("J without an update 'Choose another file' goes back to the start window, as before",
+           usual.calls == ["start", "analyse", "start", "analyse"], str(usual.calls))
+        a = UI("analyse", {"go_back": True})
+        ra = PROGRAM.run_loop(a)
+        waits = PROGRAM.update_waits()
+        U.restart_if_asked()
+        ok("J updated in the analysis window: when that window closes this copy ends - it does "
+           "not go back to the start window (its files on the disk are the new version's)",
+           a.calls == ["start", "analyse"] and ra == 0 and waits, str(a.calls))
+        b = UI("analyse", {"next_request": {"nd2": "next.nd2", "run": None}})
+        PROGRAM.run_loop(b)
+        U.restart_if_asked()
+        ok("J ... and it does not open the next movie of a queue either",
+           b.calls == ["start", "analyse"], str(b.calls))
+        c = UI("start")
+        rc = PROGRAM.run_loop(c)
+        U.restart_if_asked()
+        ok("J updated in the start window: no analysis window is opened after it",
+           c.calls == ["start"] and rc == 0 and not PROGRAM.update_waits(), str(c.calls))
+    finally:
+        U.restart_if_asked()
+        if old_env is None:
+            os.environ.pop("PETERPIPER_NO_RESTART", None)
+        else:
+            os.environ["PETERPIPER_NO_RESTART"] = old_env
+    bat = BAT.read_bytes().decode("utf-8")
+    cmd = CMD.read_bytes().decode("utf-8")
+    wait_bat = '"%SystemRoot%\\System32\\ping.exe" -n 4 127.0.0.1 >nul 2>&1\r\n:findpython'
+    i = cmd.index("PeterPiper was updated - getting")
+    ok("J (static) both launchers wait 3 seconds before they get packages after an update (the "
+       "copy that is closing may still use them) - never at a usual start",
+       wait_bat in bat and bat.index(":updatedtext") < bat.index(wait_bat)
+       and bat.count("ping.exe") == 1
+       and "        sleep 3\n    else\n" in cmd[i:cmd.index("first-time setup", i)]
+       and len(re.findall(r"(?m)^\s*sleep 3$", cmd)) == 1)
+    if WIN:
+        ok("J run for real: after an update the launcher is started as by a double-click (a "
+           "stand-in launcher that only writes a file; folder name with a space)", real_start())
+        # the file 4.3's update message names, run for real in cmd.exe next to a made-up
+        # PeterPiper.bat: it writes what it was given, removes the stand-in (as the
+        # program does when it starts), says one more line and ends with its own code
+        sf = OUT / "j" / "stand in & (x)" / "PeterPiper"
+        standin = mk(sf / U.STAND_INS[0], (REPO / U.STAND_INS[0]).read_bytes())
+        mk(sf / U.LAUNCHERS[0], b'@echo off\r\n> "%~dp0started.txt" echo started %*\r\n'
+                                b'del "%~dp0PeterPiperV4.3.bat"\r\necho still running\r\nexit /b 7\r\n')
+        p = subprocess.run(["cmd.exe", "/d", "/c", "call", str(standin), "one", "two words"],
+                           stdin=subprocess.DEVNULL, capture_output=True, timeout=60)
+        mark = sf / "started.txt"
+        text = mark.read_text(encoding="mbcs", errors="replace").strip() if mark.exists() else ""
+        said = (p.stdout + p.stderr).decode("mbcs", "replace").strip()
+        ok("J run for real: PeterPiperV4.3.bat (the file 4.3's message names) hands its own "
+           "window over to the PeterPiper.bat of its folder, with what it was given (folder "
+           "name with a space, '&' and brackets)", text == 'started one "two words"', repr(text))
+        ok("J ... in the SAME window, to the end: the launcher goes on after it removed the "
+           "stand-in, and its exit code is the window's (no second window is opened - one "
+           "opened with 'start' stays open as an empty prompt when PeterPiper is closed)",
+           said == "still running" and p.returncode == 7 and not standin.exists()
+           and "start " not in (REPO / U.STAND_INS[0]).read_text(encoding="utf-8").replace(
+               '"start"', ""), (said, p.returncode))
+    else:
+        print("SKIP J the real start of a launcher (it opens a Terminal window on a Mac: run it "
+              "with  python dev_tests/test_v44_onefolder.py --real-start)")
+
+
 def main():
+    if "--real-start" in sys.argv[1:]:
+        done = real_start()
+        print(("PASS " if done else "FAIL ") + "the launcher was started as by a double-click")
+        return 0 if done else 1
     for part in (part_a, part_b, part_c, part_d, part_e, part_f, part_f2, part_g_static, part_g_bat,
-                 part_g_command, part_h, part_i):
+                 part_g_command, part_h, part_i, part_j):
         try:
             part()
         except Exception as exc:                                   # noqa: BLE001

@@ -159,6 +159,9 @@ echo   for a few minutes - that is normal, it is still working.
 echo   PeterPiper opens by itself when it is done.
 echo.
 title PLEASE WAIT - PeterPiper is getting its packages - do not close this window
+rem 4.4: after an update PeterPiper starts this file as its very last step, so
+rem the copy that is closing may still hold the packages for a moment: wait 3 s
+"%SystemRoot%\System32\ping.exe" -n 4 127.0.0.1 >nul 2>&1
 :findpython
 
 rem ---- find 64-bit Python: 3.11 - 3.14 first, because the exact tested

@@ -201,6 +201,11 @@ def main() -> int:
     from .gui.widgets import app_icon
     app.setWindowIcon(app_icon())
     _install_excepthook(app)
+    try:                                  # 4.4: 4.3's stand-in launchers did their job
+        from . import updater
+        updater.remove_stand_ins()
+    except Exception:                                              # noqa: BLE001
+        pass
     # 4.3: the mouse wheel never changes a dropdown / number box by accident (the
     # image's wheel - ROI size, zoom - and graph zoom are not touched)
     from .gui.widgets import install_wheel_guard
@@ -268,6 +273,11 @@ def main() -> int:
         tasks.center().shutdown(5)
         stop_workers()
         delete_closed_windows()
+        try:                              # 4.4: after an update, open again by itself
+            from . import updater
+            updater.restart_if_asked()
+        except Exception:                                          # noqa: BLE001
+            pass
 
 
 def _job_words(active) -> str:

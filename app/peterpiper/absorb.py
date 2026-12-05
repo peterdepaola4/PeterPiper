@@ -180,7 +180,13 @@ def _program_version(folder: Path) -> Optional[Tuple[int, int]]:
     try:
         if not (folder / "app" / "peterpiper").is_dir():
             return None
-        for n in os.listdir(folder):
+        names = os.listdir(folder)
+        # 4.4: a folder with PeterPiper.bat / .command is the one-folder program (4.4
+        # or newer), never an older version - also when 4.3's stand-in launchers
+        # (updater.STAND_INS) are still in it (a copy that was never started)
+        if any(n.lower() in ("peterpiper.bat", "peterpiper.command") for n in names):
+            return None
+        for n in names:
             m = BAT_RE.match(n)
             if m:
                 return int(m.group(1)), int(m.group(2))

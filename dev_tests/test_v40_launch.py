@@ -708,11 +708,13 @@ def part_h():
     import peterpiper
     # 4.4 one folder: the launchers carry no version (was: PeterPiperV4.3.bat / .command)
     ok("H the version is in APP_NAME / __version__ only; the launchers are PeterPiper.bat / "
-       ".command and no versioned launcher is left",
+       ".command; with a version only 4.3's two stand-ins (they start those)",
        re.fullmatch(r"PeterPiperV\d+\.\d+", peterpiper.APP_NAME) is not None
        and peterpiper.__version__.startswith(peterpiper.APP_NAME[len("PeterPiperV"):] + ".")
        and BAT.name == "PeterPiper.bat" and CMD.name == "PeterPiper.command"
-       and not list(REPO.glob("PeterPiperV*.bat")) and not list(REPO.glob("PeterPiperV*.command")))
+       and sorted(f.name for f in list(REPO.glob("PeterPiperV*.bat"))
+                  + list(REPO.glob("PeterPiperV*.command")))
+       == ["PeterPiperV4.3.bat", "PeterPiperV4.3.command"])
     cmd = CMD.read_text(encoding="ascii")
     code = "\n".join(ln for ln in cmd.splitlines() if not ln.lstrip().startswith("#"))
     # 4.4 one folder: was "the .command reuses an identical install newest first ..."

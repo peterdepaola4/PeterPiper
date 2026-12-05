@@ -118,8 +118,10 @@ guide and a 1-minute movie for new users come with the program (item 11).
    - *Check for updates* updates PeterPiper in its own folder. The window says how many
      program files will be replaced, added or removed, and: "Your data is never
      touched. The files that were replaced are kept in _update_backup." Then:
-     "PeterPiper was updated (N file(s)). Close PeterPiper and start it again to use
-     the new version."
+     "PeterPiper was updated (N file(s)). It closes now and opens again by itself."
+     Nothing more to click: PeterPiper closes (an open analysis is saved or asked
+     about as on every close), its launcher window opens, installs anything new and
+     brings you back to the start window.
    - If the new version needs other packages, the next start shows "PeterPiper was
      updated - getting the packages it needs (a few minutes, once)", gets only the
      packages that changed into the same install (it needs internet), then opens.
@@ -136,8 +138,11 @@ guide and a 1-minute movie for new users come with the program (item 11).
      installs once (about 5 minutes, internet).
    - Coming from 4.3 (or 4.0 - 4.2): their *Check for updates* unpacks 4.4 as a new
      folder `PeterPiper` next to the old `PeterPiperV4.3` folder and opens it. The 4.3
-     message names a file `PeterPiperV4.3.bat`; the file to double-click in the new
-     folder is `PeterPiper.bat` (Mac: `PeterPiper.command`). The Desktop / Start-menu
+     message names a file `PeterPiperV4.3.bat` (Mac: `PeterPiperV4.3.command`): the new
+     folder has a small file of that name, which only starts `PeterPiper.bat` /
+     `PeterPiper.command` and is removed once PeterPiper has started (4.3 itself cannot
+     be changed any more, so that one double-click stays; 4.0 - 4.2 name their own
+     file: double-click `PeterPiper.bat` / `PeterPiper.command`). The Desktop / Start-menu
      shortcut (Mac: PeterPiper in Applications) then starts the new folder, and 4.4
      offers to take the older versions in, as before. Users, settings and runs are
      shared as before (`PeterPiper data`).
@@ -174,7 +179,7 @@ guide and a 1-minute movie for new users come with the program (item 11).
 
 New developer tests: `test_v44_stars.py` (124 checks), `test_v44_teach.py` (86),
 `test_v44_admin.py` (167), `test_v44_themegift.py` (27), `test_v44_times.py` (83),
-`test_v44_onefolder.py` (102), `test_v44_look.py` (126) and `test_v44_firstlook.py`
+`test_v44_onefolder.py` (114), `test_v44_look.py` (126) and `test_v44_firstlook.py`
 (12).
 
 ## PeterPiper 4.3.0 (2026-12-04)

@@ -663,11 +663,18 @@ def part_o(app, d):
     said = []
     real = QMessageBox.information
     QMessageBox.information = staticmethod(lambda *a, **k: said.append(a[2]))
+    # this computer's own older versions are no part of the check: with one that can be
+    # taken in, 'older' opens the take-in window, which waits for a click (the suite
+    # then never ends)
+    from peterpiper import absorb as AB
+    real_offer = AB.to_offer
+    AB.to_offer = lambda *a, **k: []
     try:
         r1 = FW.moved(dlg)
         r2 = FW.older(dlg)
     finally:
         QMessageBox.information = real
+        AB.to_offer = real_offer
     ok("O nothing moved: says so, asks for no folder", r1 is False and "nothing was moved"
        in said[0], said[:1])
     ok("O an older PeterPiper (also the Mac app): everything is already here - and where",

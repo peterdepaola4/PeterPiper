@@ -99,18 +99,34 @@ def _zip(parent, asset) -> str:
         r = U.apply_in_place(z, folder, p)
         done = len(r["replaced"]) + len(r.get("removed", []))
         QMessageBox.information(parent, "Check for updates",
-                                f"PeterPiper was updated ({done} file(s)). Close PeterPiper and "
-                                f"start it again to use the new version.{note}")
+                                f"PeterPiper was updated ({done} file(s)). It closes now and "
+                                f"opens again by itself.{note}")
+        _restart(parent, folder)
         return "updated"
     dest = U.unpack_new_folder(z, folder)
     QMessageBox.information(
         parent, "Check for updates",
         f"The new version is a separate install ({p['why']}), so it was unpacked next to "
-        f"this one:\n{dest}\n\nStart it with the .bat file (Windows) or the .command file "
-        "(Mac) in that folder (the first start installs its packages, about 5 minutes). Your "
-        "users and runs are shared; this version stays as it is.")
-    W.open_path(str(dest))
+        f"this one:\n{dest}\n\nThis version closes now and the new one opens by itself (its "
+        "first start installs its packages, about 5 minutes). Your users and runs are "
+        "shared; this version stays as it is.")
+    _restart(parent, dest)
     return "unpacked"
+
+
+def _restart(parent, folder) -> None:
+    """4.4: nothing more to click after 'Go ahead': this program closes (an analysis
+    that is open is saved or asked about as on every close) and, as its last step,
+    starts the launcher of `folder`, which installs what is new and opens the start
+    window. If the window stays open (the close was cancelled), the new version
+    opens when PeterPiper is closed."""
+    U.ask_restart(Path(folder))
+    win = parent.window() if parent is not None else None
+    if win is None:
+        return
+    from PySide6.QtCore import QTimer
+    from PySide6.QtWidgets import QDialog
+    QTimer.singleShot(0, win.reject if isinstance(win, QDialog) else win.close)
 
 
 _windows = _zip                             # the 1.x name

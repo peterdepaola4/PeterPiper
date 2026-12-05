@@ -110,7 +110,9 @@ def part_a():
     ok("A the launcher: PeterPiper.bat, the one install folder .PeterPiper, the version "
        "from the program",
        'set "HOME_DIR=%USERPROFILE%\\.PeterPiper"' in bat and "title PeterPiper %PPVER%" in bat
-       and '"%%A"=="__version__"' in bat and not (REPO / "PeterPiperV4.3.bat").exists())
+       and '"%%A"=="__version__"' in bat
+       # PeterPiperV4.3.bat is only the stand-in for 4.3's update message: it starts this one
+       and "stand-in-for-peterpiper" in (REPO / "PeterPiperV4.3.bat").read_text(encoding="ascii"))
     q = (REPO / "READ ME.txt").read_text(encoding="utf-8")
     c = (REPO / "CITATION.cff").read_text(encoding="utf-8")
     ok("A quick start and citation: PeterPiper 4.4 (formerly PD4nav)",

@@ -65,6 +65,13 @@ LAUNCHERS = (f"{FOLDER}.bat", f"{FOLDER}.command")
 # the list of a release's files, written into the zip by build/build_zip.py
 MANIFEST = "app/RELEASE_FILES.txt"
 REQUIREMENTS = ("app/requirements.txt", "app/requirements-compatible.txt")
+# 4.4: PeterPiper 4.3's own message after it unpacked a newer version says "Start it
+# with PeterPiperV4.3.bat (Mac: .command) in that folder" - 4.3 is out and cannot be
+# changed. So the zip carries these two small stand-ins, which only start the real
+# launcher. They are removed at the program's first start (remove_stand_ins) and an
+# update in place never puts them back (plan).
+STAND_INS = ("PeterPiperV4.3.bat", "PeterPiperV4.3.command")
+STAND_IN_MARK = "stand-in-for-peterpiper"
 # never written by an update, whatever a zip contains
 PROTECTED = re.compile(r"(^|/)(_out|_work|_home|out|logs?|_update_backup|\.git|__pycache__)(/|$)"
                        r"|\.lnk$|\.pyc$", re.I)
@@ -279,6 +286,8 @@ def plan(zpath: Path, folder: Path) -> dict:
     for rel, zi in files.items():
         if PROTECTED.search(rel):
             continue
+        if same_folder and rel in STAND_INS:
+            continue                    # only for a fresh unpack by 4.3 (see STAND_INS)
         local = folder / rel
         if not local.exists():
             new.append(rel)
@@ -290,6 +299,69 @@ def plan(zpath: Path, folder: Path) -> dict:
                 "removed": _removed(z, files, folder), "packages": packages, "why": ""}
     return {"mode": "new_folder", "top": top, "changed": sorted(changed), "new": sorted(new),
             "removed": [], "packages": packages, "why": "its program folder is new"}
+
+
+def remove_stand_ins(folder: Optional[Path] = None) -> List[str]:
+    """Remove the stand-in launchers (STAND_INS) from a zip install: they did their
+    one job when this program started. Only a file that is such a stand-in (its own
+    mark is in it) is removed; a developer copy is never changed. Best effort;
+    returns the names removed."""
+    out: List[str] = []
+    try:
+        f = Path(folder) if folder is not None else program_folder()
+        if kind_of_install(f) != "zip" or not any((f / n).is_file() for n in LAUNCHERS):
+            return out
+        for name in STAND_INS:
+            p = f / name
+            try:
+                if (p.is_file() and p.stat().st_size < 4096
+                        and STAND_IN_MARK in p.read_text(encoding="utf-8", errors="replace")):
+                    p.unlink()
+                    out.append(name)
+            except OSError:
+                continue
+    except Exception:                                              # noqa: BLE001
+        pass
+    return out
+
+
+# ------------------------------------------------------------- start again by itself
+_restart_from: Optional[Path] = None
+
+
+def ask_restart(folder: Path) -> None:
+    """After an update: when this program has ended, start the launcher of `folder`
+    (app.main does it as its very last step - the packages cannot be changed while
+    this program still uses them)."""
+    global _restart_from
+    _restart_from = Path(folder)
+
+
+def restart_asked() -> Optional[Path]:
+    return _restart_from
+
+
+def start_launcher(folder: Path) -> bool:
+    """Start the launcher of a program folder in its own window (Windows:
+    PeterPiper.bat, Mac: PeterPiper.command in Terminal). It installs what is new and
+    opens the start window. False when it could not be started.
+    PETERPIPER_NO_RESTART=1 (tests): nothing is started."""
+    if str(os.environ.get("PETERPIPER_NO_RESTART", "")).strip() not in ("", "0"):
+        return False
+    try:
+        launcher = Path(folder) / LAUNCHERS[1 if platforms._mac(None) else 0]
+        if not launcher.is_file():
+            return False
+        return bool(platforms.open_path(launcher))    # as a double-click on it
+    except Exception:                                              # noqa: BLE001
+        return False
+
+
+def restart_if_asked() -> bool:
+    """app.main's last step: start the updated program, once."""
+    global _restart_from
+    folder, _restart_from = _restart_from, None
+    return start_launcher(folder) if folder is not None else False
 
 
 def _is_launcher(rel: str) -> bool:

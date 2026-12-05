@@ -129,7 +129,9 @@ jobs:
         run: |
           mkdir -p "$RUNNER_TEMP/Peter Piper test"
           ditto -x -k dl/*.zip "$RUNNER_TEMP/Peter Piper test"
-          L=$(ls "$RUNNER_TEMP/Peter Piper test"/*/*.command)
+          # the one launcher by its name: the folder also holds the small stand-in
+          # PeterPiperV4.3.command (4.3's update message names it), tried in step 3
+          L=$(ls "$RUNNER_TEMP/Peter Piper test"/*/PeterPiper.command)
           echo "LAUNCHER=$L" >> "$GITHUB_ENV"
           ls -l "$L"
           test -x "$L" || { echo "::error::the .command lost its executable bit"; exit 1; }
@@ -151,6 +153,13 @@ jobs:
           export HOME="$RUNNER_TEMP/fresh home"
           PETERPIPER_INSTALL_ONLY=1 "$LAUNCHER" </dev/null | tee "$RUNNER_TEMP/again.txt"
           grep -q "Already installed" "$RUNNER_TEMP/again.txt"
+          # (4.4) the stand-in a 4.3 user double-clicks after the update: it only starts
+          # the launcher, so it must end the same way
+          S="$(dirname "$LAUNCHER")/PeterPiperV4.3.command"
+          test -x "$S" || { echo "::error::the stand-in .command is not executable"; exit 1; }
+          bash -n "$S"
+          PETERPIPER_INSTALL_ONLY=1 "$S" </dev/null | tee "$RUNNER_TEMP/standin.txt"
+          grep -q "Already installed" "$RUNNER_TEMP/standin.txt"
       - name: 3b. (4.4) After an update with another package list - packages into the same install
         run: |
           export HOME="$RUNNER_TEMP/fresh home"
@@ -253,7 +262,7 @@ jobs:
         run: |
           $dest = Join-Path $env:RUNNER_TEMP "Peter Piper test"
           Expand-Archive -Path (Get-ChildItem dl\*.zip).FullName -DestinationPath $dest
-          $bat = (Get-ChildItem -Path $dest -Filter *.bat -Recurse | Select-Object -First 1).FullName
+          $bat = (Get-ChildItem -Path $dest -Filter PeterPiper.bat -Recurse | Select-Object -First 1).FullName
           "LAUNCHER=$bat" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
           "PETERPIPER_HOME=$(Join-Path $env:RUNNER_TEMP 'fresh home')" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
       - name: 2. Install from the pins in a fresh install folder (${{ matrix.mode }})

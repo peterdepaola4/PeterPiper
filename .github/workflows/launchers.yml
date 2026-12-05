@@ -219,10 +219,11 @@ jobs:
           done
           # the 4.x suites: reported (some of their checks time things, and these
           # shared machines are slow - a failure here is looked at, not a stop)
-          for f in dev_tests/test_v40_*.py dev_tests/test_v41_*.py dev_tests/test_v42_*.py dev_tests/test_v43_*.py; do
+          for f in dev_tests/test_v40_*.py dev_tests/test_v41_*.py dev_tests/test_v42_*.py dev_tests/test_v43_*.py dev_tests/test_v44_*.py; do
             [ -f "$f" ] || continue
             t=$(basename "$f" .py)
             [ "$t" = "test_v40_launch" ] && continue    # step 5
+            [ "$t" = "test_v44_onefolder" ] && continue # step 5
             [ "$t" = "test_v41_batch" ] && continue     # compares with one PC's 4.0.1 numbers
             one "$t" may || echo "::warning::$t failed on macOS"
           done

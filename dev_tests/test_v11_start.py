@@ -270,6 +270,22 @@ def part_a():
     pump(0.4)
     bad = scroll_report(d, 1366, 768)
     ok("A empty start screen at 1366 x 768: no scroll bars", not bad, "; ".join(bad))
+    # 4.5: the bottom row's two words step aside on a screen with no room for them
+    # (a Mac's wider letters) - whole or not at all; the row never widens the window
+    words = (d.lbl_text_size, d.lbl_theme)
+    foot = d.lbl_theme.parentWidget()
+    room = foot.width() >= foot.sizeHint().width()
+    ms = d.layout().totalMinimumSize()
+    ok("A 4.5 1366 px: 'Text size' and 'Theme' are shown whole when the bottom row has "
+       "room for them (it has on Windows), else they step aside",
+       (all(x.shown() for x in words) if room else not all(x.shown() for x in words))
+       and all(x.width() >= x.sizeHint().width() for x in words if x.shown())
+       and (room or sys.platform != "win32")
+       and d.cmb_theme.width() >= d.cmb_theme.minimumSizeHint().width(),
+       f"room {room}, row {foot.width()} of {foot.sizeHint().width()}, "
+       f"window smallest {ms.width()}")
+    ok("A 4.5 ... and without them the window could be at least 60 px narrower than 1366",
+       ms.width() <= 1366 - 60, f"smallest {ms.width()} x {ms.height()}")
     d.grab().save(str(SHOTS / "start_empty_1366x768_dark.png"))
     d.reject()
 

@@ -788,8 +788,9 @@ def part_l():
             wait_for(lambda: d.server_panel.health is not None, 5)
             pump(0.2)
             bad = scroll_report(d, w, h)
+            ms = d.layout().totalMinimumSize()         # 4.5: the room left is printed
             ok(f"L {theme} {w}x{h}: the 'Lab folder & backup' tab - no scroll bars",
-               not bad, "; ".join(bad))
+               not bad, "; ".join(bad) or f"smallest {ms.width()} x {ms.height()}")
             if w == 1366 and h == 768:
                 d.grab().save(str(SHOTS / f"v40_start_lab_tab_{theme}.png"))
             if theme == "midnight" and h == 768:

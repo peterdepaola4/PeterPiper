@@ -152,6 +152,68 @@ def part_a():
     ok("A 4.4 ... with no explanation at all (no hover on them, none on the dots)",
        all(not r[3] for r in lock) and not more.toolTip() and more.text() == TH.LOCK
        and not more.isHidden() and not more.icon().isNull())
+    # 4.5: the box is as wide as the names that can be chosen; the open list shows
+    # every name in full (the start window's bottom row fits 1366 px on a Mac too)
+    fm = cmb.fontMetrics()
+    wide = [fm.boundingRect(cmb.itemText(i)).width() for i in range(cmb.count())]
+    mine = max(w for i, w in enumerate(wide) if cmb.itemData(i))
+    plain = QComboBox.sizeHint(cmb).width()
+    ok("A 4.5 the theme box is as wide as the names that can be chosen, not the locked ones",
+       max(wide) > mine and cmb.sizeHint().width() == plain - (max(wide) - mine)
+       and cmb.minimumSizeHint().width() <= cmb.sizeHint().width(),
+       (plain, cmb.sizeHint().width(), max(wide), mine))
+    cmb.show()
+    cmb.resize(cmb.sizeHint())
+    cmb.showPopup()
+    pump(0.15)
+    view = cmb.view()
+    ok("A 4.5 ... and the open list is as wide as before: every name in full",
+       view.isVisible() and view.width() >= plain - 4 and view.width() > cmb.width()
+       and view.viewport().width() >= max(wide) + cmb.iconSize().width() + 30
+       and view.horizontalScrollBar().maximum() == 0,
+       (view.width(), view.viewport().width(), plain, cmb.width()))
+    view.window().grab().save(str(SHOTS / "v45_theme_list_open.png"))
+    cmb.hidePopup()
+    pump(0.05)
+    cmb.hide()
+    # 4.5: a word that steps aside when its row has no room (the start window's
+    # bottom row: 'Text size', 'Theme') - shown whole or not at all, never cut off
+    row = QWidget()
+    rl = QHBoxLayout(row)
+    rl.setContentsMargins(0, 0, 0, 0)
+    word, btn = W.RoomLabel("Text size"), QPushButton("A-")
+    rl.addWidget(word)
+    rl.addWidget(btn)
+    row.show()
+    full = row.sizeHint()
+    row.resize(full)
+    pump(0.1)
+    plain_w = QLabel("Text size").sizeHint().width()
+    ok("A 4.5 a word with room looks like any label: shown whole, as wide as a label",
+       word.shown() and word.text() == "Text size" and word.width() >= plain_w
+       and word.sizeHint().width() == plain_w
+       and row.minimumSizeHint().width() == full.width() - plain_w,
+       (word.width(), plain_w, full.width(), row.minimumSizeHint().width()))
+    row.resize(full.width() - 6, full.height())
+    pump(0.1)
+    ok("A 4.5 six pixels too few: the word steps aside, the button keeps its size",
+       not word.shown() and btn.isVisible() and btn.width() == btn.sizeHint().width()
+       and row.width() == full.width() - 6, (word.width(), btn.width(), row.width()))
+    row.resize(full.width() + 40, full.height())
+    pump(0.1)
+    ok("A 4.5 ... and comes back when there is room again", word.shown())
+    TH.apply(APP, "midnight", 13.0)                      # bigger text: the row is told
+    pump(0.15)
+    big = row.sizeHint()
+    row.resize(big)
+    pump(0.1)
+    ok("A 4.5 bigger text: the word asks for more room and is shown whole in it",
+       big.width() > full.width() and word.shown()
+       and word.width() >= QLabel("Text size").sizeHint().width(),
+       (full.width(), big.width(), word.width()))
+    TH.apply(APP, "midnight", 10.0)
+    row.close()
+    pump(0.1)
     cmb.setCurrentIndex(cmb.count() - 1)                 # a locked row cannot be taken
     ok("A 4.4 a locked theme cannot be chosen (the theme stays)",
        TH.current().name == "midnight")

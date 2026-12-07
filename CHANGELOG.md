@@ -100,8 +100,11 @@ graph again.
    is not in the zip.
 9. **Smaller things.** A run made in 4.5 keeps which cells were added or removed by
    hand. Compare reads a movie's cell type from the run when Smart detect kept one.
-   The start window has no room for a further button at 1366 px, so the foot row is a
-   little tighter.
+   The start window's foot row has one more button (Addons), so it is a little
+   tighter: the theme box is only as wide as the names you can choose (the open list
+   still shows every name in full), and on a screen with no room for them the words
+   "Text size" and "Theme" step aside - so the window fits a 1366 px screen with a
+   Mac's wider letters too.
 
 Checked by nine new developer suites (`dev_tests/test_v45_*.py`, 716 checks, on
 made-up movies and names only) and the full list of 68 suites. The launcher's "no
@@ -110,9 +113,12 @@ downloaded, its SHA-256 is checked against the published one, uv's Python is fou
 a folder whose name has `&` and brackets, the packages install and the self-test
 passes. The update was tried with the released PeterPiper 4.4 and its own updater:
 42 program files replaced or added, none removed, no packages fetched, and its
-folder afterwards equal to this release file for file. Not tried by a person: Smart detect on real movies from start to end, Tab /
-Shift+Tab and dragging with a real keyboard and mouse, a real cloud drive or lab
-network folder, and a sub-experiment graph opened in Prism.
+folder afterwards equal to this release file for file. GitHub's computers
+installed the zip and passed its self-test on Windows and on both kinds of Mac, each
+with Python and through uv. Not tried by a person: Smart detect on real movies from
+start to end, Tab / Shift+Tab and dragging with a real keyboard and mouse, a real
+cloud drive or lab network folder, a sub-experiment graph opened in Prism, and
+anything on a real Mac screen.
 
 ## PeterPiper 4.4.0 (2026-12-04)
 

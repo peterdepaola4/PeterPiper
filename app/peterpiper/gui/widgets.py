@@ -833,12 +833,58 @@ class FontScaler(QObject):
             apply_font_pt(pt)
 
 
-def text_size_row(get_pt: Callable[[], float], set_pt: Callable[[float], None]) -> QWidget:
-    """'Text size  [A-] [A+] [Reset]' - bigger / smaller text for the whole app."""
+class RoomLabel(QWidget):
+    """4.5: a word in a crowded row ('Text size' and 'Theme' in the start window's
+    bottom row) that steps aside when the row has no room for it. What it names
+    stays, with its hover text. So the row can be as narrow as its buttons - a
+    1366 px screen with a Mac's wider letters - and the word is shown whole or not
+    at all, never cut off. Wherever there is room it looks like any other label."""
+
+    def __init__(self, word: str) -> None:
+        super().__init__()
+        self._lab = QLabel(word, self)
+        self._hint = self._lab.sizeHint()
+
+    def text(self) -> str:
+        return self._lab.text()
+
+    def shown(self) -> bool:
+        """Is the word on screen now (False: it stepped aside)?"""
+        return self.isVisible() and not self._lab.isHidden()
+
+    def sizeHint(self) -> QSize:                              # noqa: N802
+        return self._lab.sizeHint()
+
+    def minimumSizeHint(self) -> QSize:                       # noqa: N802
+        return QSize(0, self._lab.minimumSizeHint().height())
+
+    def _place(self) -> None:
+        need = self._lab.sizeHint().width()
+        self._lab.setGeometry(0, 0, need, self.height())
+        self._lab.setVisible(self.width() >= need)
+
+    def resizeEvent(self, ev) -> None:                        # noqa: N802
+        super().resizeEvent(ev)
+        self._place()
+
+    def event(self, ev) -> bool:                              # noqa: N802
+        if ev.type() == QEvent.LayoutRequest:    # the word's own size changed (text
+            hint = self._lab.sizeHint()          # size, theme): the row is told once
+            if hint != self._hint:
+                self._hint = hint
+                self.updateGeometry()
+            self._place()
+        return super().event(ev)
+
+
+def text_size_row(get_pt: Callable[[], float], set_pt: Callable[[float], None],
+                  label: Optional[QWidget] = None) -> QWidget:
+    """'Text size  [A-] [A+] [Reset]' - bigger / smaller text for the whole app.
+    label: another widget for the words (4.5: a RoomLabel in the start window)."""
     w = QWidget()
     lay = QHBoxLayout(w)
     lay.setContentsMargins(0, 0, 0, 0)
-    lay.addWidget(QLabel("Text size"))
+    lay.addWidget(label if label is not None else QLabel("Text size"))
     for label, step in (("A-", -1.0), ("A+", 1.0), ("Reset", 0.0)):
         b = QPushButton(label)
         b.setToolTip("Make all text smaller / larger. Remembered for next time.")

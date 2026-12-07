@@ -437,6 +437,25 @@ class ThemeCombo(QComboBox):
         if self.currentData():
             TH.switch(self.currentData(), self._settings())
 
+    def _own_width(self, hint: QSize) -> QSize:
+        """4.5: the box is as wide as the longest name that can be CHOSEN. The locked
+        names are only ever read in the open list (which Qt opens as wide as its
+        longest line, whatever the box's width), so they must not widen the start
+        window's bottom row - with a Mac's wider letters the row no longer fitted a
+        1366 px screen."""
+        fm = self.fontMetrics()
+        every = [fm.boundingRect(self.itemText(i)).width() for i in range(self.count())]
+        own = [w for i, w in enumerate(every) if self.itemData(i)]
+        if not own:
+            return hint
+        return QSize(hint.width() - max(0, max(every) - max(own)), hint.height())
+
+    def sizeHint(self) -> QSize:                              # noqa: N802
+        return self._own_width(super().sizeHint())
+
+    def minimumSizeHint(self) -> QSize:                       # noqa: N802
+        return self._own_width(super().minimumSizeHint())
+
     def showEvent(self, ev) -> None:                          # noqa: N802
         self.refill()
         super().showEvent(ev)
@@ -1072,10 +1091,15 @@ class SetupDialog(QDialog):
         self.task_status = _task_status(self)       # 4.0: what runs in the background
         if self.task_status is not None:
             lay.addWidget(self.task_status)
-        size_row = W.text_size_row(lambda: self.settings.ui_font_pt, self._set_text_size)
+        # 4.5: the two words of this row step aside on a screen with no room for them
+        # (1366 px with a Mac's wider letters) - the row never widens the window
+        self.lbl_text_size = W.RoomLabel("Text size")
+        size_row = W.text_size_row(lambda: self.settings.ui_font_pt, self._set_text_size,
+                                   self.lbl_text_size)
         size_row.layout().setSpacing(4)             # 4.5: room for the Addons button
         lay.addWidget(size_row)
-        lay.addWidget(QLabel("Theme"))
+        self.lbl_theme = W.RoomLabel("Theme")
+        lay.addWidget(self.lbl_theme)
         self.cmb_theme = ThemeCombo(lambda: self.settings)
         lay.addWidget(self.cmb_theme)
         self.theme_more = ThemeMore(self.cmb_theme)   # 4.4: more colours, locked

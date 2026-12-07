@@ -475,6 +475,14 @@ def answer(dlg, log, stop_at=None):
     """One movie's questions, answered as a user who keeps bright nuclei and leaves
     dim ones out. log gets one entry per question."""
     w = dlg.w
+    # the card is asked the moment the cells start being followed: noted right then
+    # (a fast computer has followed a small test movie before this loop looks)
+    ask_card = dlg._ask_card
+
+    def ask_card_noted():
+        STATE.setdefault("card_asked", {}).setdefault(dlg.info["name"], w._busy_now())
+        ask_card()
+    dlg._ask_card = ask_card_noted
     dlg.show()
     t0 = time.time()
     seen_busy, first = [], None
@@ -538,7 +546,7 @@ def answer(dlg, log, stop_at=None):
                      uses=card.uses(), nm=[r["nm"].text() for r in card.rows],
                      dots=[r["colour"] for r in card.rows], shot=dlg.grab(),
                      bold=[r["lbl"].styleSheet().count("700") for r in card.rows],
-                     tracking=w._busy_now())
+                     tracking=STATE.get("card_asked", {}).get(dlg.info["name"], False))
             if STATE.get("card_change"):
                 STATE.pop("card_change")(card, e)
         log.append(e)

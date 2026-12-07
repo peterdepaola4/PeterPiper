@@ -563,6 +563,10 @@ def run_folder(root, log, stop_at=None, settings=None):
     r = SF.Runner(None, order, settings or Settings(baseline_timepoint=1))
     r.show = lambda dlg: answer(dlg, log, stop_at)
     r.run()
+    # a window's last write runs in the background after it has closed (the program
+    # waits for it before it ends): waited for here, so the files read below are final
+    from peterpiper import tasks as TK
+    TK.center().wait_all(30)
     return r
 
 
@@ -1104,13 +1108,17 @@ def part_g():
     ok("G2 it says that this is for the next movies, and that this one stays as done",
        "From the next movie on: nucleus on Red" in seen.get("note", "")
        and "This movie stays as it was done" in seen.get("note", ""), seen.get("note"))
-    runs = {x["nd2_name"]: x["path"] for x in history.indexed_runs()}
-    s1 = (roifile.load_roi_state(runs["HeLa_c1.nd2"])[0].get("smart") or {})
-    s2 = (roifile.load_roi_state(runs["HeLa_c2.nd2"])[0].get("smart") or {})
-    ok("G2 movie 1 records what was done; movie 2 was done the new way",
-       s1.get("uses") == {"Green": "nucleus", "Red": ""}
-       and s2.get("uses") == {"Green": "", "Red": "nucleus"}
-       and s2.get("plan") == [dict(comp="nucleus", channel="Red")], (s1.get("uses"), s2.get("uses")))
+    kept = {}                                  # every file kept of a movie (its results
+    for x in history.indexed_runs():           # file and the window's own autosave)
+        kept.setdefault(x["nd2_name"], []).append(
+            roifile.load_roi_state(x["path"])[0].get("smart") or {})
+    s1, s2 = kept.get("HeLa_c1.nd2") or [{}], kept.get("HeLa_c2.nd2") or [{}]
+    ok("G2 movie 1 records what was done; movie 2 was done the new way (in every file "
+       "kept of them)",
+       all(s.get("uses") == {"Green": "nucleus", "Red": ""} for s in s1)
+       and all(s.get("uses") == {"Green": "", "Red": "nucleus"}
+               and s.get("plan") == [dict(comp="nucleus", channel="Red")] for s in s2),
+       ([s.get("uses") for s in s1], [s.get("uses") for s in s2]))
     ok("G2 both done", [x["status"] for x in r.rows] == ["done", "done"],
        [x["status"] for x in r.rows])
 

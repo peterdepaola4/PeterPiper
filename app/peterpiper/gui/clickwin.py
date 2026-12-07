@@ -390,6 +390,8 @@ def keep_copy_task(nd2: str, out: str, extra=(), on_text=None):
     try:                       # 4.1: the second folder IS where the results go: nothing to do
         if cloud._norm(cloud.copy_target(nd2, out, root)) == cloud._norm(out):
             return None
+        if not any(cloud.copy_rules().values()):    # 4.5: no kind of file goes there
+            return None
     except Exception:                                              # noqa: BLE001
         pass
     with _COPY_LOCK:
@@ -399,7 +401,12 @@ def keep_copy_task(nd2: str, out: str, extra=(), on_text=None):
     def work(_progress, _cancelled):
         with _COPY_LOCK:
             more = _COPY_EXTRA.pop(out, [])
-        rep = cloud.keep_copy(nd2, out, root, extra=more)
+        rep = cloud.keep_copy(nd2, out, root, extra=more)   # (4.5: by the kinds chosen)
+        try:                                    # 4.5: the list of what was sent
+            from .. import transfers
+            transfers.note_copied("copy", rep, out)
+        except Exception:                                          # noqa: BLE001
+            pass
         if rep.problem:
             return f"Second copy not kept: {rep.problem}"
         if rep.failed:
@@ -948,6 +955,10 @@ class ClickWindow(QMainWindow):
         self.traces.cell_selected.connect(self._select)
         self.traces.include_set.connect(lambda k, on: self._set_include(self.view_comp, k, on))
         self.traces.include_all.connect(self._include_all)
+        # 4.5: the list's order is remembered; 'Exclude all cells below this' is one step
+        self.traces.set_sort(getattr(self.settings, "ui_cell_sort", "") or "xbg")
+        self.traces.sort_changed.connect(self._cell_sort_changed)
+        self.traces.include_many.connect(self._include_many)
         self.traces.time_clicked.connect(lambda t: self.slider.setValue(int(t) + 1))
         self.traces.style_changed.connect(self._graph_style_changed)
         self.traces.export_requested.connect(self._export_graph)
@@ -1383,6 +1394,10 @@ class ClickWindow(QMainWindow):
         form.addRow(self.det_box)
         self._n_detectors = None                      # trained auto-detects listed (None: not yet)
         self._detector_used = None                    # the trained auto-detect used (methods)
+        self._smart = None                            # 4.5: done with smart detect (smartpick)
+        # 4.5: how this analysis is made - cells added / removed by hand (kept with the
+        # run; None: loaded from a run of an earlier PeterPiper, which did not record it)
+        self._made = dict(hand=0, removed=0)
         self._auto_det = None
         QTimer.singleShot(0, self._fill_detectors)
         # V2.5: after AUTO-DETECT, keep only the N brightest of the cells found
@@ -1922,6 +1937,12 @@ class ClickWindow(QMainWindow):
         return sum(1 for c in self.cells if c)
 
     def _emit(self, name: str, **kw) -> None:
+        made = getattr(self, "_made", None)            # 4.5: how this analysis is made
+        if made is not None:
+            if name == "roi_added" and kw.get("manual"):
+                made["hand"] = int(made.get("hand", 0)) + 1
+            elif name == "roi_removed":
+                made["removed"] = int(made.get("removed", 0)) + 1
         try:
             from .. import events
             events.emit(name, **kw)
@@ -4565,6 +4586,33 @@ class ClickWindow(QMainWindow):
         self._sync_traces()
         self.set_status(f"Every {LABELS[comp].lower()} {'included' if on else 'excluded'}.")
 
+    def _include_many(self, cells, on: bool, comp: Optional[str] = None) -> None:
+        """4.5 'Exclude all cells below this' (right-click in the cell list): several
+        cells of the compartment shown at once - one step, so one Undo takes it back.
+        Like a tick: only what is included changes, every cell is still measured.
+        comp: another compartment than the one shown (smart detect's own guess)."""
+        comp = comp or self.view_comp
+        todo = [int(k) for k in (cells or ())
+                if 0 <= int(k) < len(self.cells) and comp in self.cells[int(k)]
+                and (int(k) not in self.excl[comp]) != bool(on)]
+        if not todo:
+            return
+        self._push_undo()
+        for k in todo:
+            (self.excl[comp].discard if on else self.excl[comp].add)(k)
+            self._gate_why.setdefault(comp, {}).pop(k, None)      # your choice now
+        self._mark_dirty()
+        self._refresh()
+        self._sync_traces()
+        self.set_status(f"{len(todo)} cell{'s' if len(todo) != 1 else ''}: "
+                        f"{LABELS[comp].lower()} {'INCLUDED' if on else 'EXCLUDED'} (only this "
+                        f"compartment). Undo takes it back.")
+
+    def _cell_sort_changed(self, text: str) -> None:
+        """You clicked a column title of the cell list: the order is remembered."""
+        self.settings.ui_cell_sort = str(text or "xbg")
+        save_settings(self.settings, self.exp)
+
     def _select(self, k: int) -> None:
         self.selected = k
         self._refresh()
@@ -5203,6 +5251,7 @@ class ClickWindow(QMainWindow):
                     overrides=dict(self.overrides), snap=self._track_snap,
                     prev=(self._prev_track, self._prev_snap),
                     outline=(self._outline_steps, self._outline_sessions),
+                    made=(dict(self._made) if self._made is not None else None),
                     rules=(self._rules_key(), tuple(sorted(self._track_settings().items()))))
 
     def _push_undo(self, comp: Optional[str] = None) -> None:
@@ -5229,6 +5278,8 @@ class ClickWindow(QMainWindow):
         self._bg_label = s.get("bg_label", "")
         self.boundaries = s.get("bounds", {})
         self._outline_steps, self._outline_sessions = s.get("outline") or (None, 0)
+        if "made" in s:                               # 4.5: by hand / removed, as it was then
+            self._made = dict(s["made"]) if s["made"] is not None else None
         if self._auto_batch is not None:              # the auto-detected set is undone
             self._auto_batch = None
             self.auto_row.hide()
@@ -5845,8 +5896,12 @@ class ClickWindow(QMainWindow):
                     bg_um2=(float(self.background.area) * self.exp.um_per_px ** 2
                             if self.background is not None else None),
                     session_id=str(getattr(self, "session_id", "") or ""),
-                    detector=(self._detector_used.methods_text()
-                              if getattr(self, "_detector_used", None) is not None else None))
+                    detector=" ".join(t for t in (
+                        self._detector_used.methods_text()
+                        if getattr(self, "_detector_used", None) is not None else "",
+                        # 4.5: a movie done with smart detect says how its cells were chosen
+                        str((getattr(self, "_smart", None) or {}).get("methods") or "")) if t)
+                    or None)
 
     def _choose_outputs(self) -> None:
         if self.track is None:
@@ -6337,6 +6392,11 @@ class ClickWindow(QMainWindow):
         self._graph_saved = files
         from .. import outlog
         outlog.record("graph", Path(self.exp.nd2_path).name, files, "Save graph")
+        try:                                    # 4.5: to the copy folder / the lab folder,
+            from .. import transfers            # when 'What goes where' says graphs go there
+            transfers.after_written(files, kind="compare")
+        except Exception:                                          # noqa: BLE001
+            pass
         self.progress.reset("Graph saved.")
         folder = str(Path(files[0]).parent) if files else ""
         self._notify("Graph saved", "; ".join(files), folder)
@@ -6389,6 +6449,12 @@ class ClickWindow(QMainWindow):
             state["exp"]["parts"] = [[int(f), float(st)] for f, st in tparts]
         if self._based_on:
             state["based_on"] = str(self._based_on)      # the earlier run you loaded
+        if getattr(self, "_smart", None):                # 4.5: done with smart detect - the
+            state["smart"] = dict(self._smart)           # cell type, what each channel was for
+        if getattr(self, "_made", None) is not None:     # 4.5: how many cells were added by
+            n = sum(1 for cell in self.cells if cell)    # hand (click, draw, split) / removed
+            state["made"] = dict(hand=min(n, int(self._made.get("hand", 0))),
+                                 removed=int(self._made.get("removed", 0)))
         if self.overrides:                               # 4.0: the troubleshooter's choices
             from ..roifile import overrides_state
             state["overrides"] = overrides_state(self.overrides, names)
@@ -6564,6 +6630,9 @@ class ClickWindow(QMainWindow):
         self.traces.clear()
         self.btn_export.setEnabled(False)
         self.cells, self.excl = cells, excl
+        md = st.get("made")                              # 4.5: by hand / removed, if recorded
+        self._made = (dict(hand=int(md.get("hand") or 0), removed=int(md.get("removed") or 0))
+                      if isinstance(md, dict) else None)
         self.t0 = None if t0 is None or not any(cells) else int(min(max(0, t0),
                                                                     self.exp.n_timepoints - 1))
         if bg is not None:
@@ -6571,6 +6640,8 @@ class ClickWindow(QMainWindow):
             from .. import detectors as DT              # V3.0: the trained auto-detect used
             dd = st.get("detector")
             self._detector_used = DT.Detector.from_dict(dd) if isinstance(dd, dict) else None
+            sm = st.get("smart")                        # 4.5: done with smart detect
+            self._smart = dict(sm) if isinstance(sm, dict) else None
             k = str(st.get("bg_kind") or "")
             self._bg_kind = k if k in ("auto", "click", "hand", "proposed") else \
                 ("auto" if self._bg_auto else "click")

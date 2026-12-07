@@ -273,6 +273,12 @@ def main() -> int:
     except Exception:                                              # noqa: BLE001
         pass
 
+    try:                                  # 4.5: the addons added on this computer (each
+        from . import addons             # guarded; one whose files changed is not started)
+        addons.start_all()
+    except Exception:                                              # noqa: BLE001
+        pass
+
     # The start screen, then the analysis window; "Choose another file" there
     # comes back round to the start screen, "Next movie" (the queue) and "Open"
     # on a run (start screen, Compare) open that movie directly.
@@ -287,6 +293,11 @@ def main() -> int:
         from . import transfers
         transfers.program_end(shutdown=False)  # the quit backup (options) - only here
         tasks.center().shutdown(5)
+        try:                              # 4.5: addons end (each guarded)
+            from . import addons
+            addons.stop_all()
+        except Exception:                                          # noqa: BLE001
+            pass
         stop_workers()
         stop_troubleshooters()
         delete_closed_windows()

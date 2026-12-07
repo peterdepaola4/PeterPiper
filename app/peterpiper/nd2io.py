@@ -127,6 +127,19 @@ class ND2Source(ImageSource):
             return ""
 
     @property
+    def emission_nm(self) -> list:
+        """4.5: each channel's emission wavelength in nm as the file records it (None
+        where it does not) - only for the coloured dot beside a channel's name."""
+        out = []
+        try:
+            for ch in self._f.metadata.channels:
+                v = getattr(ch.channel, "emissionLambdaNm", None)
+                out.append(float(v) if v and float(v) > 0 else None)
+        except Exception:
+            out = []
+        return out if len(out) == len(self.channels) else [None] * len(self.channels)
+
+    @property
     def n_positions(self) -> int:
         return self._n_p
 

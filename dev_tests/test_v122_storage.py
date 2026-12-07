@@ -11,8 +11,9 @@ A) keep_copy on made-up folders: every result file copied to <copy>/OUTPUT_<movi
    outside the results folder is copied in as <copy>/.../<its name>; the movie is never
    copied; no folder set / the results folder itself / an unwritable folder: refused
    plainly; nothing in the source is changed.
-B) the Storage & cloud window: the 'Also keep a copy in' box, choosing a folder, Save,
-   Off again, the same folder as the results refused.
+B) the Storage & cloud window (4.5: the table 'What goes where', where 'Also keep a
+   copy in' is the column 'Your copy folder'): choosing a folder, Save, 'No copy
+   folder' again, the same folder as the results refused.
 C) the analysis window (built synthetic movie): with a second folder set, an autosave,
    SAVE and an export (also one saved in another folder) are copied there in the
    background, the window says so on hover, nothing is copied when it is off.
@@ -148,8 +149,12 @@ def part_a():
 def part_b():
     from peterpiper.gui import storagedlg as SD
     d = SD.StorageDialog(places=[])
-    ok("B the window has 'Also keep a copy in', off at first",
-       d.rb_copy_off.isChecked() and hasattr(d, "btn_copy"))
+    # 4.5: 'Also keep a copy in' is the column 'Your copy folder' of the one table
+    ok("B the window has 'Your copy folder', none chosen at first",
+       d.copy_folder() == "" and d.col_name["copy"].text() == "Your copy folder"
+       and d.col_place["copy"].full() == "None chosen"
+       and d.col_link["copy"].plain() == "Choose…"
+       and not d.box[("copy", "saves")].isEnabled())
     mine = OUT / "b" / "my drive"
     mine.mkdir(parents=True)
     d._pick = lambda *a, **k: str(mine)
@@ -158,15 +163,17 @@ def part_b():
     ok("B choosing a folder and Save keeps it", C.copy_root() == os.path.abspath(str(mine)),
        C.copy_root())
     d = SD.StorageDialog(places=[])
-    ok("B shown again as chosen", d.rb_copy_on.isChecked() and d.lbl_copy.path() == C.copy_root())
-    d.rb_copy_off.setChecked(True)
+    ok("B shown again as chosen",
+       d.copy_folder() == C.copy_root() and d.col_place["copy"].full() == C.copy_root()
+       and d.col_link["copy"].plain() == "Change…" and d.box[("copy", "saves")].isEnabled()
+       and d.box[("copy", "saves")].isChecked())
+    d._pick = lambda *a, **k: "none"                 # 'No copy folder' in its menu
+    d._choose_copy()
     d._save()
-    ok("B Off clears it", C.copy_root() == "")
+    ok("B 'No copy folder' clears it", C.copy_root() == "")
     d = SD.StorageDialog(places=[])
-    d.rb_folder.setChecked(True)
-    d.lbl_results.set_path(str(mine))
-    d.rb_copy_on.setChecked(True)
-    d.lbl_copy.set_path(str(mine))
+    d.set_results_folder(str(mine))
+    d.set_copy_folder(str(mine))
     n = len(BOXES)
     d._save()
     ok("B the same folder as the results is refused",

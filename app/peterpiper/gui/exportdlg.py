@@ -8,6 +8,7 @@ the graph shown as a Prism file, a 300 dpi PNG and / or an SVG.
 """
 from __future__ import annotations
 
+import html
 from typing import List, Sequence
 
 from PySide6.QtCore import Qt
@@ -182,7 +183,21 @@ class ExportDialog(QDialog):
 
         self.chk_remember = QCheckBox("Remember this list for next time")
         self.chk_remember.setChecked(True)
-        lay.addWidget(self.chk_remember)
+        # 4.5: one quiet line - where this export is also copied by itself ('What goes
+        # where'), with a link to change it
+        self.lbl_where = QLabel("")
+        self.lbl_where.setProperty("muted", True)
+        self.lbl_where.setTextFormat(Qt.RichText)
+        self.lbl_where.linkActivated.connect(lambda _href: self._change_where())
+        self.where_text = ""
+        wrow = QWidget()
+        wl = QHBoxLayout(wrow)
+        wl.setContentsMargins(0, 0, 0, 0)
+        wl.addWidget(self.chk_remember)
+        wl.addStretch(1)
+        wl.addWidget(self.lbl_where)
+        lay.addWidget(wrow)
+        self._show_where()
         bottom = QWidget()
         bl = QHBoxLayout(bottom)
         bl.setContentsMargins(0, 0, 0, 0)
@@ -199,6 +214,36 @@ class ExportDialog(QDialog):
                 self._put(k)
         self._sync()
         self._show_example()
+
+    # ------------------------------------------- 4.5: 'Also copied to: ...'
+    def _show_where(self) -> None:
+        """'Also copied to: your copy folder, the lab folder' or 'Kept on this computer
+        only' (transfers.where_line), a 'Change…' link, every kind and place on hover."""
+        try:
+            from .. import transfers
+            text, lines = transfers.where_line("exports")
+        except Exception:                                          # noqa: BLE001
+            text, lines = "", []
+        self.where_text = text
+        self.lbl_where.setVisible(bool(text))
+        self.lbl_where.setText(f"{html.escape(text)} &nbsp; <a href='where'>Change…</a>")
+        from .tips import tip_html
+        self.lbl_where.setToolTip(tip_html(
+            "<br>".join([html.escape(s) for s in lines]
+                        + ["Copies are made right after the export, in the background.",
+                           "'Change…' opens the table 'What goes where'."]),
+            title="What goes where"))
+
+    def _open_where(self) -> bool:                       # tests replace this
+        from .storagedlg import open_storage_dialog
+        return bool(open_storage_dialog(self))
+
+    def _change_where(self) -> None:
+        try:
+            self._open_where()
+        except Exception:                                          # noqa: BLE001
+            pass
+        self._show_where()
 
     # ------------------------------------------------------- 1.2: 'Save in'
     def folder(self) -> str:

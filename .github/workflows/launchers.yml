@@ -1,4 +1,4 @@
-# PeterPiper 4.0 - 4.4: ONE zip for Windows AND macOS. This checks that the very zip a
+# PeterPiper 4.0 - 4.5: ONE zip for Windows AND macOS. This checks that the very zip a
 # user downloads works on both, start to finish, on fresh machines.
 # 4.4: the zip is PeterPiperV<x.y>.zip, the folder in it is always "PeterPiper" with
 # PeterPiper.bat / PeterPiper.command, the packages go to ~/.PeterPiper, and PeterPiper
@@ -23,6 +23,9 @@
 #      install the launcher made - so a Mac-only mistake shows up here although
 #      PeterPiper is written and tried out on Windows. The result of every suite
 #      is listed on the run's Summary page.
+#   5. (4.5) on Windows, 'uv' mode: the launcher's own search for uv's Python is run
+#      with the real uv this machine has just downloaded, in a folder whose name
+#      has '&' and brackets (dev_tests/test_v40_launch.py, 'D real uv').
 #
 # 4.3: this is the ONLY Mac check. There is no separate Mac app (.dmg) any more:
 # the zip is the one download for Windows and Mac.
@@ -36,6 +39,7 @@ on:
   release:
     types: [published]
   push:
+    branches: ["**"]     # 4.5: never for a tag - publishing the release starts its own run
     paths:
       - "PeterPiper.bat"
       - "PeterPiper.command"
@@ -105,7 +109,7 @@ jobs:
     name: macOS ${{ matrix.label }} (${{ matrix.mode }})
     needs: zip
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: 60
+    timeout-minutes: 90
     strategy:
       fail-fast: false
       matrix:
@@ -223,7 +227,9 @@ jobs:
           one() {   # one <suite> <must|may>: run it, note the result line, 1 when it failed
             local t="$1" rc=0
             echo "::group::$t"
-            PETERPIPER_HOME="$RUNNER_TEMP/home_$t" "$VPY" "dev_tests/$t.py" > "$RUNNER_TEMP/$t.txt" 2>&1 || rc=1
+            # 4.5: at most 20 minutes a suite (perl's alarm: a Mac has no 'timeout'), so a
+            # suite that waits for a window nobody can click cannot use up the whole job
+            PETERPIPER_HOME="$RUNNER_TEMP/home_$t" perl -e 'alarm shift; exec @ARGV' 1200 "$VPY" "dev_tests/$t.py" > "$RUNNER_TEMP/$t.txt" 2>&1 || rc=1
             cat "$RUNNER_TEMP/$t.txt"
             echo "::endgroup::"
             local line
@@ -243,7 +249,7 @@ jobs:
           done
           # the 4.x suites: reported (some of their checks time things, and these
           # shared machines are slow - a failure here is looked at, not a stop)
-          for f in dev_tests/test_v40_*.py dev_tests/test_v41_*.py dev_tests/test_v42_*.py dev_tests/test_v43_*.py dev_tests/test_v44_*.py; do
+          for f in dev_tests/test_v40_*.py dev_tests/test_v41_*.py dev_tests/test_v42_*.py dev_tests/test_v43_*.py dev_tests/test_v44_*.py dev_tests/test_v45_*.py; do
             [ -f "$f" ] || continue
             t=$(basename "$f" .py)
             [ "$t" = "test_v40_launch" ] && continue    # step 5
@@ -321,6 +327,8 @@ jobs:
         shell: cmd
         run: |
           set "PETERPIPER_HOME=%RUNNER_TEMP%\home_v40"
+          rem 4.5: the real uv and its Python that step 2 has just downloaded (uv mode)
+          if "${{ matrix.mode }}"=="uv" set "PETERPIPER_UVREAL=%RUNNER_TEMP%\fresh home"
           "%RUNNER_TEMP%\fresh home\venv\Scripts\python.exe" dev_tests\test_v40_launch.py
           if errorlevel 1 exit /b 1
           set "PETERPIPER_HOME=%RUNNER_TEMP%\home_v44"

@@ -1,5 +1,119 @@
 # Changelog
 
+## PeterPiper 4.5.0 (2026-12-07)
+
+Tracking and the measured values are unchanged from 4.4: the same movie gives the same
+ROIs and the same numbers. Saved runs, ROI files and sessions of every earlier version
+open in 4.5. The package list is the same as 4.4's, so the update brings no new
+packages: in PeterPiper 4.4 press *Check for updates* > *Update now*, and it updates
+itself in its own folder. One fault of the Compare graphs is corrected (item 2): if you
+ever plotted two different movies that have the same file name together, make that
+graph again.
+
+1. **Smart detect** (start window, the big button beside *Analyse movies*): another way
+   to analyse - a few answers per movie instead of the pages. Choose one movie, several,
+   or a folder (every .nd2 in it and in the folders inside it; nothing is moved or
+   copied).
+   - The first time PeterPiper sees a **kind of movie** (its channels, objective and
+     pixel size) it asks *What should be outlined?* (*Nuclei*, *Whole cells*, *Both*),
+     which picture shows them best, and which outline fits. That is kept for the kind.
+   - The cells are outlined by the unchanged AUTO-DETECT. *Keep this cell?* (*Keep it* 1,
+     *Leave it out* 2) is asked only for the cells PeterPiper is unsure of, plus a few
+     it is sure of, as a check on itself.
+   - Then the **whole picture**: kept cells, left-out cells and the background square.
+     Click a cell to change it, click the square for the next background place, then
+     confirm. The cells are followed and the movie is exported as a batch does it.
+   - The card *What was this movie?* asks the cell type (read from the file name when
+     it names a known cell line) and what each channel was used for.
+   - **It learns from your own answers only, per kind of movie.** A rule is made once
+     there are 20 cells with at least 5 kept and 5 left out. Its guess is written down
+     before each of your answers, so how often it was right is counted, not assumed;
+     the window shows that count. Once 27 of its last 30 guesses were right it asks
+     less. *Learn from your earlier analyses?* lists your earlier analyses of the same
+     kind once; only the ones you tick are read. Whether learning helps depends on the
+     movies - nothing is promised, and you confirm every movie on the whole picture.
+   - With several movies the next one is prepared while you answer the current one.
+     *Stop* keeps the movie as an unfinished analysis.
+   - The same choices made by hand give the same ROIs, the same included cells and the
+     same numbers. The method, what is stored and how it was tested:
+     `docs/SMART_DETECT.md`. In 4.5: nucleus and whole cell.
+2. **Compare: two different movies with the same file name stay two lines.** A graph
+   line was found by its name, and a movie was named after its .nd2 file. Two
+   different movies with one file name (in different folders) were listed as two
+   movies - correctly, PeterPiper tells movies apart by their contents - but ticked
+   together they were drawn as ONE line holding the cells of both. Now no two movies
+   share a name in the list: such movies show their folder after the name,
+   `name (folder)`, with as many folder levels as tell them apart; where no folder is
+   known the later ones get ` (2)`, ` (3)`. Rest the mouse on the name for why.
+   Double-click a name to type your own. Names you typed, colours, experiments and
+   stars are unchanged, and nothing stored is rewritten. **Graphs or tables you saved
+   before with such movies ticked together should be made again.**
+3. **Compare: sub-experiments.** An experiment can hold sub-experiments (two levels:
+   experiment > sub-experiment > movies). Right-click an experiment: *Demote into "the
+   experiment above"* (or press Tab), *Put inside* > another experiment, *New
+   sub-experiment...*. Right-click a sub-experiment: *Promote to an experiment* (or
+   Shift+Tab), *Put inside*, *Rename*, *Colour...*, *Move up*, *Move down*, *Delete*.
+   The movies stay in it. While a sub-experiment exists, *One line per* offers
+   **sub-experiment** and *Show* offers *Sub-experiments: mean of movies* and
+   *Sub-experiments: all cells pooled*; *One line per: experiment* takes everything
+   inside the experiment together. PeterPiper 4.4 opens such a list too: it shows a
+   sub-experiment as an experiment named `Experiment › Sub-experiment`.
+4. **What goes where** (*Storage & cloud*, foot of the start window): one table.
+   Rows: *Saves and autosaves*, *Exports (Excel, Prism, tables)*, *Big pictures in an
+   export (TIFF)*, *Compare results and graphs*, *The movies (.nd2)*. Columns: *This
+   computer*, *Your copy folder*, *Lab folder*. Tick what goes where; click a row's or
+   a column's name to tick or untick all of it. Until you change it, everything goes
+   where 4.4 sent it. New: what you save in Compare can be copied too. The export
+   window says *Also copied to: ...* with *Change...*; *Show what was sent* opens
+   *Saved files*, which has a column *Also copied to*. The *Lab folder & backup* tab
+   shows one line and the button *What goes where...* instead of five tick boxes.
+   A movie is never moved, copied or changed by PeterPiper itself, and movies never
+   go to the copy folder.
+5. **The queue has a right-click menu** (the *Continue your queue* tile and every row
+   of the queue list): *Open this movie*, *Show the queue*, *Take this movie off the
+   queue*, *Take the finished movies off (n)*, *Start the queue again*, and *Empty the
+   queue* > *Yes, take all n off the queue* (two clicks, no question box). Only the
+   list changes: no movie, analysis or export is touched.
+6. **Movies that are not on this computer: finding them is fast and can be stopped.**
+   *Find them...* in Compare and in *Find my earlier work* looks first where the
+   folders used to be, then asks Windows Search / Spotlight for the names, then walks
+   the chosen folder with several helpers at once; cloud-drive folders come last
+   because they answer slowly. A **Stop** button (also Esc) ends the search and keeps
+   what was found. On the test computer a search of all user folders took about 5
+   minutes instead of about 20. **List them** shows which movies are missing, one row
+   a movie - name, how many analysis files, last saved, where it was saved - with
+   *Copy the list*. The line counts movies now ("3 movies (7 analysis files)").
+7. **The cell list sorts** (analysis window, the list beside the traces). Click a
+   column's title to sort by it; click again for the other way round. It starts with
+   the brightest over background first (*x bg*; with two channels a cell counts as
+   its dimmer one). The brightest third is written in green; *low* stays marked.
+   Right-click a cell: *Exclude all cells below this (n)*. Only the rows move: cell
+   numbers, colours, values and files are unchanged. The order is remembered.
+8. **Addons** (foot of the start window): small extra programs a person adds by hand.
+   None comes with PeterPiper's download, and nothing is added, fetched or updated
+   without your click. *Add an addon...* copies a folder you choose; *Read me*, *Open*
+   and *Remove* (two clicks) are beside each one. An addon is a program: add one only
+   from someone you trust. An addon whose files changed since you added it is not
+   started, and the window says so. An addon cannot change a measurement: PeterPiper
+   goes on without it when it fails. How to use and how to make one: `docs/ADDONS.md`.
+   One example is in the repository on GitHub, `addons/charlotte` (pictures only); it
+   is not in the zip.
+9. **Smaller things.** A run made in 4.5 keeps which cells were added or removed by
+   hand. Compare reads a movie's cell type from the run when Smart detect kept one.
+   The start window has no room for a further button at 1366 px, so the foot row is a
+   little tighter.
+
+Checked by nine new developer suites (`dev_tests/test_v45_*.py`, 716 checks, on
+made-up movies and names only) and the full list of 68 suites. The launcher's "no
+Python on this computer" route was also run for real on a Windows PC: the pinned uv is
+downloaded, its SHA-256 is checked against the published one, uv's Python is found in
+a folder whose name has `&` and brackets, the packages install and the self-test
+passes. The update was tried with the released PeterPiper 4.4 and its own updater:
+42 program files replaced or added, none removed, no packages fetched, and its
+folder afterwards equal to this release file for file. Not tried by a person: Smart detect on real movies from start to end, Tab /
+Shift+Tab and dragging with a real keyboard and mouse, a real cloud drive or lab
+network folder, and a sub-experiment graph opened in Prism.
+
 ## PeterPiper 4.4.0 (2026-12-04)
 
 Tracking and the measured values are unchanged from 4.3: the same movie gives the same

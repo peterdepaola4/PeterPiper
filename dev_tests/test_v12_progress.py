@@ -309,7 +309,8 @@ def part_d_history():
        any(str(root / "beta" / "two" / "deep") in d for d in dets)
        and all(d for d in dets), dets[-1])
     ok("D folder search: each file named", any("gamma_one_ROIs.npz" in d for d in dets))
-    ok("D folder search: the result is unchanged", got == dict(mine=[], others=0, untracked=0),
+    ok("D folder search: the result is unchanged (4.5: with 'stopped')",
+       got == dict(mine=[], others=0, untracked=0, stopped=False),
        str(got))
     # Compare's "Find my runs in a folder": the real caller, through a recording runner
     from peterpiper.gui.comparewin import CompareWindow
@@ -319,7 +320,7 @@ def part_d_history():
     rec = []
     orig_rwp = W.run_with_progress
 
-    def fake_rwp(parent, title, fn, delay_ms=350):
+    def fake_rwp(parent, title, fn, delay_ms=350, **_k):     # 4.5: stop_text, stop_tip
         calls = []
 
         def progress(fraction=None, text="", detail=None):
@@ -341,7 +342,7 @@ def part_d_history():
         ok("D Compare 'Find my runs': details name the folders",
            any(str(root / "alpha") in (W.split_progress(t, d)[1] or "") for _f, t, d in calls))
         # a drive root: never an empty title (the work itself not run here)
-        W.run_with_progress = lambda parent, title, fn, delay_ms=350: (
+        W.run_with_progress = lambda parent, title, fn, delay_ms=350, **_k: (
             rec.append((title, [])), dict(mine=[], others=0, untracked=0))[1]
         QFileDialog.getExistingDirectory = staticmethod(lambda *a, **k: "D:\\")
         cw._find_in_folder()
@@ -495,7 +496,7 @@ def part_d_add(path):
     rec = []
     orig_rwp, orig_open = W.run_with_progress, QFileDialog.getOpenFileNames
 
-    def fake_rwp(parent, title, fn, delay_ms=350):
+    def fake_rwp(parent, title, fn, delay_ms=350, **_k):     # 4.5: stop_text, stop_tip
         calls = []
         rec.append((title, calls))
         return fn(lambda fraction=None, text="", detail=None: calls.append(

@@ -60,8 +60,8 @@ This puts the address in Help > About PeterPiper, `CITATION.cff`, the manual's c
 
 1. Build and check the zip: `python build/build_zip.py --out release --unzip release`
    (it says "byte-identical to the repository" when the zip matches the code).
-2. GitHub > **Releases > Draft a new release**: tag `v4.4.0`, title `PeterPiper 4.4`, paste the
-   PeterPiper 4.4.0 part of `CHANGELOG.md`, attach `release\PeterPiperV4.4.zip` (one zip for
+2. GitHub > **Releases > Draft a new release**: tag `v4.5.0`, title `PeterPiper 4.5.0`, paste the
+   PeterPiper 4.5.0 part of `CHANGELOG.md`, attach `release\PeterPiperV4.5.zip` (one zip for
    Windows and Mac; the file is always named `PeterPiperV<x.y>.zip` - the folder inside it
    is always `PeterPiper`), **Publish**. That zip is the only download (4.3: there is no separate
    Mac app / `.dmg` any more). Publishing starts the *Launchers (one zip)* check
@@ -70,7 +70,7 @@ This puts the address in Help > About PeterPiper, `CITATION.cff`, the manual's c
    its Summary page before telling people about the release.
    *Check for updates* in the program reads this release list (the newest release's tag,
    notes and these files), so keep the file names in this form: installed PeterPiper 4.0 -
-   4.3 take only a file named `PeterPiperV<x.y>.zip`. They unpack a 4.4 zip as a new folder
+   4.3 take only a file named `PeterPiperV<x.y>.zip`. They unpack a newer zip as a new folder
    `PeterPiper` next to their own; PeterPiper 4.4 and newer update themselves in their folder
    (changed files replaced, files the new release no longer has removed, everything replaced
    kept in `_update_backup`).
@@ -97,6 +97,10 @@ This puts the address in Help > About PeterPiper, `CITATION.cff`, the manual's c
    (an update replaces the `.bat` while it runs).
 2. Make the changes; run the tests (`CONTRIBUTING.md`); update the manual's version history
    and validation; `python _work/changelog.py` (or write the CHANGELOG entry by hand).
+   4.5: one part of `dev_tests/test_v40_launch.py` ("D real uv") needs a real uv on the
+   computer and is skipped without it. `python dev_tests/get_real_uv.py` fetches it once
+   with the launcher's own code (about 40 MB, into the git-ignored `_out/uvreal`); GitHub's
+   Windows `uv` job runs that part with the uv it has just downloaded.
 3. Commit, push, release as above. User profiles live in `%USERPROFILE%\PeterPiper data`, so every
    version finds them.
 

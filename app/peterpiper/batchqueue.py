@@ -63,6 +63,23 @@ def clear() -> None:
     _save([])
 
 
+def remove_many(paths) -> None:
+    """4.5: several files out of the queue at once (one write, one queue_changed)."""
+    gone = {_key(p) for p in paths}
+    its = items()
+    keep = [it for it in its if _key(it["nd2"]) not in gone]
+    if len(keep) != len(its):
+        _save(keep)
+
+
+def restart() -> None:
+    """4.5: every movie of the queue is 'to do' again - the list and its order stay,
+    and nothing that was saved or exported is touched."""
+    its = items()
+    if any(it["status"] != "todo" for it in its):
+        _save([{"nd2": it["nd2"], "status": "todo"} for it in its])
+
+
 def mark(nd2: str, status: str) -> None:
     """status for a file in the queue; 'saved' never downgrades 'exported'."""
     if status not in STATUSES:

@@ -36,8 +36,10 @@ D) the .bat: CRLF; the uv pin (version + 64-hex SHA-256) and the question; the
    reuse list starts with 4.0; for real in cmd.exe (Windows only): a fake uv
    archive -> refused (SHA-256 differs), deleted, nothing run, the 'install
    Python yourself' help; 'no' -> the python.org help, nothing downloaded;
-   install-only never asks. Optional: a real uv from an earlier manual run
-   (_out/uvreal) is found by :uvfind in a folder with '&' and brackets.
+   install-only never asks. With a real uv at hand (4.5: _out/uvreal, made once
+   with 'python dev_tests/get_real_uv.py', or the folder named in
+   PETERPIPER_UVREAL - GitHub's uv job names its fresh install): uv's own Python
+   is found by :uvfind in a folder with '&' and brackets.
 E) the .command: LF only, #!/bin/bash, executable in git, bash -n, no bash-4-only
    features (macOS has bash 3.2); its functions sourced in bash: SHA-256 check
    (right / wrong / upper case), Python probe with fake Pythons (3.9 refused, 3.12
@@ -476,7 +478,9 @@ def part_d():
     ok("D install-only (nobody to answer): no question, no download",
        rc == 1 and "Download it automatically now" not in out
        and "Getting Python with uv" not in out, f"rc={rc}")
-    real = REPO / "_out" / "uvreal"
+    # 4.5: a folder holding uv\uv.exe and python\ - made by get_real_uv.py, or a
+    # launcher's install folder after PETERPIPER_USE_UV=1 (named by the variable)
+    real = Path(os.environ.get("PETERPIPER_UVREAL") or REPO / "_out" / "uvreal")
     if (real / "uv" / "uv.exe").exists() and (real / "python").is_dir():
         d = OUT / "uv found & (x)"
         mkdirs(d / "uv")
@@ -501,7 +505,8 @@ def part_d():
            "'&' and brackets; its own settings survive", "FOUND" in o
            and f'"PPUV_PY={mm}"' in o, o[-300:])
     else:
-        print("SKIP D real uv (_out/uvreal is not there: no manual uv run on this computer)")
+        print("SKIP D real uv (no real uv on this computer: run  python dev_tests/get_real_uv.py  "
+              "once - it downloads about 40 MB)")
 
 
 # ===================================================================== E

@@ -39,7 +39,9 @@ GraphSpec = Y vs X (None = Time) with an optional Z (colour, or bins: equal
 count / equal width / your own cut-offs), X bins (mean Y per X bin), filters
 (removable conditions), included cells only (default), error (SD / SEM / 95% CI),
 per-cell points, log axes, correlation, how runs are split (pool / run /
-condition / group), and the drift-correction add-on (off by default).
+condition / group), and the drift-correction add-on (off by default). 4.5: split
+'group' with sub = True is one line per SUB-experiment (RunData.subgroup) instead of
+one per experiment (RunData.group, which pools every movie inside the experiment).
 
 Shape rules (compute()):
     X = Time                 'traces'   each cell's trace; mean +/- error per group
@@ -259,6 +261,11 @@ class RunData:
     # 4.4: [(first timepoint, time step in s), ...] of a movie whose time step changes
     # part-way (config.find_parts); [] = one time step (seconds_per_frame), as before
     parts: List[tuple] = field(default_factory=list)
+    # 4.5 sub-experiments (Compare): group = the movie's top experiment; subgroup = the
+    # name of its line when there is one line per sub-experiment ('' = as group);
+    # subkey = the sub-experiment it is in, as stored ('' = in none) - for the rules
+    subgroup: str = ""
+    subkey: str = ""
     _cache: dict = field(default_factory=dict, repr=False)
 
     # ---------------------------------------------------------------- shape
@@ -731,9 +738,13 @@ class Filter:
         return np.isfinite(v)
 
     def matches(self, run: "RunData") -> bool:
-        """Text kinds: does the run pass ('=' / '!=' its condition / name / group)?"""
+        """Text kinds: does the run pass ('=' / '!=' its condition / name / group)?
+        4.5: a group rule takes an experiment (every movie inside it, its
+        sub-experiments included) or one sub-experiment (by its stored name)."""
         have = {"condition": run.condition, "run": run.name, "group": run.group}.get(self.kind, "")
         same = str(have).strip().lower() == self.text.strip().lower()
+        if not same and self.kind == "group" and getattr(run, "subkey", ""):
+            same = str(run.subkey).strip().lower() == self.text.strip().lower()
         return not same if self.op == "!=" else same
 
     def to_dict(self) -> dict:
@@ -769,18 +780,22 @@ class GraphSpec:
     pairs: str = "points"                 # trace vs trace: 'points' | 'trajectories'
     split: str = "pool"                   # 'pool' | 'run' | 'condition' | 'group'
     drift: Optional[Tuple[int, int]] = None   # add-on: drift correction, frames a..b
+    sub: bool = False                     # 4.5: split 'group' = one line per SUB-experiment
 
     def to_dict(self) -> dict:
-        return {"y": self.y.to_dict(), "x": self.x.to_dict() if self.x else None,
-                "z": self.z.to_dict() if self.z else None, "z_mode": self.z_mode,
-                "z_bins": self.z_bins.to_dict(),
-                "x_bins": self.x_bins.to_dict() if self.x_bins else None,
-                "filters": [f.to_dict() for f in self.filters],
-                "included_only": self.included_only, "error": self.error,
-                "show_cells": self.show_cells, "show_mean": self.show_mean,
-                "log_x": self.log_x, "log_y": self.log_y, "corr": self.corr,
-                "pairs": self.pairs, "split": self.split,
-                "drift": list(self.drift) if self.drift else None}
+        d = {"y": self.y.to_dict(), "x": self.x.to_dict() if self.x else None,
+             "z": self.z.to_dict() if self.z else None, "z_mode": self.z_mode,
+             "z_bins": self.z_bins.to_dict(),
+             "x_bins": self.x_bins.to_dict() if self.x_bins else None,
+             "filters": [f.to_dict() for f in self.filters],
+             "included_only": self.included_only, "error": self.error,
+             "show_cells": self.show_cells, "show_mean": self.show_mean,
+             "log_x": self.log_x, "log_y": self.log_y, "corr": self.corr,
+             "pairs": self.pairs, "split": self.split,
+             "drift": list(self.drift) if self.drift else None}
+        if self.sub:                      # (only when used: every other graph is saved
+            d["sub"] = True               # exactly as before 4.5)
+        return d
 
     @staticmethod
     def from_dict(d) -> Optional["GraphSpec"]:
@@ -804,7 +819,8 @@ class GraphSpec:
             corr=str(d.get("corr") or "pearson"), pairs=str(d.get("pairs") or "points"),
             split=str(d.get("split") or "pool") if d.get("split") in SPLITS else "pool",
             drift=(int(dr[0]), int(dr[1])) if isinstance(dr, (list, tuple)) and len(dr) == 2
-            else None)
+            else None,
+            sub=bool(d.get("sub")) and d.get("split") == "group")
 
 
 def effective(spec: GraphSpec) -> Tuple[Quantity, Optional[Quantity], Optional[Quantity], List[str]]:
@@ -1093,14 +1109,47 @@ def _corr(x: np.ndarray, y: np.ndarray, method: str) -> Tuple[float, float, int]
         return float(np.corrcoef(x[ok], y[ok])[0, 1]), float("nan"), n
 
 
-def _group_name(run: RunData, split: str) -> str:
+def _group_name(run: RunData, split: str, sub: bool = False) -> str:
     if split == "run":
         return run.name
     if split == "condition":
         return run.condition or "Unknown cell line"
     if split == "group":
+        if sub:                           # 4.5: one line per sub-experiment
+            return getattr(run, "subgroup", "") or run.group or run.name
         return run.group or run.name
     return "All cells"
+
+
+def same_name_fix(runs: Sequence["RunData"]) -> Dict[int, "RunData"]:
+    """4.5: two DIFFERENT movies (different keys) that carry one name stay two lines
+    (a line is found by its name, so they used to become one). {id(run): the run
+    itself, or a copy named 'name (2)', 'name (3)' ... for the second, third movie
+    of that name}. The runs given are never changed; one movie given twice keeps
+    one name; with different names everywhere this is {id(r): r}."""
+    out: Dict[int, RunData] = {}
+    taken = {str(r.name).casefold() for r in runs}
+    met: Dict[str, Dict[str, str]] = {}          # name -> {movie key: the name it gets}
+    for r in runs:
+        nm = str(r.name)
+        mine = met.setdefault(nm.casefold(), {})
+        k = str(r.key) if r.key else f"id:{id(r)}"
+        if k not in mine:
+            if not mine:
+                mine[k] = nm
+            else:
+                n = len(mine) + 1
+                while f"{nm} ({n})".casefold() in taken:
+                    n += 1
+                mine[k] = f"{nm} ({n})"
+                taken.add(mine[k].casefold())
+        out[id(r)] = r if mine[k] == nm else replace(r, name=mine[k])
+    return out
+
+
+def split_text(spec: "GraphSpec") -> str:
+    """How the runs are split, as the tables' header says it."""
+    return "sub-group" if spec.split == "group" and spec.sub else spec.split
 
 
 # ================================================================= which cells
@@ -1233,7 +1282,15 @@ def compute(runs: Sequence[RunData], spec: GraphSpec,
     per_run = []
     sel, counts, errors = select_cells(runs, spec, (y, x, z))
     res.counts = counts
+    apart = same_name_fix(runs)          # 4.5: two movies with one name: two lines
+    twice = sorted({str(r.name) for r in runs if apart[id(r)] is not r}, key=str.lower)
+    if twice:
+        res.notes.append(
+            "Different movies have the same name (" + ", ".join(twice) + "): the later "
+            "ones are shown as '" + twice[0] + " (2)' and so on. Give them names of "
+            "their own to tell them apart.")
     for run, m in sel:
+        run = apart.get(id(run), run)
         try:
             yv = values(run, y, drift)
             xv = values(run, x, drift) if x is not None else None
@@ -1264,7 +1321,8 @@ def compute(runs: Sequence[RunData], spec: GraphSpec,
         res.colour_range = (zlo, zhi)
     nb = len(edges) - 1 if edges is not None else 0
     # ---- group keys: split (pool / run / condition / group) x Z bin
-    split_names = list(dict.fromkeys(_group_name(r, spec.split) for r, *_ in per_run))
+    split_names = list(dict.fromkeys(_group_name(r, spec.split, spec.sub)
+                                     for r, *_ in per_run))
     base_col = {}
     for i, g in enumerate(split_names):
         rc = (run_colours or {}).get(g)
@@ -1282,7 +1340,7 @@ def compute(runs: Sequence[RunData], spec: GraphSpec,
     gsort: Dict[str, tuple] = {}
 
     def gkey(run: RunData, b: int) -> Tuple[str, str]:
-        g = _group_name(run, spec.split)
+        g = _group_name(run, spec.split, spec.sub)
         lab0 = g if (b < 0 or not nb) else (
             f"{z.short()} {blabels[b]}" if len(split_names) == 1 else f"{g} - {blabels[b]}")
         gsort.setdefault(lab0, (split_names.index(g), b))
@@ -1514,7 +1572,7 @@ def header_lines(sentence: str, spec: GraphSpec, res: Result) -> List[str]:
     on = [GP.filter_text(f) for f in spec.filters if f.on]
     out.append("Conditions: " + ("; ".join((["included cells only"] if spec.included_only else
                                            ["all cells (also excluded ones)"]) + on)))
-    out.append(f"Error: {spec.error}; split: {spec.split}; cells: {res.n_cells}; runs: "
+    out.append(f"Error: {spec.error}; split: {split_text(spec)}; cells: {res.n_cells}; runs: "
                f"{res.n_runs}")
     for g, m, r, p, n in res.corr:
         out.append(f"{'Spearman rho' if m == 'spearman' else 'Pearson r'} ({g}): {_f(r)}, "

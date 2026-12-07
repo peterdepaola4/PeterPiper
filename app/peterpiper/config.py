@@ -533,6 +533,10 @@ class Settings:
     ui_font_pt: float = 0.0              # text size of the whole app; 0 = Windows default
     ui_theme: str = "midnight"            # V2.9: "midnight" (dark) | "daylight" (light)
     ui_fold_steps: bool = True           # V2.9: the steps you are not on fold to their title
+    # 4.5: the order of the cell list beside the graph (traces.sort_text): "xbg" = the
+    # brightest over background first, "cell" = by cell number; a "-" at the end = the
+    # other way round. Only the rows of the list - no number or file depends on it
+    ui_cell_sort: str = "xbg"
     # V3.0 ratio check (k x the noise of the ROI's mean). 4.1: still read from older
     # settings files, but it leaves nothing out any more (every value is kept)
     ratio_min_snr: float = 5.0

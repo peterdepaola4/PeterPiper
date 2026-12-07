@@ -47,7 +47,8 @@ from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[1]
 SKIP_DIRS = {".git", "dev_tests", "build", "_home", "out", "_out", "_work", "release",
-             "__pycache__", "logs"}
+             "__pycache__", "logs",
+             "addons"}        # 4.5: addons are on GitHub only - a person adds one by hand
 SKIP_FILES = {".gitignore", ".gitattributes", "lab_paths.json"}
 SKIP_SUFFIXES = {".pyc", ".pyo"}
 EXEC_SUFFIXES = {".command", ".sh"}

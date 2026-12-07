@@ -51,6 +51,7 @@ MAX_FILES_IN_INDEX = 2000            # index: .nd2 files remembered (oldest drop
 SCAN_MAX_FILES = 300                 # ROI files looked at per search (newest first)
 SCAN_MAX_ENTRIES = 20000             # folder entries looked at per search
 SCAN_SECONDS = 1.5                   # stop scanning after this long
+SAME_FOLDERS_DEEP = 12               # 4.5 'I moved ...': the old path's last folders tried
 
 _FP_CACHE: Dict[tuple, dict] = {}
 
@@ -433,6 +434,34 @@ def missing_runs(folder=None) -> List[dict]:
     return out
 
 
+def missing_by_movie(runs: Optional[List[dict]] = None) -> List[dict]:
+    """4.5 'List them': missing_runs() put together movie by movie, for a list a person
+    reads - [{"key", "name" (the movie's file name; the analysis file's name when that
+    is not known), "runs": how many analysis files, "saved": the newest save time,
+    "folders": where they were saved (each folder once), "paths": [...]}], by name."""
+    if runs is None:
+        runs = missing_runs()
+    by: Dict[str, dict] = {}
+    for r in runs:
+        k = str(r.get("key") or r.get("path") or "")
+        m = by.setdefault(k, dict(key=k, name="", runs=0, saved="", folders=[], paths=[]))
+        m["name"] = m["name"] or str(r.get("nd2_name") or "")
+        m["runs"] += 1
+        m["saved"] = max(m["saved"], str(r.get("saved") or ""))
+        p = str(r.get("path") or "")
+        parts, kind = _parts_of(p)
+        folder = str(kind(*parts[:-1])) if len(parts) > 1 else ""
+        if folder and folder not in m["folders"]:
+            m["folders"].append(folder)
+        m["paths"].append(p)
+    for m in by.values():
+        m["name"] = m["name"] or _leaf(m["paths"][0])
+    def order(m: dict) -> tuple:                  # movie_2 before movie_10
+        return ([int(x) if x.isdigit() else x
+                 for x in re.split(r"(\d+)", m["name"].lower())], m["key"])
+    return sorted(by.values(), key=order)
+
+
 def _common_move(old: str, new: str):
     """The folder prefixes that turn `old` into `new` (the longest common file-name
     tail removed): ('D:/lab/2026', 'E:/copy/2026') for D:/lab/2026/a/b.npz ->
@@ -451,102 +480,170 @@ def relocate_runs(folder, progress=None) -> dict:
     for under `folder` (subfolders included) and matched EXACTLY - same movie
     fingerprint, same file name, same save time; each match's new place is
     remembered (moved_data.json), so later runs from the same old folder are found
-    too. {"found": n, "still_missing": n, "moves": [[old, new], ...]}."""
+    too. {"found": n, "still_missing": n, "moves": [[old, new], ...], "stopped": bool,
+    "by": {"same": n, "list": n, "walk": n} (how they were found)}.
+    4.5: quick ways first, and it can be stopped - progress(fraction or None, text)
+    returning False ends it, keeping (and remembering) what was found until then:
+      1. the same folders under `folder` (the old path's last folders, tried there);
+      2. the computer's own search list (findfiles.ask_computer), a second or two;
+      3. every folder under `folder`, several at a time, shallow ones first, program
+         and system folders passed over (findfiles.walk).
+    As soon as a new place is learned, every other missing run from the same old
+    folder is found through it - the search ends when nothing is missing any more."""
+    from . import findfiles
     missing = missing_runs()
     if not missing:
-        return dict(found=0, still_missing=0, moves=[])
-    want = {}
+        return dict(found=0, still_missing=0, moves=[], stopped=False,
+                    by=dict(same=0, list=0, walk=0))
+    root = plain_path(str(folder))
+    want: Dict[str, list] = {}
     for r in missing:
         want.setdefault(_leaf(r["path"]).lower(), []).append(r)
-    found, moves = 0, []
-    stack = [Path(plain_path(str(folder)))]
-    spans = [(0.0, 1.0)]                       # 1.2: the share of the tree, for the bar
-    seen = 0
-    while stack and want:
-        d = stack.pop()
-        lo, hi = spans.pop()
-        _say(progress, lo, f"Looking for your missing runs - {found} found\nfolder {d}")
-        try:
-            entries = list(os.scandir(long_path(d)))
-        except OSError:
+    st = dict(found=0, moves=[], stopped=False, seen=0, by=dict(same=0, list=0, walk=0))
+
+    def say(fraction, text) -> bool:
+        if not st["stopped"] and not _say(progress, fraction, text):
+            st["stopped"] = True
+        return not st["stopped"]
+
+    def settle(step: str, old: str) -> None:
+        """After a new place was learned for the old folder `old`: every other missing
+        run from that folder that is now found through it (resolve) is found too - no
+        need to come across its file."""
+        o = old.rstrip("\\/").lower()
+        for name in list(want):
+            for r in list(want[name]):
+                low = r["path"].lower()
+                if (low.startswith(o + "\\") or low.startswith(o + "/")) \
+                        and _exists(resolve(r["path"])):
+                    want[name].remove(r)
+                    st["found"] += 1
+                    st["by"][step] += 1
+            if not want[name]:
+                want.pop(name, None)
+
+    def check(path: str, step: str) -> None:
+        """A file called like a missing run: the same movie, file name and save time?"""
+        name = Path(path).name.lower()
+        cands = want.get(name)
+        if not cands:
+            return
+        sm = read_summary(path) or {}
+        fpq = str((sm.get("fingerprint") or {}).get("quick") or "")
+        learned = []
+        for r in list(cands):
+            if str(sm.get("saved") or "") == r["saved"] and (not fpq or fpq == r["key"]):
+                mv = _common_move(r["path"], str(path))
+                if mv is not None and mv not in st["moves"]:
+                    st["moves"].append(mv)
+                    _add_move(*mv)
+                    learned.append(mv[0])
+                cands.remove(r)
+                st["found"] += 1
+                st["by"][step] += 1
+        if not cands:
+            want.pop(name, None)
+        for old in learned:
+            settle(step, old)
+
+    head = "Looking for your missing runs"
+    # 1. the same folders under the chosen one: C:\old\2026\a\run.npz is tried as
+    #    <folder>\2026\a\run.npz, <folder>\a\run.npz, <folder>\run.npz - no searching
+    tried: Dict[str, bool] = {}
+    for i, r in enumerate(missing):
+        if not want or (i % 20 == 0 and not say(None, f"{head} - {st['found']} found"
+                                                      f"\ntrying the same folders in {root}")):
+            break
+        if r not in want.get(_leaf(r["path"]).lower(), ()):
             continue
-        n0 = len(stack)
-        for e in entries:
-            if e.is_dir(follow_symlinks=False):
-                if not (e.name.startswith("$") or e.name.startswith(".")):
-                    stack.append(d / e.name)
-                    spans.append((lo, hi))
-                continue
-            cands = want.get(e.name.lower())
-            if not cands:
-                continue
-            seen += 1
-            if progress is not None and progress(
-                    lo, f"Looking for your missing runs - {found} found"
-                        f"\nfile {seen} - {d / e.name}") is False:
+        parts = [x for x in _parts_of(r["path"])[0][1:] if x not in ("\\", "/")]
+        for k in range(min(len(parts), SAME_FOLDERS_DEEP), 0, -1):
+            sub = os.path.join(root, *parts[-k:-1]) if k > 1 else root
+            if sub not in tried:
+                tried[sub] = is_dir(sub)
+            if tried[sub]:
+                cand = os.path.join(sub, parts[-1])
+                if _exists(cand):
+                    check(cand, "same")
+                    if r not in want.get(_leaf(r["path"]).lower(), ()):
+                        break
+    # 2. the computer's own search list (Windows Search, Spotlight): an answer in a
+    #    second or two for the places it covers; each path is checked like any other
+    if want and say(None, f"{head} - {st['found']} found\nasking this computer's own search list"):
+        names = sorted({_leaf(r["path"]) for rs in want.values() for r in rs})
+        for p in findfiles.ask_computer(names, root, stop=lambda: not say(None, "")):
+            if not want or st["stopped"]:
                 break
-            sm = read_summary(d / e.name) or {}
-            fpq = str((sm.get("fingerprint") or {}).get("quick") or "")
-            for r in list(cands):                  # same movie, same file name, same save time
-                if str(sm.get("saved") or "") == r["saved"] and (not fpq or fpq == r["key"]):
-                    mv = _common_move(r["path"], str(d / e.name))
-                    if mv is not None and mv not in moves:
-                        moves.append(mv)
-                        _add_move(*mv)
-                    cands.remove(r)
-                    found += 1
-            if not cands:
-                want.pop(e.name.lower(), None)
-        _share(spans, n0, lo, hi)
-    return dict(found=found, still_missing=len(missing_runs()), moves=moves)
-
-
-def _share(spans: list, n0: int, lo: float, hi: float) -> None:
-    """1.2: split a folder's share of the bar among the subfolders just put on the
-    stack (from n0 on; the last one pushed is looked in first)."""
-    k = len(spans) - n0
-    w = (hi - lo) / max(1, k)
-    for i in range(k):
-        spans[n0 + i] = (lo + w * (k - 1 - i), lo + w * (k - i))
+            if _exists(p):
+                check(plain_path(p), "list")
+    # 3. every folder under the chosen one: several at a time, shallow ones first,
+    #    program and system folders passed over (findfiles.walk)
+    #    - first near where the files used to be (the nearest folder of each old path
+    #    that is still there), a slow link / cloud folder (Box) last
+    if want and not st["stopped"]:
+        near: List[str] = []
+        low_root = root.rstrip("\\/").lower()
+        for rs in list(want.values()):
+            for r in rs:
+                p = os.path.dirname(plain_path(r["path"]))
+                while len(near) < 50 and p.lower().startswith(low_root) \
+                        and len(p) > len(low_root) + 1:
+                    if p not in tried:
+                        tried[p] = is_dir(p)
+                    if tried[p]:
+                        if p not in near:
+                            near.append(p)
+                        break
+                    p = os.path.dirname(p)
+        near.sort(key=len, reverse=True)
+        w = findfiles.walk(root, lambda n: n.lower() in want,
+                           stop=lambda: st["stopped"], first=near)
+        for d, names, frac in w:
+            if w.slow_place:
+                head = (f"Looking for your missing runs (now in "
+                        f"{Path(w.slow_place).name} - a slower place)")
+            if not say(frac, f"{head} - {st['found']} found\nfolder {d}"):
+                break
+            for name in names:
+                if name.lower() not in want:
+                    continue
+                st["seen"] += 1
+                p = os.path.join(d, name)
+                if not say(frac, f"{head} - {st['found']} found\nfile {st['seen']} - {p}"):
+                    break
+                check(p, "walk")
+            if not want or st["stopped"]:
+                break
+    return dict(found=st["found"], still_missing=len(missing_runs()), moves=st["moves"],
+                stopped=st["stopped"], by=st["by"])
 
 
 def find_runs_in_folder(folder, progress=None) -> dict:
     """V3.0 'Find my runs in a folder...': every PeterPiper ROI / session file with
-    tracking under `folder` (subfolders included; the recycle bin and hidden
-    folders skipped). progress(fraction or None, text) -> False stops.
-    {"mine": [paths], "others": n (other users' runs, not listed), "untracked": n}."""
+    tracking under `folder` (subfolders included). progress(fraction or None, text)
+    -> False stops, and what was found until then is returned ("stopped": True).
+    4.5: the folders are looked in several at a time, shallow ones first; the recycle
+    bin, hidden folders and program / system folders are passed over (findfiles.walk).
+    {"mine": [paths], "others": n (other users' runs, not listed), "untracked": n,
+     "stopped": bool}."""
+    from . import findfiles
     mine: List[str] = []
-    others = untracked = 0
-    stack = [Path(plain_path(str(folder)))]
-    spans = [(0.0, 1.0)]                       # 1.2: the share of the tree, for the bar
-    seen = 0
-    while stack:
-        d = stack.pop()
-        lo, hi = spans.pop()
-        if progress is not None and progress(
-                lo, f"{len(mine)} of your runs found, {seen} file(s) checked"
-                    f"\nfolder {d}") is False:
-            return dict(mine=mine, others=others, untracked=untracked)
-        try:
-            entries = list(os.scandir(long_path(d)))
-        except OSError:
-            continue
-        n0 = len(stack)
-        for e in entries:
-            name = e.name
-            if e.is_dir(follow_symlinks=False):
-                if not (name.startswith("$") or name.startswith(".")):
-                    stack.append(d / name)
-                    spans.append((lo, hi))
-                continue
-            if not name.lower().endswith(".npz"):
-                continue
+    others = untracked = seen = 0
+    stopped = False
+    for d, names, frac in findfiles.walk(plain_path(str(folder)),
+                                         lambda n: n.lower().endswith(".npz"),
+                                         stop=lambda: stopped):
+        if not _say(progress, frac, f"{len(mine)} of your runs found, {seen} file(s) checked"
+                                    f"\nfolder {d}"):
+            stopped = True
+            break
+        for name in names:
             seen += 1
-            if progress is not None and progress(
-                    lo, f"{len(mine)} of your runs found, {seen} file(s) checked"
-                        f"\nfile {seen} - {d / name}") is False:
-                return dict(mine=mine, others=others, untracked=untracked)
-            p = d / name
+            p = os.path.join(d, name)
+            if not _say(progress, frac, f"{len(mine)} of your runs found, {seen} file(s) "
+                                        f"checked\nfile {seen} - {p}"):
+                stopped = True
+                break
             s = read_summary(p)
             if s is None:
                 continue
@@ -557,8 +654,9 @@ def find_runs_in_folder(folder, progress=None) -> dict:
                 others += 1
                 continue
             mine.append(str(p))
-        _share(spans, n0, lo, hi)
-    return dict(mine=sorted(mine), others=others, untracked=untracked)
+        if stopped:
+            break
+    return dict(mine=sorted(mine), others=others, untracked=untracked, stopped=stopped)
 
 
 def record_run(nd2_path, run_path, summary: Optional[dict] = None) -> None:

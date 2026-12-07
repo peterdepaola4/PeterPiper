@@ -1,0 +1,11 @@
+{
+ "id": "charlotte",
+ "name": "Charlotte's Web",
+ "version": "1.0",
+ "about": "A web that grows as you analyse movies",
+ "author": "the PeterPiper project",
+ "licence": "MIT",
+ "entry": "addon.py",
+ "readme": "README.md",
+ "needs": "4.5"
+}

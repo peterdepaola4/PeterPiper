@@ -94,9 +94,9 @@ ALLOWED = re.compile(r"PD4nav (?:older|V\{|V2|profile - |saved settings|trained 
 
 
 def part_a():
-    ok("A APP_NAME PeterPiperV4.4, APP_TITLE PeterPiper, version 4.4.0",
+    ok("A APP_NAME PeterPiperV4.5, APP_TITLE PeterPiper, version 4.5.0",
        (peterpiper.APP_NAME, peterpiper.APP_TITLE, peterpiper.__version__)
-       == ("PeterPiperV4.4", "PeterPiper", "4.4.0"))
+       == ("PeterPiperV4.5", "PeterPiper", "4.5.0"))
     stray = []
     for p in sorted((REPO / "app").rglob("*.py")):
         for i, line in enumerate(p.read_text(encoding="utf-8").splitlines(), 1):
@@ -115,9 +115,9 @@ def part_a():
        and "stand-in-for-peterpiper" in (REPO / "PeterPiperV4.3.bat").read_text(encoding="ascii"))
     q = (REPO / "READ ME.txt").read_text(encoding="utf-8")
     c = (REPO / "CITATION.cff").read_text(encoding="utf-8")
-    ok("A quick start and citation: PeterPiper 4.4 (formerly PD4nav)",
-       q.startswith("PeterPiper 4.4") and "PD4nav" in q
-       and "version: 4.4.0" in c and "formerly PD4nav" in c)
+    ok("A quick start and citation: PeterPiper 4.5 (formerly PD4nav)",
+       q.startswith("PeterPiper 4.5") and "PD4nav" in q
+       and "version: 4.5.0" in c and "formerly PD4nav" in c)
 
 
 # ===================================================================== B
@@ -154,8 +154,8 @@ def part_b():
                    n_cells=s2["n_cells"], comps=list(s2["comps"]), tracked=s2["tracked"],
                    n_timepoints=s2["n_timepoints"], rules=list(s2["rules"]), nd2_name="m",
                    match="same file", app=s2["app"])
-    ok("B earlier-runs labels: 'PeterPiper 4.4' and 'PD4nav 3.0'",
-       "PeterPiper 4.4" in r1.label() and "PD4nav 3.0" in r2.label(), f"{r1.label()} | {r2.label()}")
+    ok("B earlier-runs labels: 'PeterPiper 4.5' and 'PD4nav 3.0'",
+       "PeterPiper 4.5" in r1.label() and "PD4nav 3.0" in r2.label(), f"{r1.label()} | {r2.label()}")
     blob = RF.session_blob(rois, bg, (64, 64), 0, dict(st), {}, None)
     k_new = RF.content_key(blob, dict(st))
     k_old = RF.content_key(blob, {k: v for k, v in st.items() if k != "app"})

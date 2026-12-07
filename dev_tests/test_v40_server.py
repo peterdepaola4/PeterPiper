@@ -794,19 +794,37 @@ def part_l():
                 d.grab().save(str(SHOTS / f"v40_start_lab_tab_{theme}.png"))
             if theme == "midnight" and h == 768:
                 p = d.server_panel
-                ok("L the tab: green line, the lab folder, own folder noticed, options",
+                # 4.5: what goes to the lab folder is said in plain words on the tab;
+                # the tick boxes themselves are in the table 'What goes where'
+                goes, _sep, stays = p.lbl_goes.text().partition(" Not: ")
+                ok("L the tab: green line, the lab folder, own folder noticed, what goes "
+                   "there in words",
                    p.level() == "green" and "Test lab" in p.lbl_folder.full()
-                   and p.own_box.isVisible() and p.chk["upload_saves"].isChecked()
-                   and not p.chk["upload_movies"].isChecked()
+                   and p.own_box.isVisible() and "saves and autosaves" in goes
+                   and "the movies" in stays
                    and p.btn_connect.text() == "Change..."
                    and d.tabs.tabText(2) == "Lab folder && backup"
-                   and not d.tabs.tabIcon(2).isNull(), p.lbl_health.full())
+                   and not d.tabs.tabIcon(2).isNull(), p.lbl_goes.text())
                 ok("L every option has a hover explanation (with a picture)",
-                   all("<img" in c.toolTip() for c in p.chk.values())
+                   all("<img" in c.toolTip() for c in list(p.chk.values()) + [p.btn_where])
+                   and p.lbl_goes.toolTip()
                    and p.sp_limit.toolTip() and p.btn_connect.toolTip())
-                p.chk["upload_movies"].setChecked(True)
-                ok("L ... ticking one saves it", UP.server_option("upload_movies") is True)
-                p.chk["upload_movies"].setChecked(False)
+                p.chk["prefetch"].setChecked(False)
+                ok("L ... ticking one saves it", UP.server_option("prefetch") is False)
+                p.chk["prefetch"].setChecked(True)
+
+                def table_saved():              # (the table itself: test_v45_where.py)
+                    UP.set_server_option("upload_movies", True)
+                    return True
+                p._open_table = table_saved
+                p.btn_where.click()
+                ok("L ... 'What goes where…' opens the table; what is saved there is said "
+                   "on the tab",
+                   UP.server_option("upload_movies") is True
+                   and "the movies" in p.lbl_goes.text().partition(" Not: ")[0],
+                   p.lbl_goes.text())
+                UP.set_server_option("upload_movies", False)
+                p._show_goes()
                 p.grab().save(str(SHOTS / "v40_server_panel.png"))
                 p._keep_own()
                 ok("L 'Keep as is' hides the note (results unchanged)",

@@ -30,7 +30,9 @@ correlation, trajectories and the drift add-on.
         .set_loading(n)                      n movies still loading (0 = none)
         .set_line_options(opts)              ['movie', 'experiment', 'cell line',
                                              'all pooled'] -> GraphSpec.split run / group /
-                                             condition / pool; [] hides the row
+                                             condition / pool; [] hides the row. 4.5:
+                                             'sub-experiment' (Compare offers it only when
+                                             one exists) = split group + GraphSpec.sub
         .set_spec(GraphSpec) / .spec()       the graph (the rows and the sentence follow)
         .set_sentence(text) / .sentence()
         .set_run_colours({name: colour})     Compare: colours of runs / conditions / groups
@@ -49,6 +51,7 @@ from __future__ import annotations
 
 import html
 import math
+import re
 import time
 from dataclasses import replace
 from pathlib import Path
@@ -78,17 +81,46 @@ PX = 1.0
 LABEL_GAP = 6                # between the label column and the dropdowns
 ROW_TEXT = {"Y": "Plot", "X": "Against", "Z": "Split by", "C": "and"}
 LABELS = ("Plot", "Against", "One line per", "Split by", "Only cells where", "and")
-# 'One line per' (4.2) -> GraphSpec.split
-LINE_SPLIT = {"movie": "run", "experiment": "group", "cell line": "condition",
-              "all pooled": "pool"}
+# 'One line per' (4.2) -> GraphSpec.split. 4.5: 'sub-experiment' is split 'group' with
+# GraphSpec.sub = True; SUB_KEY is only its key in the dropdown (line_key / with_line)
+SUB_LINE, SUB_KEY = "sub-experiment", "subgroup"
+LINE_SPLIT = {"movie": "run", SUB_LINE: SUB_KEY, "experiment": "group",
+              "cell line": "condition", "all pooled": "pool"}
 LINE_TIPS = {"movie": "Each movie its own line (mean ± error) and colour.",
+             SUB_LINE: "The movies of one sub-experiment together: one line per "
+                       "sub-experiment. A movie that sits directly in an experiment counts "
+                       "for that experiment's own line.",
              "experiment": "The movies of one experiment (your folder of one day's movies) "
                            "together: one line per experiment.",
              "cell line": "The movies of one cell line together: one line per cell line.",
              "all pooled": "Every movie's cells together: one line."}
 DEFAULT_LINES = ("movie", "experiment", "cell line", "all pooled")
+# 4.5: typed 'per sub-group' / 'per sub-experiment' (the sentence's words for it)
+_SUB_TYPED = re.compile(r"\b(per|by)\s+sub[- ]?(?:groups?|experiments?)\b", re.I)
 VALUE_PX = 220               # the widest a rule's value dropdown gets (longer: elided)
 HINT = "Hover a point for its cell and values; click it to show the cell."
+
+
+def line_key(spec: G.GraphSpec) -> str:
+    """4.5: this graph's choice in the 'One line per' dropdown (a GraphSpec.split, or
+    SUB_KEY for one line per sub-experiment)."""
+    return SUB_KEY if spec.split == "group" and spec.sub else spec.split
+
+
+def with_line(spec: G.GraphSpec, key: str) -> G.GraphSpec:
+    """spec with this 'One line per' choice."""
+    if key == SUB_KEY:
+        return replace(spec, split="group", sub=True)
+    return replace(spec, split=key, sub=False)
+
+
+def spec_sentence(spec: G.GraphSpec) -> str:
+    """graphparse.sentence(spec); 4.5: one line per sub-experiment reads 'per
+    sub-group' (typed back, it gives the same graph: GraphBuilder._parse_now)."""
+    t = P.sentence(spec)
+    if spec.split == "group" and spec.sub:
+        t = t.replace(", per group", ", per sub-group", 1)
+    return t
 
 
 def _combo(items, tips=None, tiptext="") -> QComboBox:
@@ -1240,10 +1272,13 @@ class GraphBuilder(QWidget):
         self.row_line.setVisible(bool(self._line_opts))
         s = self._spec
         if s is not None:
-            splits = [LINE_SPLIT[o] for o in self._line_opts]
-            want = s.split if s.split in splits else (splits[0] if splits else "pool")
-            if want != s.split:
-                self.set_spec(replace(s, split=want), record=False)
+            keys = [LINE_SPLIT[o] for o in self._line_opts]
+            cur = line_key(s)
+            want = cur if cur in keys else (keys[0] if keys else "pool")
+            if cur == SUB_KEY and cur not in keys and "group" in keys:
+                want = "group"        # 4.5: no sub-experiment left: one line per experiment
+            if want != cur:
+                self.set_spec(with_line(s, want), record=False)
         self._align_labels()
 
     def line_options(self) -> List[str]:
@@ -1259,7 +1294,7 @@ class GraphBuilder(QWidget):
         return self._result
 
     def sentence(self) -> str:
-        return P.sentence(self._spec) if self._spec else ""
+        return spec_sentence(self._spec) if self._spec else ""
 
     def message(self) -> str:
         """The plain message shown instead of the plot ('' = the plot is shown)."""
@@ -1308,11 +1343,13 @@ class GraphBuilder(QWidget):
             pass
         if not self._line_opts and spec.split != "pool" and len(self._runs) <= 1:
             spec = replace(spec, split="pool")       # one movie: no 'one line per'
+        if spec.sub and (spec.split != "group" or SUB_LINE not in self._line_opts):
+            spec = replace(spec, sub=False)          # 4.5: no sub-experiment to draw
         changed = spec != self._spec
         self._spec = spec
         self._apply_spec_to_rows(force=force_rows)
         if not keep_text:
-            self.ed.setText(P.sentence(spec))
+            self.ed.setText(spec_sentence(spec))
             self.lbl_issue.setVisible(False)
         self._sync_options()
         self._schedule_draw()
@@ -1333,7 +1370,14 @@ class GraphBuilder(QWidget):
     def _parse_now(self, quiet: bool = False) -> P.Parsed:
         self._parse_timer.stop()
         text = self.ed.text()
-        p = P.parse(text, self._chans or [], self._comps or G.COMPS, base=self._spec)
+        # 4.5: 'per sub-group' is read as 'per group' (the same length, so the marks
+        # under a word that is not understood stay in place) + one line per sub-experiment
+        sub = _SUB_TYPED.search(text) is not None
+        src = _SUB_TYPED.sub(lambda m: f"{m.group(1)} group".ljust(len(m.group(0))), text) \
+            if sub else text
+        p = P.parse(src, self._chans or [], self._comps or G.COMPS, base=self._spec)
+        if sub and p.spec is not None and p.spec.split == "group":
+            p = P.Parsed(replace(p.spec, sub=True), p.issues)
         shown = [i for i in p.issues if i.message]
         if shown:
             msgs = "<br>".join(i.message for i in shown[:3])
@@ -1363,7 +1407,7 @@ class GraphBuilder(QWidget):
             self.sp_zn.setValue(max(2, s.z_bins.n))
             self.ed_cuts.setText(", ".join(f"{c:g}" for c in s.z_bins.cuts))
             self.cmb_line.blockSignals(True)
-            _set(self.cmb_line, s.split)
+            _set(self.cmb_line, line_key(s))
             self.cmb_line.blockSignals(False)
         finally:
             self._busy = False
@@ -1415,7 +1459,7 @@ class GraphBuilder(QWidget):
             c.addItem(o, LINE_SPLIT[o])
             c.setItemData(c.count() - 1, LINE_TIPS[o], Qt.ToolTipRole)
         if self._spec is not None:
-            _set(c, self._spec.split)
+            _set(c, line_key(self._spec))
         c.blockSignals(False)
         self.row_line.setVisible(bool(self._line_opts))
 
@@ -1423,8 +1467,8 @@ class GraphBuilder(QWidget):
         if self._busy or self._spec is None:
             return
         v = self.cmb_line.currentData()
-        if v and v != self._spec.split:
-            self.set_spec(replace(self._spec, split=v))
+        if v and v != line_key(self._spec):
+            self.set_spec(with_line(self._spec, v))
 
     def default_split_measure(self) -> Optional[G.Quantity]:
         """'+ split by a measure': Plot's compartment, a channel Plot does not use (else
@@ -1478,11 +1522,19 @@ class GraphBuilder(QWidget):
         """The loaded movies' cell lines / names / experiments - the value dropdown."""
         attr = {"condition": "condition", "run": "name", "group": "group"}.get(kind, "name")
         out: List[str] = []
+        subs: Dict[str, List[str]] = {}      # 4.5: experiment -> its sub-experiments
         for r in self._runs:
             v = str(getattr(r, attr, "") or "")
             if v and v not in out:
                 out.append(v)
-        return sorted(out, key=str.lower)
+            s = str(getattr(r, "subkey", "") or "") if kind == "group" else ""
+            if v and s and s not in subs.setdefault(v, []):
+                subs[v].append(s)
+        out = sorted(out, key=str.lower)
+        if not subs:
+            return out
+        # an experiment (every movie inside it), then each of its sub-experiments
+        return [x for v in out for x in [v] + sorted(subs.get(v, []), key=str.lower)]
 
     def cond_values(self, q: G.Quantity, row: Optional["CondRow"] = None) -> np.ndarray:
         """q's values of the cells that reach 'row' (included, kept by the rows above)."""

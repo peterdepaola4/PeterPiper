@@ -746,6 +746,9 @@ def _read_summary(path) -> Optional[dict]:
                 session_id=str(state.get("session_id") or ""), channels=channels,
                 track_shape=trk, baseline=state.get("baseline"),
                 user=str(state.get("user") or ""), note=str(state.get("note") or ""),
+                # 4.5: a movie done with smart detect - the cell type you confirmed
+                cell_type=str((state.get("smart") or {}).get("cell_type") or "")
+                if isinstance(state.get("smart"), dict) else "",
                 size=int(st_.st_size), mtime=float(st_.st_mtime), content_key=ckey)
 
 

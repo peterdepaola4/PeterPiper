@@ -1,4 +1,4 @@
-PeterPiper 4.4  -  quick start  (Windows and Mac: the same folder)
+PeterPiper 4.5  -  quick start  (Windows and Mac: the same folder)
 ===================================================================
 Full manual: README.html (double-click it - it opens in your web browser).
 NEW HERE? Start with the picture guide (4.4). In this folder open
@@ -9,10 +9,10 @@ NEW HERE? Start with the picture guide (4.4). In this folder open
 Project page: https://github.com/peterdepaola4/PeterPiper
 
 FIRST: UNPACK THE ZIP
-  Windows: right-click PeterPiperV4.4.zip > Extract All...
-  Mac: double-click PeterPiperV4.4.zip (it unpacks itself).
+  Windows: right-click PeterPiperV4.5.zip > Extract All...
+  Mac: double-click PeterPiperV4.5.zip (it unpacks itself).
   You get a folder named  PeterPiper  - that folder is the program. (Windows
-  puts it inside a folder PeterPiperV4.4: open that one to find it.)
+  puts it inside a folder PeterPiperV4.5: open that one to find it.)
   Put the PeterPiper folder somewhere simple on this computer (not inside a
   cloud folder). From 4.4 on it is the same folder for every version.
 
@@ -67,7 +67,7 @@ GOOD TO KNOW
     .PeterPiper/venv/installed_versions.txt (for methods sections).
   - Users, settings and runs from PeterPiper 1.0 - 4.3 carry over (PeterPiper
     data). An install made by 4.3 or older is NOT used any more: the first
-    start of 4.4 installs once (about 5 minutes, internet), also where an
+    start of 4.4+ installs once (about 5 minutes, internet), also where an
     older PeterPiper is installed. The start screen then offers once to
     take the older versions in: their program files and private Python go
     to the Recycle Bin (Mac: the Trash), where you can restore them; your
@@ -104,7 +104,7 @@ UPDATING  (4.4)
                    minute and start it again.)
     REMOVED FILES  files a newer release no longer has are taken away - only
                    PeterPiper's own program files, never a file of yours.
-  COMING FROM 4.3 OR OLDER: its "Check for updates" unpacks 4.4 as a NEW
+  COMING FROM 4.3 OR OLDER: its "Check for updates" unpacks 4.5 as a NEW
   folder "PeterPiper" next to the old folder (e.g. PeterPiperV4.3) and opens
   it. Its message names a file PeterPiperV4.3.bat (Mac: .command): double-
   click it - it starts  PeterPiper.bat  (Mac: PeterPiper.command), the one
@@ -158,11 +158,14 @@ LAB (ADMIN): THE LAB'S TOOLS  (4.4)
   files next to the movies: real privacy is who may open the folder.
 
 START SCREEN  (1.1)
-  Three big choices:
+  Four big choices (4.5: SMART DETECT is new):
     ANALYSE MOVIES        choose one .nd2 - or several at once (Ctrl / Shift +
                           click): they become your QUEUE, analysed one after
                           another
-    CONTINUE YOUR QUEUE   the next movie still to do ("N left")
+    SMART DETECT (4.5)    another way to analyse: one movie, several, or a
+                          folder - a few answers per movie (see below)
+    CONTINUE YOUR QUEUE   the next movie still to do ("N left"); 4.5:
+                          right-click it for more
     COMPARE / AVERAGE SAVED RUNS   runs you saved before - no image needed
   Then CHECK the pixel size and frame interval (every size and time depends
   on them), rename the channels if you like, and press "Open in the analysis
@@ -192,7 +195,8 @@ START SCREEN  (1.1)
   that the steps are the ones you set on the microscope.
   Right: RECENT ANALYSES (double-click: the movie opens with that run loaded)
   and QUEUE. Footer: Saved files, Storage & cloud, Check for updates, More
-  (batch, Prism templates, export / import profile), text size, theme.
+  (batch, Prism templates, export / import profile), Addons (4.5), text
+  size, theme.
   FIRST LOOK (4.4; in More, and in the analysis window's Help menu):
     "First look: picture guide (PDF)"  10 pages of pictures, from opening a
                                        movie to the graphs
@@ -215,6 +219,34 @@ START SCREEN  (1.1)
   GitHub at most once a day; nothing about you is sent, and nothing is
   installed without your click. To switch it off: More > "Tell me about new
   versions at the start" (IT: PETERPIPER_NO_UPDATE_CHECK=1).
+
+SMART DETECT  (4.5; the big button beside "Analyse movies")
+  Another way to analyse: a few answers per movie instead of the pages.
+  Choose movies (one or several) or a folder - every .nd2 in it and in the
+  folders inside it is listed; nothing is moved or copied.
+    A NEW KIND OF MOVIE (its channels, objective and pixel size) is asked
+    once: "What should be outlined?" - Nuclei / Whole cells / Both - which
+    picture shows them best, and which outline fits. That is remembered.
+    KEEP THIS CELL?    Keep it (1) / Leave it out (2) - asked only for the
+                       cells PeterPiper is unsure of, and a few it is sure
+                       of, as a check on itself
+    THE WHOLE PICTURE  kept cells, left-out cells and the background
+                       square: click a cell to change it, click the square
+                       for the next background place, then confirm
+    Then the cells are followed and the movie is exported, as a batch does.
+    WHAT WAS THIS MOVIE?  the cell type and what each channel was used for
+  IT LEARNS FROM YOUR OWN ANSWERS ONLY, per kind of movie: which cells you
+  keep. Nothing is learned before 20 cells with 5 kept and 5 left out. Its
+  guess is written down before each answer, so the window shows how often
+  it was right - counted, not assumed. Once 27 of its last 30 guesses were
+  right it asks less. "Learn from your earlier analyses?" lists them once;
+  only the ones you tick are read. NOTHING IS PROMISED: whether it helps
+  depends on your movies, and you confirm every movie on the whole picture.
+  The same choices made by hand give the same ROIs and the same numbers.
+  "What PeterPiper has learned..." lists the kinds; Forget takes two clicks.
+  With several movies the next one is prepared while you answer; Stop keeps
+  the movie as an unfinished analysis. In 4.5: nucleus and whole cell.
+  The method in full: docs > SMART_DETECT.md.
 
 ANALYSED BEFORE?
   If this .nd2 was analysed before, a list of the earlier analyses appears:
@@ -368,6 +400,10 @@ ANALYSIS WINDOW  -  four pages, shown across the top
        TRACES (right): tick / untick cells (THE place to include / exclude),
        the BASELINE TIMEPOINT (time 0, F/F0 = 1) and Undo, beside the list.
        4.4: the list fills fast, also with hundreds of cells.
+       4.5: THE LIST SORTS - click a column's title (again: the other way
+       round). It starts with the brightest over background first; the
+       brightest third is green. Right-click a cell > "Exclude all cells
+       below this". Only the rows move: numbers and files are unchanged.
        X BG column (4.1): each channel's cell mean / background mean at the
        baseline, e.g. "GFP 0.8x low, Cy5 5.0x" (hover for the numbers).
        A LOW cell is only FLAGGED - every value is kept everywhere (traces,
@@ -419,6 +455,11 @@ SAVE AND THE QUEUE  (1.1)
   background jobs run asks: wait for them / cancel them / quit anyway.
   The start screen's Queue tab shows each movie: to do / saved / exported /
   skipped.
+  4.5: RIGHT-CLICK THE QUEUE ("Continue your queue", or a row of the Queue
+  tab): Open this movie, Show the queue, Take this movie off the queue,
+  Take the finished movies off, Start the queue again, Empty the queue
+  (two clicks). Only the list changes - no movie, analysis or export is
+  touched.
 
 YOUR WORK IS SAVED AUTOMATICALLY
   ROIs, tracking, include / exclude, rules, baseline and graph look are saved
@@ -480,7 +521,23 @@ COMPARE / AVERAGE RUNS
   RIGHT-CLICK a movie: Use an older analysis, Open in analysis, Show in
   folder, Rename, Colour, Move to experiment, Remove from the list.
   MORE: add a run file, find your movies in a folder, untick all ...
-  "N movies are not on this computer - Find them..." if they moved.
+  "N movies are not on this computer - Find them... / List them" if they
+  moved. 4.5: FIND THEM is much faster and has a STOP button that keeps
+  what was found; LIST THEM shows which movies, and where each was saved.
+  4.5: TWO DIFFERENT MOVIES NEVER SHARE A NAME. Two movies with the same
+  file name (in different folders) were drawn as ONE line with the cells
+  of both. Now such movies show their folder after the name - "name
+  (folder)" - or "(2)", and each is a line of its own. Double-click a name
+  to type your own. A graph or table you saved before with such movies
+  ticked together should be made again.
+  4.5: SUB-EXPERIMENTS. An experiment can hold sub-experiments (two
+  levels). Right-click an experiment: Demote into "the one above" (or
+  Tab), Put inside, New sub-experiment... Right-click a sub-experiment:
+  Promote to an experiment (or Shift+Tab), Put inside, Rename, Colour,
+  Move up / down, Delete. The movies stay in it. "One line per:
+  sub-experiment" and two "Sub-experiments: ..." choices appear while one
+  exists. PeterPiper 4.4 opens the same list: a sub-experiment shows
+  there as an experiment that carries both names.
   STARRED GRAPHS (4.4): "Star this graph" (top right of the graph) keeps
   the graph you are looking at - the view AND its movies and experiments,
   with a small picture. The same graph is not starred twice. The third tab
@@ -561,6 +618,21 @@ STORAGE & CLOUD  (1.1, start screen)
   the results (and the movie, if you like) into a back-up folder - never
   overwriting anything. 4.1: when your results already go into the lab
   folder (People/<you>/Results), nothing is uploaded and nothing fails.
+  4.5: WHAT GOES WHERE - the window is one table. Rows: saves and
+  autosaves, exports, big pictures (TIFF), Compare results and graphs, the
+  movies. Columns: this computer, your copy folder, the lab folder. Tick
+  what goes where (click a row's or a column's name for all of it). Until
+  you change it, everything goes where 4.4 sent it. The export window says
+  "Also copied to: ..."; "Show what was sent" opens Saved files. A movie
+  is never moved, copied or changed by PeterPiper itself.
+
+ADDONS  (4.5, start screen footer)
+  Small extra programs YOU add by hand. None comes with PeterPiper, and
+  nothing is added, fetched or updated without your click. "Add an
+  addon..." copies a folder you choose; Read me / Open / Remove (two
+  clicks) are beside each one. An addon is a program: add one only from
+  someone you trust. An addon whose files changed since you added it is
+  not started. No measurement depends on an addon. More: docs > ADDONS.md.
 
 HOW THE NUMBERS ARE MADE
   ROI value = sum of the raw (full-resolution) pixel values under the ROI /
@@ -580,6 +652,9 @@ HOW THE NUMBERS ARE MADE
   4.4 changes none either: the same movie gives the same ROIs and the same
   numbers as 4.3, and saved runs of every earlier version open in 4.4. Only
   the TIMES of a movie whose time step changes part-way are new (right now).
+  4.5 changes none either: the same movie gives the same ROIs and the same
+  numbers as 4.4, and saved runs of every earlier version open in 4.5.
+  Smart detect only chooses which cells are included.
 
 Loading bars (1.2) show the percent, about how long is left and which file or
 folder is being read.

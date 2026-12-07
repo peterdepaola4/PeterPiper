@@ -1317,6 +1317,13 @@ class Toast(QFrame):
 
 
 # ---------------------------------------------------------------- V2.9 loading bars
+# 4.5: the button on a search that may take long (run_with_progress(..., stop_text=STOP,
+# stop_tip=STOP_TIP)), and the line for the message afterwards
+STOP = "Stop"
+STOP_TIP = "Stop looking now. What was found until now is kept; you can look again later."
+STOPPED_NOTE = "You stopped the search - not every folder was looked in.\n\n"
+
+
 class BusyPanel(QWidget):
     """A small window with what is happening and a progress bar, shown while
     something slow runs, so the program never looks frozen. Moving (busy) bar
@@ -1330,8 +1337,10 @@ class BusyPanel(QWidget):
     come after a line break in text; a new text without a detail clears it."""
 
     WIDTH = 560
+    STOPPING = "Stopping - what was found is kept"
 
-    def __init__(self, parent: Optional[QWidget], title: str) -> None:
+    def __init__(self, parent: Optional[QWidget], title: str,
+                 stop_text: Optional[str] = None, stop_tip: str = "") -> None:
         super().__init__(parent, Qt.Dialog | Qt.CustomizeWindowHint | Qt.WindowTitleHint)
         self.setWindowTitle("PeterPiper - working")
         self.setWindowModality(Qt.ApplicationModal)      # no clicks meanwhile
@@ -1359,12 +1368,41 @@ class BusyPanel(QWidget):
         lay.addWidget(self.lbl_time)
         lay.addWidget(self.lbl)
         lay.addWidget(self.lbl_detail)
+        # 4.5: work that may take long and can be ended early has a Stop button (the
+        # only thing that takes clicks meanwhile). stop_asked: it was pressed - the
+        # work hears it at its next progress report and ends by itself.
+        self.stop_asked = False
+        self.hold_open = False                           # run_with_progress: work is going on
+        self.btn_stop: Optional[QPushButton] = None
+        if stop_text:
+            self.btn_stop = button(stop_text, self.ask_stop, stop_tip)
+            self.btn_stop.setAutoDefault(False)
+            foot = QHBoxLayout()
+            foot.setContentsMargins(0, 6, 0, 0)
+            foot.addStretch(1)
+            foot.addWidget(self.btn_stop)
+            lay.addLayout(foot)
         self.setFixedWidth(self._width(parent))
         self.eta = TimeLeft()
         self._tick = QTimer(self)
         self._tick.setInterval(500)
         self._tick.timeout.connect(self._show_time)
         self._shown = False
+
+    def ask_stop(self) -> None:
+        """4.5: Stop was pressed (or Esc / the window was closed while it works)."""
+        if self.btn_stop is None or self.stop_asked:
+            return
+        self.stop_asked = True
+        self.btn_stop.setEnabled(False)
+        self.lbl.setText(self.STOPPING)
+        self.lbl_detail.setText("")
+
+    def keyPressEvent(self, ev) -> None:                            # noqa: N802
+        if ev.key() == Qt.Key_Escape and self.btn_stop is not None:
+            self.ask_stop()
+            return
+        super().keyPressEvent(ev)
 
     def _width(self, parent) -> int:
         """WIDTH, but never wider than the screen."""
@@ -1390,7 +1428,9 @@ class BusyPanel(QWidget):
                 self.bar.setTextVisible(True)
             self.bar.setValue(int(1000 * max(0.0, min(1.0, float(fraction)))))
         head, det = split_progress(text, detail)
-        if head:
+        if self.stop_asked:                              # 4.5: the Stop line stays
+            pass
+        elif head:
             self.lbl.setText(head)
             self.lbl_detail.setText(det or "")
         elif det is not None:
@@ -1416,11 +1456,16 @@ class BusyPanel(QWidget):
         self.raise_()
 
     def closeEvent(self, ev) -> None:                               # noqa: N802
+        if self.hold_open and self.btn_stop is not None:   # 4.5: closed while it works
+            ev.ignore()                                    # = Stop; it closes when done
+            self.ask_stop()
+            return
         self._tick.stop()
         super().closeEvent(ev)
 
 
-def run_with_progress(parent: Optional[QWidget], title: str, fn: Callable, delay_ms: int = 350):
+def run_with_progress(parent: Optional[QWidget], title: str, fn: Callable, delay_ms: int = 350,
+                      stop_text: Optional[str] = None, stop_tip: str = ""):
     """V2.9: run fn(progress) in a background thread; while it runs a BusyPanel
     says `title` (shown only if it takes longer than delay_ms). progress(fraction
     or None, text) may be called from fn. The windows keep painting but take no
@@ -1429,20 +1474,25 @@ def run_with_progress(parent: Optional[QWidget], title: str, fn: Callable, delay
     1.2: progress(fraction, text, detail=None) - the detail (the file / folder
     being looked at, 'file 3 of 12 - name') shows on its own line; it may also
     follow a line break in text. A call with only a fraction keeps the text.
-    Name folders in titles with place_name(folder) (never empty for D:\\)."""
+    Name folders in titles with place_name(folder) (never empty for D:\\).
+    4.5: stop_text ('Stop') gives the panel a button of that name (stop_tip: its
+    hover text) for work that may take long. Once it is pressed (or Esc), every
+    progress(...) call returns False: fn ends its work early and returns what it
+    has. Only that button takes clicks; everything else stays as before."""
     import threading
     from PySide6.QtCore import QEventLoop
     from PySide6.QtWidgets import QApplication
     if QApplication.instance() is None:
         return fn(lambda *a, **k: True)
-    state = {"done": False, "result": None, "error": None, "prog": None}
+    state = {"done": False, "result": None, "error": None, "prog": None, "stop": False,
+             "shown": False}
 
     def progress(fraction=None, text="", detail=None):
         old = state["prog"]                 # not shown yet: keep its text
         if old is not None and not text and detail is None:
             text, detail = old[1], old[2]
         state["prog"] = (fraction, text, detail)
-        return True
+        return not state["stop"]            # 4.5: False once Stop was pressed
 
     def work():
         try:
@@ -1452,12 +1502,14 @@ def run_with_progress(parent: Optional[QWidget], title: str, fn: Callable, delay
         finally:
             state["done"] = True
 
-    panel = BusyPanel(parent, title)
+    panel = BusyPanel(parent, title, stop_text, stop_tip)
     loop = QEventLoop()
     t0 = QTimer()
     t0.setInterval(40)
 
     def poll():
+        if panel.stop_asked:
+            state["stop"] = True
         if state["prog"] is not None:
             panel.update_progress(*state["prog"])
             state["prog"] = None
@@ -1465,7 +1517,16 @@ def run_with_progress(parent: Optional[QWidget], title: str, fn: Callable, delay
             t0.stop()
             loop.quit()
     t0.timeout.connect(poll)
-    QTimer.singleShot(int(delay_ms), lambda: (not state["done"]) and panel.appear())
+
+    def show_panel():
+        if state["done"]:
+            return
+        panel.hold_open = True
+        panel.appear()
+        if stop_text:                               # 4.5: from now on the panel (it alone:
+            state["shown"] = True                   # it is application-modal) takes clicks
+            loop.quit()
+    QTimer.singleShot(int(delay_ms), show_panel)
     th = threading.Thread(target=work, daemon=True)
     QApplication.setOverrideCursor(Qt.BusyCursor)
     try:
@@ -1473,10 +1534,15 @@ def run_with_progress(parent: Optional[QWidget], title: str, fn: Callable, delay
         t0.start()
         if not state["done"]:                       # clicks wait until it is done
             loop.exec(QEventLoop.ExcludeUserInputEvents)
+        if state["shown"] and not state["done"]:    # 4.5: ... but for the Stop button
+            QApplication.restoreOverrideCursor()
+            QApplication.setOverrideCursor(Qt.ArrowCursor)
+            loop.exec()
         th.join()
     finally:
         t0.stop()                                   # also when the work ended before the first poll
         QApplication.restoreOverrideCursor()
+        panel.hold_open = False
         panel.close()
         panel.deleteLater()
     if state["error"] is not None:

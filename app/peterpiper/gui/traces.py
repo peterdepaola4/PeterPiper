@@ -86,6 +86,37 @@ XBG_TIP = ("x bg = how many times brighter the cell is than the background regio
            "set under 'Low vs background' on Track & check (1.5x unless you changed it). A "
            "flag only: low cells are still measured, graphed and exported - only your ticks "
            "include or exclude a cell. Hover a cell's value for the exact numbers.")
+# 4.5: a click on a column's title puts the whole list in order (a second click: the other
+# way round). Only the ROWS move - the cells keep their numbers, colours and values, and
+# no file changes. The choice is told to the window (sort_changed) and remembered.
+HEADERS = ("Include", "Cell", "x bg", "Note")
+SORT_CELL, SORT_XBG, SORT_INC, SORT_NOTE = "cell", "xbg", "include", "note"
+SORT_COLS = {0: SORT_INC, 1: SORT_CELL, COL_XBG: SORT_XBG, COL_NOTE: SORT_NOTE}
+SORT_DEFAULT = SORT_XBG                  # the brightest over background first
+SORT_WORDS = {SORT_CELL: ("by cell number - the order the cells were picked",
+                          "the last cell first"),
+              SORT_XBG: ("the brightest over background first", "the dimmest first"),
+              SORT_INC: ("the included cells first", "the excluded cells first"),
+              SORT_NOTE: ("the cells with a note first", "the notes from Z to A")}
+SORT_ARROW = {SORT_CELL: "▲▼", SORT_XBG: "▼▲", SORT_INC: "▼▲", SORT_NOTE: "▲▼"}
+BEST_ONE_IN = 3                          # green = the brightest 1 in 3 (of the cells not low)
+BEST_FROM = 3                            # fewer cells than this: none is called 'best'
+XBG_SORT_TIP = ("With two channels a cell counts by its weaker one (a ratio is only as good "
+                "as its dimmer channel). Green = the brightest third of the list that way, "
+                "never a 'low' cell - a quick hint, not a rule.")
+BELOW_TEXT = "Exclude all cells below this"
+
+
+def sort_text(key: str, flip: bool) -> str:
+    """'xbg' / 'xbg-' (the other way round) - how the order is remembered."""
+    return f"{key}{'-' if flip else ''}"
+
+
+def sort_parts(text) -> Tuple[str, bool]:
+    """(column key, the other way round?) from sort_text; anything else = the default."""
+    s = str(text or "").strip()
+    key, flip = (s[:-1], True) if s.endswith("-") else (s, False)
+    return (key, flip) if key in SORT_WORDS else (SORT_DEFAULT, False)
 
 
 def _qt_family() -> str:
@@ -170,6 +201,8 @@ class TracePanel(QWidget):
     view_changed = Signal(str)               # VIEW_CHECK | VIEW_EXPORTED
     baseline_changed = Signal(int)           # 4.0: the user chose this baseline (0-based)
     undo_requested = Signal()                # 4.0: 'Undo' by the cell list
+    include_many = Signal(list, bool)        # 4.5: (cells, include?) - one step, one Undo
+    sort_changed = Signal(str)               # 4.5: you chose this order (sort_text)
 
     def changeEvent(self, e) -> None:                               # noqa: N802
         """1.1: a theme change restyles the accent buttons (Check cells / Zoom box)."""
@@ -202,6 +235,8 @@ class TracePanel(QWidget):
         self.exp = exp
         self._M: Optional[Measurements] = None
         self._cells: List[int] = []
+        self._order: List[int] = []          # 4.5: the cells row by row, as the list shows them
+        self._sort: Tuple[str, bool] = (SORT_DEFAULT, False)
         self._inc: set = set()
         self._why: Dict[int, str] = {}
         self._sel: Optional[int] = None
@@ -328,7 +363,7 @@ class TracePanel(QWidget):
         self.vb.sigResized.connect(lambda *_a: self._refit_later())
 
         self.table = QTableWidget(0, 4)
-        self.table.setHorizontalHeaderLabels(["Include", "Cell", "x bg", "Note"])
+        self.table.setHorizontalHeaderLabels(list(HEADERS))
         self.table.verticalHeader().setVisible(False)
         self.table.setSelectionBehavior(QAbstractItemView.SelectRows)
         self.table.setSelectionMode(QAbstractItemView.SingleSelection)
@@ -343,6 +378,14 @@ class TracePanel(QWidget):
         xh = QTableWidgetItem("x bg")
         xh.setToolTip(XBG_TIP)
         self.table.setHorizontalHeaderItem(COL_XBG, xh)
+        # 4.5: click a column's title to put the list in order; right-click a cell for
+        # 'Exclude all cells below this'
+        hh.setSectionsClickable(True)
+        hh.setHighlightSections(False)
+        hh.sectionClicked.connect(self._header_clicked)
+        self._head_titles()
+        self.table.setContextMenuPolicy(Qt.CustomContextMenu)
+        self.table.customContextMenuRequested.connect(self._table_menu)
         self._tip_timer = QTimer(self)                 # the hover follows the timepoint
         self._tip_timer.setSingleShot(True)
         self._tip_timer.setInterval(250)
@@ -350,7 +393,9 @@ class TracePanel(QWidget):
         self.table.itemChanged.connect(self._item_changed)
         self.table.itemSelectionChanged.connect(self._row_selected)
         self.table.setToolTip("Tick = included in the means, graphs and files. Click a row "
-                              "to find the cell in the image.")
+                              "to find the cell in the image. Click a column's title to put "
+                              "the list in order; right-click a cell to exclude every cell "
+                              "below it.")
 
         lower = QWidget()
         ll = QVBoxLayout(lower)
@@ -750,7 +795,7 @@ class TracePanel(QWidget):
     def set_included(self, included: Sequence[int], why: Dict[int, str]) -> None:
         self._inc = set(included)
         self._why = dict(why)
-        self._fill_table()
+        self._fill_table(resort=False)             # 4.5: a row you tick stays where it is
         if self.chk_hide.isChecked() or self._view == VIEW_EXPORTED:
             QTimer.singleShot(0, self.refresh)
             return
@@ -784,8 +829,8 @@ class TracePanel(QWidget):
     def select(self, k: Optional[int]) -> None:
         self._sel = k
         self._restyle()
-        if k is not None and k in self._cells:
-            row = self._cells.index(k)
+        if k is not None and k in self._order:
+            row = self._order.index(k)
             self.table.blockSignals(True)
             self.table.selectRow(row)
             self.table.blockSignals(False)
@@ -793,6 +838,7 @@ class TracePanel(QWidget):
 
     def clear(self, text: str = "") -> None:
         self._M, self._cells, self._inc, self._curves = None, [], set(), []
+        self._order = []
         self._full = None
         self._errbar = self._exp_stats = None
         self._mean = self._lo = self._hi = self._band = None
@@ -856,7 +902,11 @@ class TracePanel(QWidget):
                                        pen=pg.mkPen(HILITE, width=1.6, style=Qt.DotLine))
         self._cursor.setZValue(20)
         self.plot.addItem(self._cursor)
-        self._fill_flags()                         # 4.1: x bg of this quantity / baseline
+        # 4.1: x bg of this quantity / baseline. 4.5: a list in x bg order follows them
+        if self._sort[0] == SORT_XBG and self._sorted_cells() != self._order:
+            self._fill_table()
+        else:
+            self._fill_flags()
         self._update_header()
         if keep_range is None:
             self.reset_zoom()
@@ -1176,8 +1226,144 @@ class TracePanel(QWidget):
         self.header.setToolTip((tip + (" " + extra if extra else "")).strip())
 
     # ================================================================ table
-    def _fill_table(self) -> None:
+    # ---- 4.5: the order of the rows (a click on a column's title)
+    def sort(self) -> str:
+        """How the list is ordered now (sort_text: 'xbg', 'cell-', ...)."""
+        return sort_text(*self._sort)
+
+    def set_sort(self, text) -> None:
+        """Put the list in this order (sort_text) - from the window: no sort_changed."""
+        self._apply_sort(*sort_parts(text), tell=False)
+
+    def row_of(self, k: int) -> int:
+        """The row cell k is shown in (-1: not in the list)."""
+        return self._order.index(k) if k in self._order else -1
+
+    def cells_below(self, k: int) -> List[int]:
+        """The cells in the rows under cell k's row, as the list is ordered now."""
+        return list(self._order[self._order.index(k) + 1:]) if k in self._order else []
+
+    def _scores(self) -> Dict[int, float]:
+        """{cell: its x background at the baseline} - of the weakest channel of the
+        quantity shown (the number 'low' goes by too). Cells without a value are left
+        out."""
+        M, chans = self._M, self.flag_channels()
+        if M is None or not chans:
+            return {}
+        mult = M.bg_multiple(int(np.clip(self._base, 0, M.n_timepoints - 1)))
+        out: Dict[int, float] = {}
+        for k in self._cells:
+            if k < M.n_cells:
+                v = [float(mult[c, k]) for c in chans if np.isfinite(mult[c, k])]
+                if v:
+                    out[k] = min(v)
+        return out
+
+    def best_cells(self) -> List[int]:
+        """4.5: the cells whose 'x bg' is written in green - the brightest third over
+        background (weakest channel of the quantity shown, at the baseline) of the
+        cells that are not 'low'. With fewer than 3 such cells: none. A quick hint for
+        choosing cells; nothing is measured, included or exported differently."""
+        sc = self._scores()
+        low = set(self.low_cells())
+        good = sorted((k for k in sc if k not in low), key=lambda k: (-sc[k], k))
+        if len(good) < BEST_FROM:
+            return []
+        return sorted(good[:max(1, len(good) // BEST_ONE_IN)])
+
+    def _sorted_cells(self) -> List[int]:
+        """The cells of the list in the chosen order. Equal cells keep their number
+        order; a cell with no x bg, or no note, always comes last."""
+        cells = list(self._cells)
+        key, flip = self._sort
+        if key == SORT_XBG:
+            sc = self._scores()
+            have = sorted((k for k in cells if k in sc),
+                          key=lambda k: ((sc[k] if flip else -sc[k]), k))
+            return have + [k for k in cells if k not in sc]
+        if key == SORT_INC:
+            first = [k for k in cells if (k in self._inc) != flip]
+            return first + [k for k in cells if k not in first]
+        if key == SORT_NOTE:
+            def note(k: int) -> str:
+                n = self._why.get(k, "")
+                return "" if n == "included" else str(n)
+            have = sorted((k for k in cells if note(k)), key=lambda k: note(k).lower(),
+                          reverse=flip)
+            return have + [k for k in cells if not note(k)]
+        return cells[::-1] if flip else cells
+
+    def _head_titles(self) -> None:
+        """The column titles: an arrow on the one the list is ordered by, and what a
+        click does in each hover text."""
+        key, flip = self._sort
+        for col, name in enumerate(HEADERS):
+            k = SORT_COLS[col]
+            it = self.table.horizontalHeaderItem(col)
+            if it is None:
+                it = QTableWidgetItem(name)
+                self.table.setHorizontalHeaderItem(col, it)
+            it.setText(f"{name} {SORT_ARROW[k][1 if flip else 0]}" if k == key else name)
+            now = (f" The list is in this order now: {SORT_WORDS[k][1 if flip else 0]}."
+                   if k == key else "")
+            it.setToolTip((XBG_TIP + "\n\n" if col == COL_XBG else "")
+                          + f"Click to put the list in order: {SORT_WORDS[k][0]}. Click "
+                            f"again: {SORT_WORDS[k][1]}.{now}"
+                          + (" " + XBG_SORT_TIP if col == COL_XBG else ""))
+
+    def _header_clicked(self, col: int) -> None:
+        key = SORT_COLS.get(int(col))
+        if key is None:
+            return
+        self._apply_sort(key, (not self._sort[1]) if key == self._sort[0] else False, tell=True)
+
+    def _apply_sort(self, key: str, flip: bool, tell: bool) -> None:
+        self._sort = (key, bool(flip))
+        self._head_titles()
+        if self._cells:
+            self._fill_table()
+            if self._sel is not None and self._sel in self._order:
+                self.table.scrollToItem(self.table.item(self._order.index(self._sel), 0))
+        if tell:
+            self.sort_changed.emit(self.sort())
+
+    def _table_menu(self, pos) -> None:
+        """Right-click on a cell: 'Exclude all cells below this' - every included cell
+        in the rows under it, as the list is ordered now, in one step (one Undo)."""
+        from PySide6.QtWidgets import QMenu
+        it = self.table.itemAt(pos)
+        if it is None or not (0 <= it.row() < len(self._order)):
+            return
+        k = self._order[it.row()]
+        below = [c for c in self.cells_below(k) if c in self._inc]
+        m = QMenu(self)
+        m.setToolTipsVisible(True)
+        a = m.addAction(f"{BELOW_TEXT} ({len(below)})" if below else BELOW_TEXT)
+        a.setEnabled(bool(below))
+        a.setToolTip(f"Untick every included cell in the rows under cell {k + 1} - with the "
+                     f"list in x bg order: every cell dimmer than this one. The cells are "
+                     f"still measured; Undo takes it back."
+                     if below else f"No included cell is below cell {k + 1}.")
+        if self._ask_menu(m, self.table.viewport().mapToGlobal(pos)) is a and below:
+            self.exclude_below(k)
+
+    def _ask_menu(self, menu, where):
+        """Show the menu and wait for the choice (None = closed without one). A method
+        of its own, so a test can answer in the person's place."""
+        return menu.exec(where)
+
+    def exclude_below(self, k: int) -> List[int]:
+        """Ask the window to exclude every included cell below cell k's row (the cells
+        asked for; [] = none)."""
+        below = [c for c in self.cells_below(k) if c in self._inc]
+        if below:
+            self.include_many.emit([int(c) for c in below], False)
+        return below
+
+    def _fill_table(self, resort: bool = True) -> None:
         t = self.table
+        if resort or sorted(self._order) != sorted(self._cells):
+            self._order = self._sorted_cells()
         t.blockSignals(True)
         # 4.4: the columns that size themselves to their contents measured EVERY row
         # again at each setItem (382 cells: 5 s per tick) - fixed while the rows are
@@ -1194,18 +1380,22 @@ class TracePanel(QWidget):
                 hh.setSectionResizeMode(c, QHeaderView.ResizeToContents)
         t.blockSignals(False)
         self._fill_flags()
-        if self._sel is not None and self._sel in self._cells:
+        if self._sel is not None and self._sel in self._order:
             t.blockSignals(True)
-            t.selectRow(self._cells.index(self._sel))
+            t.selectRow(self._order.index(self._sel))
+            t.blockSignals(False)
+        else:
+            t.blockSignals(True)                   # 4.5: no row of another cell stays marked
+            t.clearSelection()
             t.blockSignals(False)
 
     def _fill_rows(self, t) -> None:
-        t.setRowCount(len(self._cells))
+        t.setRowCount(len(self._order))
         if t.iconSize() != W.SWATCH_SIZE:
             t.setIconSize(W.SWATCH_SIZE)           # the colour swatches, not squeezed
         bold = QFont()
         bold.setBold(True)
-        for row, k in enumerate(self._cells):
+        for row, k in enumerate(self._order):
             chk = QTableWidgetItem("")
             chk.setFlags(Qt.ItemIsUserCheckable | Qt.ItemIsEnabled | Qt.ItemIsSelectable)
             chk.setCheckState(Qt.Checked if k in self._inc else Qt.Unchecked)
@@ -1294,17 +1484,25 @@ class TracePanel(QWidget):
         except Exception:                                  # noqa: BLE001
             return QColor("#B35C00")
 
+    def _ok_colour(self) -> QColor:
+        from . import theme as TH
+        try:
+            return QColor(TH.current().ok) if TH._current is not None else QColor("#1B7F3B")
+        except Exception:                                  # noqa: BLE001
+            return QColor("#1B7F3B")
+
     def _fill_flags(self) -> None:
         """The 'x bg' column for the quantity shown (and its hover)."""
         t = self.table
-        if t.rowCount() != len(self._cells):
+        if t.rowCount() != len(self._order) or len(self._order) != len(self._cells):
             return
-        warn = self._warn_colour()
+        warn, good = self._warn_colour(), self._ok_colour()
+        best = set(self.best_cells())               # 4.5: the brightest third, in green
         self._mult_key = None                       # measured again for this fill
         self._filling = True
         t.blockSignals(True)
         try:
-            for row, k in enumerate(self._cells):
+            for row, k in enumerate(self._order):
                 text, low, lowest, tip = self._xbg_text(k)
                 it = t.item(row, COL_XBG)
                 if it is None:
@@ -1312,13 +1510,20 @@ class TracePanel(QWidget):
                     t.setItem(row, COL_XBG, it)
                 it.setText(text)
                 it.setData(XBG_ROLE, lowest if np.isfinite(lowest) else None)
-                it.setToolTip(tip)
                 if low:
+                    it.setToolTip(tip)
                     it.setForeground(warn)
                     f = QFont(t.font())
                     f.setBold(True)
                     it.setFont(f)
+                elif k in best:
+                    it.setToolTip(tip + "<br><b>One of the brightest</b> (green): in the "
+                                  "brightest third of this list over background. A quick "
+                                  "hint - you decide which cells to include.")
+                    it.setForeground(good)
+                    it.setData(Qt.FontRole, None)
                 else:
+                    it.setToolTip(tip)
                     it.setData(Qt.ForegroundRole, None)          # the theme's text colour
                     it.setData(Qt.FontRole, None)
         finally:
@@ -1340,7 +1545,9 @@ class TracePanel(QWidget):
         rows = self.table.selectionModel().selectedRows()
         if not rows:
             return
-        k = self._cells[rows[0].row()]
+        if not (0 <= rows[0].row() < len(self._order)):
+            return
+        k = self._order[rows[0].row()]
         self._sel = k
         self._restyle()
         self.cell_selected.emit(int(k))

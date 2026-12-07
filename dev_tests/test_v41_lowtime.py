@@ -310,6 +310,7 @@ def part_a():
     for theme in ("midnight", "daylight"):
         TH.apply(APP, theme, 10.0)
         tp = TracePanel(e)
+        tp.set_sort("cell")                    # 4.5: by cell number (the start is x bg order)
         tp.resize(560, 700)
         tp.set_data(M, [0, 1, 2, 3], [0, 1, 2], {3: "excluded by you"}, "Nucleus", 0, 0,
                     prefer=["F/F0 - GFP"])

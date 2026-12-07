@@ -522,7 +522,7 @@ def test_panel() -> None:
     w.set_style(GS.GraphStyle().to_dict())
     pump()
     before = w._mean.getData()[1].copy()
-    row = live.index(1)
+    row = w.row_of(1)                      # 4.5: the list may be in another order
     w.table.item(row, 0).setCheckState(Qt.Unchecked)            # untick cell 2
     pump(0.3)
     inc2 = [k for k in live if k not in excl]

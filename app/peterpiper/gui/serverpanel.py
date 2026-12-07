@@ -7,9 +7,11 @@ PeterPiper 4.0: 'Lab folder & backup' - on the start window only.
         * the lab folder; Connect... / Set up a lab folder... / How this works;
         * when the user's results go to a folder of their own: said, with
           'Use People/<you>' (default: keep as is);
-        * the options (userprefs.server_options): upload movies / exports / saves,
-          back up on close / daily, fetch the next movie, the movie cache and its
-          limit - each with a hover explanation;
+        * 4.5: what goes to the lab folder by itself, in plain words (the same
+          settings as 'What goes where': transfers.lab_summary), and the button
+          'What goes where…' that opens that table (gui/storagedlg.py);
+        * fetch the next movie, the movie cache and its limit - each with a hover
+          explanation;
         * last backup + Back up now.
     ConnectDialog(parent)       pick the lab folder: the ones found on this computer
                                 (searched in the background) or any folder in it
@@ -17,10 +19,11 @@ PeterPiper 4.0: 'Lab folder & backup' - on the start window only.
                                 lab's admin, usually)
 
 Nothing here moves or deletes a user's file; every change is offered, not forced.
-Tests replace ConnectDialog._ask / ServerPanel._ask / _pick_folder.
+Tests replace ConnectDialog._ask / ServerPanel._ask / _pick_folder / _open_table.
 """
 from __future__ import annotations
 
+import html
 import os
 import threading
 from pathlib import Path
@@ -37,7 +40,7 @@ from .. import tasks as T
 from .. import transfers as X
 from .. import userprefs as UP
 from . import widgets as W
-from .tips import help_button, tip
+from .tips import help_button, tip, tip_html
 
 DOT = "●"
 LEVEL_ROLE = {"green": "ok", "amber": "warn", "red": "danger", "grey": ""}
@@ -423,34 +426,40 @@ class ServerPanel(QWidget):
         self.own_box.setVisible(False)
         lay.addWidget(self.own_box)
 
-        # -- options
-        box = QGroupBox("Copy to the lab folder automatically")
+        # -- 4.5: what goes to the lab folder by itself - said in plain words, from the
+        # same settings as the table 'What goes where' (where it is changed)
+        box = QGroupBox("What goes to the lab folder")
+        wl = QHBoxLayout(box)
+        wl.setContentsMargins(8, 6, 8, 6)
+        wl.setSpacing(10)
+        self.lbl_goes = W.wrapped_label("")
+        wl.addWidget(self.lbl_goes, 1)
+        self.btn_where = W.button("What goes where…", self.open_where, "")
+        tip(self.btn_where, "One table for every place - this computer, your copy folder "
+                            "and the lab folder: which kinds of file go where, and the "
+                            "back-ups of your profile. Change it there.",
+            title="What goes where", pic="server_upload")
+        self.btn_where.setAutoDefault(False)
+        wl.addWidget(self.btn_where, 0, Qt.AlignTop)
+        lay.addWidget(box)
+        self._queue_bytes = 0
+        try:                                    # the table was saved (from any window)
+            from .storagedlg import NOTIFY
+            NOTIFY.changed.connect(self._where_saved)
+        except Exception:                                          # noqa: BLE001
+            pass
+
+        # -- movies from the lab folder
+        box = QGroupBox("Movies from the lab folder")
         g = QGridLayout(box)
         g.setContentsMargins(8, 6, 8, 6)
         g.setHorizontalSpacing(12)
         g.setVerticalSpacing(3)
         self.chk = {}
-        opts = [("upload_saves", "Saves and autosaves",
-                 "Every SAVE and autosave is copied to People/<you>/Results in the "
-                 "background - safe from a broken laptop.", "server_upload"),
-                ("upload_exports", "Exports",
-                 "Excel, Prism, CSV and pictures are copied to People/<you>/Exports right "
-                 "after each export, in the background.", "server_upload"),
-                ("upload_movies", "Analysed movies (.nd2)",
-                 "Copies each movie you SAVE or export to People/<you>/Movies. Off by "
-                 "default: movies are big (often several GB each) and fill the lab's "
-                 "storage. Movies already in the lab folder are never copied again.",
-                 "server_upload"),
-                ("prefetch", "Fetch the next movie in the queue while I work",
+        opts = [("prefetch", "Fetch the next movie in the queue while I work",
                  "While you work on one movie, the next one of your queue is copied from "
                  "the lab folder to this computer - so Next movie opens it at once.",
-                 "server_sync"),
-                ("backup_on_close", "Back up when PeterPiper closes",
-                 "Your profile, settings and run list (no movies, no results) go to "
-                 "People/<you>/Backups when PeterPiper closes - a few MB.", "server_upload"),
-                ("backup_daily", "Back up once a day",
-                 "The same backup once a day while PeterPiper is open. One file per day; "
-                 "the last 30 are kept.", "server_upload")]
+                 "server_sync")]
         for i, (key, text, explain, pic) in enumerate(opts):
             c = QCheckBox(text)
             tip(c, explain, title=text, pic=pic)
@@ -482,7 +491,7 @@ class ServerPanel(QWidget):
             pic="server_cache")
         self.sp_limit.valueChanged.connect(lambda v: self._set_opt("cache_limit_gb", float(v)))
         cache.addWidget(self.sp_limit)
-        g.addLayout(cache, 3, 0, 1, 2)
+        g.addLayout(cache, 1, 0, 1, 2)
         lay.addWidget(box)
 
         # -- backup
@@ -529,6 +538,7 @@ class ServerPanel(QWidget):
             c.setChecked(bool(o.get(k)))
             c.setEnabled(bool(folder) or k == "prefetch")
             c.blockSignals(False)
+        self._show_goes()
         self.sp_limit.blockSignals(True)
         self.sp_limit.setValue(float(o.get("cache_limit_gb") or 0))
         self.sp_limit.blockSignals(False)
@@ -559,6 +569,40 @@ class ServerPanel(QWidget):
     def _set_opt(self, key: str, value) -> None:
         UP.set_server_option(key, value)
         self.changed.emit()
+
+    # ------------------------------------------- 4.5: what goes where
+    def _show_goes(self) -> None:
+        """The summary in plain words (and, on hover, every place)."""
+        try:
+            self.lbl_goes.setText(X.lab_summary())
+            lines = [html.escape(s) for s in X.where_lines()]
+            if self._queue_bytes:
+                lines.append("Movies still to do in your queue: "
+                             + html.escape(T.human_bytes(self._queue_bytes)) + ".")
+            lines.append("Change it with 'What goes where…'.")
+            self.lbl_goes.setToolTip(tip_html("<br>".join(lines), title="What goes where"))
+        except Exception:                                          # noqa: BLE001
+            pass
+
+    def _open_table(self) -> bool:                      # tests replace this
+        from .storagedlg import open_storage_dialog
+        return bool(open_storage_dialog(self))
+
+    def open_where(self) -> None:
+        """'What goes where…': the table (Storage & cloud), then the summary again."""
+        try:
+            self._open_table()
+        except Exception as exc:                                   # noqa: BLE001
+            QMessageBox.warning(self, "PeterPiper", str(exc))
+        self._where_saved()
+
+    def _where_saved(self) -> None:
+        """The table was saved (here or from another window): show it."""
+        try:
+            self.refresh()
+            self.changed.emit()
+        except RuntimeError:                       # this tab is gone
+            pass
 
     # ------------------------------------------------------------ health
     def check_health(self) -> None:
@@ -604,11 +648,9 @@ class ServerPanel(QWidget):
         self.changed.emit()
 
     def _show_sizes(self, n_bytes) -> None:
-        c = self.chk.get("upload_movies")
-        if c is None:
-            return
-        c.setText("Analysed movies (.nd2" + (f", queue {T.human_bytes(n_bytes)})"
-                                             if n_bytes else ")"))
+        """How big the movies still in the queue are (said on hover, with the kinds)."""
+        self._queue_bytes = int(n_bytes or 0)
+        self._show_goes()
 
     # ----------------------------------------------------------- actions
     def connect_dialog(self) -> None:

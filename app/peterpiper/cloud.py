@@ -21,6 +21,12 @@ folders (backup). The service's app does the uploading.
                                    overwrites anything
     results_root() / set_results_root(path or None)   per user (userprefs "storage")
     backup_root()  / set_backup_root(path or None)
+    copy_rules() / set_copy_rules(saves=..., exports=..., pictures=..., compare=...)
+                                4.5 'What goes where': which kinds of file go to the
+                                copy folder (all of them unless switched off)
+    profile_zip_choice() / set_profile_zip(True / False / None)
+                                4.5: the back-up zip of the profile into the back-up
+                                folder - chosen on / off, or never chosen (None)
 
 Place.kind: "personal" (one person's own cloud folder), "work" (a work or school
 account), "shared" (a shared library, shared drive or team folder), "network" (a
@@ -861,13 +867,20 @@ def keep_copy(nd2_path, out_dir, root=None, extra=(), progress=None,
     folders to copy in as <copy>/<their name> (an export saved outside the results
     folder). 4.0: include(relative posix path) -> bool picks which files (None:
     all); a copy that fails for a moment (a sync app holding the file) is tried
-    again. Never raises; runs fine in a worker thread."""
+    again. 4.5: a copy into the user's own copy folder follows 'What goes where'
+    (copy_rules: which kinds of file go there) when no include is given. Never
+    raises; runs fine in a worker thread."""
     report = BackupReport()
+    own = root is None
     root = root if root is not None else copy_root()
     if not root:
         report.problem = "no folder is set for a second copy."
         return report
     try:
+        if include is None:
+            mine = copy_root()
+            if own or (mine and _norm(root) == _norm(mine)):
+                include = copy_include()
         out = Path(plain_path(str(out_dir)))
         dst_root = copy_target(nd2_path, out, root)
         report.folder = str(dst_root)
@@ -981,6 +994,63 @@ def copy_root() -> str:
 def set_copy_root(path, check: bool = True) -> None:
     """None / '' = off. A folder that cannot be written is refused (ValueError)."""
     _set("copy_root", path, check)
+
+
+# ------------------------------------------- 4.5: what goes to the copy folder
+COPY_KINDS = ("saves", "exports", "pictures", "compare")   # the movies never go there
+
+
+def copy_rules() -> Dict[str, bool]:
+    """4.5 'What goes where': which kinds of file go to the copy folder. Every kind
+    goes unless it was switched off (as before 4.5: the whole results folder)."""
+    from . import userprefs
+    d = userprefs.load(TOPIC)
+    return {k: (d["copy_" + k] if isinstance(d.get("copy_" + k), bool) else True)
+            for k in COPY_KINDS}
+
+
+def set_copy_rules(**kinds) -> None:
+    """Switch kinds of file on / off for the copy folder, e.g. pictures=False."""
+    from . import userprefs
+    d = userprefs.load(TOPIC)
+    for k, on in kinds.items():
+        if k in COPY_KINDS:
+            d["copy_" + k] = bool(on)
+    userprefs.save(TOPIC, d)
+
+
+def copy_include() -> Optional[Callable[[str], bool]]:
+    """What keep_copy takes into the copy folder: None when every kind goes (the
+    whole results folder, as before 4.5), else include(relative path) -> bool. A
+    file of no known kind goes with the exports."""
+    rules = copy_rules()
+    if all(rules.values()):
+        return None
+    from .transfers import kind_of
+
+    def include(rel: str) -> bool:
+        kind = kind_of(rel)
+        return bool(rules.get("exports" if kind == "other" else kind, True))
+    return include
+
+
+def profile_zip_choice() -> Optional[bool]:
+    """4.5: the back-up zip of the profile into the back-up folder (backup_root):
+    True / False once it was chosen in 'What goes where', None when never chosen
+    (then it is as before 4.5: only while no lab folder is connected)."""
+    from . import userprefs
+    v = userprefs.load(TOPIC).get("backup_zip")
+    return v if isinstance(v, bool) else None
+
+
+def set_profile_zip(on: Optional[bool]) -> None:
+    from . import userprefs
+    d = userprefs.load(TOPIC)
+    if on is None:
+        d.pop("backup_zip", None)
+    else:
+        d["backup_zip"] = bool(on)
+    userprefs.save(TOPIC, d)
 
 
 # ----------------------------------------------------- where things go (per user)

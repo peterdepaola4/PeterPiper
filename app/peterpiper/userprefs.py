@@ -63,6 +63,12 @@ SERVER_DEFAULTS = {
     "upload_movies": False,        # analysed .nd2 -> People/<me>/Movies (big files)
     "upload_exports": True,        # exports -> People/<me>/Exports (when connected)
     "upload_saves": True,          # SAVEs and autosaves -> People/<me>/Results
+    # 4.5 'What goes where': two more kinds of file, each with its own switch. Until
+    # the user saves the table they follow upload_exports (transfers.lab_rules), as
+    # before 4.5 when they went with the exports - so these two values are only
+    # what a missing key reads as in server_options().
+    "upload_pictures": False,      # big pictures of an export (TIFF) -> People/<me>/Exports
+    "upload_compare": False,       # Compare results and saved graphs -> People/<me>/Exports
     "backup_on_close": True,       # profile + settings + run list -> People/<me>/Backups
     "backup_daily": True,
     "cache_dir": "",               # '' = <PeterPiper data>/Movie cache

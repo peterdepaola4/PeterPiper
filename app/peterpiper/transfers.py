@@ -35,6 +35,22 @@ Results to the lab folder (People/<me>/...; reusing cloud.keep_copy):
                                profile + settings + run list -> People/<me>/Backups
     measure_throughput(folder, size)   copy speed on this computer (MB/s)
 
+4.5 'What goes where' - one rule per kind of file and place:
+    kind_of(rel)               'saves' / 'exports' / 'pictures' (TIFF) / 'compare'
+                               (saved graphs, Compare results) / 'other'
+    rules()                    {"copy": {kind: bool}, "lab": {kind: bool}} - the copy
+                               folder's rules are cloud.copy_rules(), the lab folder's
+                               are the upload_... options
+    after_written(paths_or_folder, kind="compare")
+                               THE call after writing Compare results or a saved
+                               graph: copy folder + lab folder, by the rules, in the
+                               background
+    note_copied(place, report, source)   what a copy really copied -> the list of
+                               what was sent (outlog.record_sent)
+    lab_summary() / where_line(kind) / profile_facts()   the same rules in plain
+                               words (Lab tab, export window, Storage & cloud)
+    backup_places(on_close)    where the profile's back-up zip goes
+
 Tests: TEST_HOOKS["fault"](src, attempt, done) -> an exception to raise (or None),
 asked before each chunk; TEST_HOOKS["chunk_delay"] seconds per chunk;
 TEST_HOOKS["needs_fetch"](path) -> bool; TEST_HOOKS["free"] free bytes.
@@ -618,18 +634,141 @@ def is_save(rel: str) -> bool:
     return not is_export(rel) and low.endswith((".npz", ".json", ".jsonl", ".txt"))
 
 
+# ---- 4.5 'What goes where': the kinds of file, and the rule of each place
+KINDS = ("saves", "exports", "pictures", "compare", "movies")
+KIND_WORDS = {"saves": "saves and autosaves", "exports": "exports",
+              "pictures": "big pictures (TIFF)", "compare": "Compare results and graphs",
+              "movies": "the movies"}
+LAB_KEYS = {"saves": "upload_saves", "exports": "upload_exports",
+            "pictures": "upload_pictures", "compare": "upload_compare",
+            "movies": "upload_movies"}
+_KIND_ALIAS = {"save": "saves", "autosave": "saves", "export": "exports",
+               "picture": "pictures", "graph": "compare", "graphs": "compare"}
+_PICTURE_ENDINGS = (".tif", ".tiff")
+_COMPARE_DIRS = ("graphs", "comparisons")
+LOOSE_DIR = "Compare and graphs"    # at a place: files that belong to no results folder
+
+
+def kind_of(rel: str) -> str:
+    """The kind of a result file in 'What goes where', from its path inside the
+    results folder: 'compare' (a saved graph or a Compare result - in Graphs/ or
+    Comparisons/, not inside an export), 'pictures' (a TIFF), 'exports' (an
+    Export_ folder, a workbook, a Prism file), 'saves' (SAVE / autosave), else
+    'other'."""
+    parts = str(rel).replace("\\", "/").split("/")
+    if not parts[0].lower().startswith("export_") \
+            and any(p.lower() in _COMPARE_DIRS for p in parts[:-1]):
+        return "compare"
+    if parts[-1].lower().endswith(_PICTURE_ENDINGS):
+        return "pictures"
+    if is_export(rel):
+        return "exports"
+    return "saves" if is_save(rel) else "other"
+
+
+def lab_rules() -> Dict[str, bool]:
+    """Which kinds of file go to the lab folder by themselves (the upload_... options)."""
+    o = _opts()
+    try:
+        from .userprefs import SERVER_DEFAULTS as dflt
+    except Exception:                                              # noqa: BLE001
+        dflt = {}
+    out = {k: bool(o.get(key, dflt.get(key, False))) for k, key in LAB_KEYS.items()}
+    # Never chosen by this user = as before 4.5, when everything inside an export
+    # folder (its TIFFs too) and the workbooks / Prism files of Graphs and Comparisons
+    # went to the lab folder with the exports. Saving the table writes every key.
+    try:
+        from . import userprefs
+        stored = userprefs.load(userprefs.SERVER_TOPIC)
+    except Exception:                                              # noqa: BLE001
+        stored = {}
+    for kind in ("pictures", "compare"):
+        if LAB_KEYS[kind] not in (stored or {}):
+            out[kind] = out["exports"]
+    return out
+
+
+def rules() -> Dict[str, Dict[str, bool]]:
+    """Every rule of 'What goes where': {"copy": {kind: bool}, "lab": {kind: bool}}
+    (the movies never go to the copy folder)."""
+    try:
+        from . import cloud
+        copy = dict(cloud.copy_rules())
+    except Exception:                                              # noqa: BLE001
+        copy = {k: True for k in KINDS}
+    copy["movies"] = False
+    return {"copy": copy, "lab": lab_rules()}
+
+
+def copy_folder() -> str:
+    """The user's copy folder ('' when none is chosen)."""
+    try:
+        from . import cloud
+        return cloud.copy_root()
+    except Exception:                                              # noqa: BLE001
+        return ""
+
+
+def lab_kinds(what: str = "saves") -> set:
+    """The kinds one upload to the lab folder takes: the saves (-> Results), or the
+    exports with the big pictures and the Compare results when those are switched
+    on (-> Exports)."""
+    if what != "exports":
+        return {"saves"}
+    r = lab_rules()
+    return {"exports"} | {k for k in ("pictures", "compare") if r.get(k)}
+
+
+def note_copied(place: str, rep, source, kind: Optional[str] = None) -> None:
+    """Put what a cloud.keep_copy run really copied on the list of what was sent
+    (outlog.record_sent: how many files of each kind, from which results folder).
+    place: 'copy' or 'lab'. kind: every file is of this kind (else each file's kind
+    is told from where it is). Nothing copied -> nothing noted. Never raises."""
+    try:
+        copied = list(getattr(rep, "copied", None) or [])
+        if not copied:
+            return
+        base = Path(plain_path(str(rep.folder)))
+        counts: Dict[str, int] = {}
+        for _src, dst in copied:
+            try:
+                rel = Path(plain_path(str(dst))).relative_to(base).as_posix()
+            except ValueError:
+                rel = Path(str(dst)).name
+            k = kind or kind_of(rel)
+            k = "exports" if k == "other" else k
+            counts[k] = counts.get(k, 0) + 1
+        from . import outlog
+        outlog.record_sent(place, counts, str(source), str(rep.folder),
+                           [str(s) for s, _d in copied])
+    except Exception:                                              # noqa: BLE001
+        pass
+
+
 def upload_results(nd2_path, out_dir, what: str = "saves", extra=(),
                    user: Optional[str] = None, center: Optional[T.TaskCenter] = None,
-                   on_done: Optional[Callable] = None) -> Optional[T.Task]:
+                   on_done: Optional[Callable] = None,
+                   kinds: Optional[Iterable[str]] = None) -> Optional[T.Task]:
     """Mirror this movie's results into the lab folder - SAVEs to People/<me>/Results,
     exports to People/<me>/Exports (each OUTPUT_<movie>/<me>, as cloud.keep_copy
     does: new files copied, PeterPiper's own earlier copy updated, anything else
-    kept). None when no lab folder is connected."""
+    kept). None when no lab folder is connected. 4.5: `kinds` - the kinds of file
+    this upload takes (default lab_kinds(what): the big pictures and the Compare
+    results go with the exports only when they are switched on)."""
     pd = _person(user)
     if pd is None:
         return None
     root = pd / ("Exports" if what == "exports" else "Results")
-    include = is_export if what == "exports" else is_save
+    want = set(lab_kinds(what) if kinds is None else kinds)
+
+    def include(rel: str) -> bool:
+        k = kind_of(rel)
+        # as before 4.5: a TIFF goes to the lab folder only as part of an export
+        # folder - raw TIFFs written beside the results never do
+        first = str(rel).replace(chr(92), "/").split("/")[0].lower()
+        if k == "pictures" and not first.startswith("export_"):
+            return False
+        return k in want
     from . import cloud
     nd2s, outs = str(nd2_path), str(out_dir)
     extra = [str(e) for e in extra if e] if what == "exports" else []
@@ -647,6 +786,7 @@ def upload_results(nd2_path, out_dir, what: str = "saves", extra=(),
         rep = cloud.keep_copy(nd2s, outs, str(root), extra=extra,
                               progress=lambda d, tot, n: progress(None, d, tot, n),
                               cancel=cancelled, include=include)
+        note_copied("lab", rep, outs)               # 4.5: the list of what was sent
         if rep.problem:
             raise OSError(rep.problem)
         if rep.failed:
@@ -678,7 +818,15 @@ def upload_movie(nd2_path, user: Optional[str] = None,
     dst = pd / "Movies" / Path(src).name
 
     def work(progress, cancelled):
-        return copy_file(src, dst, lambda d, tot, n: progress(None, d, tot, n), cancelled)
+        res = copy_file(src, dst, lambda d, tot, n: progress(None, d, tot, n), cancelled)
+        if not res.skipped:                         # 4.5: the list of what was sent
+            try:
+                from . import outlog
+                outlog.record_sent("lab", {"movies": 1}, str(Path(src).parent),
+                                   str(dst.parent), [src])
+            except Exception:                                      # noqa: BLE001
+                pass
+        return res
     return (center or T.center()).submit(
         "upload", f"Uploading {Path(src).name}", work, key="upload:movie:" + _key(src),
         data={"folder": str(dst.parent), "path": src})
@@ -687,18 +835,300 @@ def upload_movie(nd2_path, user: Optional[str] = None,
 def on_results_written(nd2_path, out_dir, kind: str = "save", extra=(),
                        center: Optional[T.TaskCenter] = None) -> List[T.Task]:
     """Call after a SAVE / autosave ('save') or an export ('export'): uploads what
-    the user's options say (only when a lab folder is connected). Returns the tasks."""
+    the user's options say (only when a lab folder is connected). Returns the tasks.
+    4.5: one rule per kind of file (lab_rules) - after an export the exports, the
+    big pictures and the Compare results each go only when switched on."""
     if not connected():
         return []
-    o = _opts()
+    r = lab_rules()
     out = []
-    if kind == "export" and o.get("upload_exports", True):
-        out.append(upload_results(nd2_path, out_dir, "exports", extra, center=center))
-    if kind in ("save", "autosave", "export") and o.get("upload_saves", True):
+    if kind == "export":
+        kinds = {k for k in ("exports", "pictures", "compare") if r.get(k)}
+        if kinds:
+            out.append(upload_results(nd2_path, out_dir, "exports", extra, center=center,
+                                      kinds=kinds))
+    if kind in ("save", "autosave", "export") and r.get("saves"):
         out.append(upload_results(nd2_path, out_dir, "saves", center=center))
-    if kind in ("save", "export") and o.get("upload_movies", False):
+    if kind in ("save", "export") and r.get("movies"):
         out.append(upload_movie(nd2_path, center=center))
     return [t for t in out if t is not None]
+
+
+# ============================== 4.5: after Compare results or a saved graph
+def _files_of(paths_or_folder) -> List[Path]:
+    """The files meant: a folder -> every file in it; a list -> its files (and the
+    files of its folders). Junk and what is not there are left out."""
+    from . import cloud
+    if isinstance(paths_or_folder, (str, os.PathLike)):
+        items = [paths_or_folder]
+    else:
+        items = list(paths_or_folder or [])
+    out: List[Path] = []
+    seen = set()
+
+    def add(p: Path) -> None:
+        k = _key(p)
+        if k not in seen:
+            seen.add(k)
+            out.append(p)
+    for it in items:
+        if not it:
+            continue
+        p = Path(plain_path(str(it)))
+        if os.path.isdir(long_path(p)):
+            for dirpath, dirnames, filenames in os.walk(long_path(p)):
+                dirnames[:] = sorted(d for d in dirnames if not cloud._junk(d))
+                for n in sorted(filenames):
+                    if not cloud._junk(n) and n != cloud.COPY_MANIFEST:
+                        add(Path(plain_path(dirpath)) / n)
+        elif os.path.isfile(long_path(p)):
+            add(p)
+    return out
+
+
+def _sent_base(files: List[Path]) -> Tuple[Path, Path, bool]:
+    """(the folder the files are told from, their folder at a place, is that a
+    movie's results folder): files inside a movie's results folder keep their
+    place, OUTPUT_<movie>/<user>/...; others go to 'Compare and graphs'/<the name
+    of the folder they are in>."""
+    common = Path(os.path.commonpath([str(f.parent) for f in files]))
+    for p in [common, *common.parents][:8]:
+        if p.parent.name.upper().startswith("OUTPUT_"):
+            return p, Path(p.parent.name) / p.name, True
+        if p.name.upper().startswith("OUTPUT_"):
+            return p, Path(p.name), True
+    return common, Path(LOOSE_DIR) / (common.name or "files"), False
+
+
+def _inside(path, folder) -> bool:
+    a, b = _key(path).rstrip("\\/"), _key(folder).rstrip("\\/")
+    return a == b or a.startswith(b + os.sep)
+
+
+def _files_task(place: str, files: List[Path], base: Path, dst_root: Path, work,
+                center: Optional[T.TaskCenter]) -> T.Task:
+    more = f" and {len(files) - 1} more" if len(files) > 1 else ""
+    tag = hashlib.sha1("|".join(sorted(_key(f) for f in files)).encode("utf-8")).hexdigest()
+    return (center or T.center()).submit(
+        "copy" if place == "copy" else "upload",
+        ("Second copy of " if place == "copy" else "Uploading ") + files[0].name + more,
+        work, key=f"{place}:files:{tag[:12]}",
+        data={"folder": str(dst_root), "path": str(base)})
+
+
+def _send_results(place: str, files: List[Path], base: Path, root: Path, sub: Path,
+                  kind: str, center: Optional[T.TaskCenter]) -> Optional[T.Task]:
+    """One background task for files inside a movie's results folder (`base`): the
+    same careful copy the whole folder gets (cloud.keep_copy and its own list of
+    PeterPiper's copies at the place), for these files only. So a file saved again
+    replaces PeterPiper's own earlier copy, any other file of that name is kept (the
+    copy gets _2), and the next copy of the whole folder finds these files done."""
+    dst_root = root / sub
+    if _inside(dst_root, base) or _inside(base, dst_root):
+        return None
+    wanted = {f.relative_to(base).as_posix() for f in files}
+
+    def work(progress, cancelled):
+        from . import cloud
+        rep = cloud.keep_copy("", str(base), str(root),
+                              progress=lambda d, tot, n: progress(None, d, tot, n),
+                              cancel=cancelled, include=lambda rel: rel in wanted)
+        note_copied(place, rep, base, kind=kind)
+        if rep.problem:
+            raise OSError(rep.problem)
+        if rep.failed:
+            raise OSError(f"{len(rep.failed)} file(s) could not be copied: {rep.failed[0][1]}")
+        return len(rep.copied)
+    return _files_task(place, files, base, dst_root, work, center)
+
+
+def _send_files(place: str, files: List[Path], base: Path, root: Path, sub: Path,
+                kind: str, center: Optional[T.TaskCenter]) -> Optional[T.Task]:
+    """One background task for files that are in no results folder: copy `files`
+    (inside `base`) to root/sub, each at its place under base. Nothing there is
+    replaced (copy_file: an identical file is skipped, a different one keeps its
+    name and the copy gets _2)."""
+    dst_root = root / sub
+    if _inside(dst_root, base) or _inside(base, dst_root):
+        return None
+
+    def work(progress, cancelled):
+        sizes = []
+        for f in files:
+            try:
+                sizes.append(os.stat(long_path(f)).st_size)
+            except OSError:
+                sizes.append(0)
+        total, before = sum(sizes), 0
+        copied, failed = [], []
+        for f, size in zip(files, sizes):
+            try:
+                res = copy_file(f, dst_root / f.relative_to(base),
+                                lambda d, _t, n, b=before: progress(None, b + d, total, n),
+                                cancelled)
+                if not res.skipped:
+                    copied.append(str(f))
+            except OSError as exc:
+                failed.append(error_text(exc))
+            before += size
+        if copied:
+            try:
+                from . import outlog
+                outlog.record_sent(place, {kind: len(copied)}, str(base), str(dst_root),
+                                   copied)
+            except Exception:                                      # noqa: BLE001
+                pass
+        if failed:
+            raise OSError(f"{len(failed)} file(s) could not be copied: {failed[0]}")
+        return len(copied)
+    return _files_task(place, files, base, dst_root, work, center)
+
+
+def after_written(paths_or_folder, kind: str = "compare",
+                  center: Optional[T.TaskCenter] = None, wait: bool = False) -> List[T.Task]:
+    """4.5 'What goes where' - THE call after writing Compare results or a saved
+    graph (any thread; never raises):
+
+        transfers.after_written(files, kind="compare")
+
+    paths_or_folder: the files just written (a list of paths), or their folder.
+    They are copied, in the background, to the copy folder and / or the lab folder
+    (People/<me>/Exports) when the user's rules say this kind of file goes there.
+    Files inside a movie's results folder keep their place
+    (<place>/OUTPUT_<movie>/<you>/...); others go to <place>/Compare and
+    graphs/<their folder's name>/. Nothing at a place is replaced or deleted.
+
+    It returns at once: where the files have to go is worked out in a small thread
+    of its own (a lab folder on a network drive that is off can take seconds to
+    answer), then the copies run as background tasks. wait=True works it out before
+    returning and returns the tasks started ([] when nothing has to go anywhere)."""
+    if isinstance(paths_or_folder, (str, os.PathLike)):
+        what = str(paths_or_folder)
+    else:
+        what = [str(p) for p in (paths_or_folder or []) if p]
+
+    def run() -> List[T.Task]:
+        try:
+            return _after_written(what, kind, center)
+        except Exception:                                          # noqa: BLE001
+            return []
+    if wait:
+        return run()
+    try:
+        threading.Thread(target=run, name="peterpiper-uploads", daemon=True).start()
+    except Exception:                                              # noqa: BLE001
+        pass
+    return []
+
+
+def _after_written(paths_or_folder, kind, center) -> List[T.Task]:
+    from . import cloud
+    kind = _KIND_ALIAS.get(str(kind), str(kind))
+    if kind not in KINDS or kind == "movies":
+        return []
+    files = _files_of(paths_or_folder)
+    if not files:
+        return []
+    groups: Dict[str, List[Path]] = {}
+    for f in files:                                 # (one drive at a time)
+        groups.setdefault(os.path.normcase(f.anchor), []).append(f)
+    copy_root = cloud.copy_root() if cloud.copy_rules().get(kind, True) else ""
+    lab = _person() if connected() and lab_rules().get(kind) else None
+    out: List[Optional[T.Task]] = []
+    for group in groups.values():
+        base, sub, in_results = _sent_base(group)
+        send = _send_results if in_results else _send_files
+        if copy_root and not _inside(base, copy_root):
+            out.append(send("copy", group, base, Path(plain_path(copy_root)), sub, kind,
+                            center))
+        if lab is not None and not in_lab_folder(base):
+            out.append(send("lab", group, base,
+                            lab / ("Results" if kind == "saves" else "Exports"), sub, kind,
+                            center))
+    return [t for t in out if t is not None]
+
+
+# ====================================== 4.5: the same rules in plain words
+def _list_words(words: List[str]) -> str:
+    return ", ".join(words)
+
+
+def lab_summary() -> str:
+    """What goes to the lab folder by itself, in plain words (the Lab tab)."""
+    r = lab_rules()
+    on = [KIND_WORDS[k] for k in KINDS if r.get(k)]
+    off = [KIND_WORDS[k] for k in KINDS if not r.get(k)]
+    o = _opts()
+    # kept short on purpose: with every kind ticked the tab must still fit a
+    # 1366 x 698 screen (the box's title already says 'What goes to the lab folder')
+    zips = [w for key, w in (("backup_on_close", "on closing"),
+                             ("backup_daily", "once a day")) if o.get(key, True)]
+    zip_words = ("profile back-up " + " and ".join(zips)) if zips else "no profile back-up"
+    if not connected():
+        return ("Not connected: nothing is sent. Once it is: "
+                + (_list_words(on) if on else "none of your files") + f"; {zip_words}.")
+    text = "By itself: " + (_list_words(on) if on else "nothing") + "."
+    if on and off:
+        text += " Not: " + _list_words(off) + "."
+    return text + " " + zip_words[0].upper() + zip_words[1:] + "."
+
+
+def where_lines() -> List[str]:
+    """One line per place: which kinds of file go there by themselves."""
+    r = rules()
+    out = []
+    root = copy_folder()
+    if root:
+        on = [KIND_WORDS[k] for k in KINDS if r["copy"].get(k)]
+        out.append(f"Your copy folder ({Path(root).name or root}): "
+                   + (_list_words(on) if on else "nothing") + ".")
+    else:
+        out.append("Your copy folder: none chosen.")
+    if connected():
+        try:
+            from . import labshare
+            name = labshare.lab_name()
+        except Exception:                                          # noqa: BLE001
+            name = ""
+        on = [KIND_WORDS[k] for k in KINDS if r["lab"].get(k)]
+        out.append("The lab folder" + (f" ({name})" if name else "") + ": "
+                   + (_list_words(on) if on else "nothing") + ".")
+    else:
+        out.append("The lab folder: not connected.")
+    return out
+
+
+def where_line(kind: str = "exports") -> Tuple[str, List[str]]:
+    """For a window that writes files of one kind (the export window): ('Also
+    copied to: your copy folder, the lab folder' or 'Kept on this computer only',
+    the lines for its hover text)."""
+    kind = _KIND_ALIAS.get(str(kind), str(kind))
+    r = rules()
+    to = []
+    if copy_folder() and r["copy"].get(kind):
+        to.append("your copy folder")
+    if connected() and r["lab"].get(kind):
+        to.append("the lab folder")
+    text = ("Also copied to: " + ", ".join(to)) if to else "Kept on this computer only"
+    return text, where_lines()
+
+
+def profile_facts(user: Optional[str] = None) -> dict:
+    """What happens to the profile by itself (for 'What goes where'):
+    {"lab_step": kept in step with the lab folder now, "other": the folder it is
+    kept in step through ('Keep in step' in the user window) or '',
+    "last_backup": ISO time or ''}."""
+    out = {"lab_step": False, "other": "", "last_backup": last_backup()}
+    try:
+        from . import users
+        user = user or users.current()
+        if user:
+            from . import labshare, profilesync
+            out["lab_step"] = connected() and labshare.profile_target(user) is not None
+            out["other"] = str(profilesync.folder_of(user) or "")
+    except Exception:                                              # noqa: BLE001
+        pass
+    return out
 
 
 # ============================================================ backups
@@ -718,43 +1148,105 @@ def backup_folder(user: Optional[str] = None) -> Optional[Path]:
     return None
 
 
-def backup_profile(user: Optional[str] = None, progress=None, cancelled=None) -> str:
+def own_backup_folder() -> Optional[Path]:
+    """4.5: <the user's back-up folder>/PeterPiper backup/Profile, or None (no
+    back-up folder is set, or it is not there now)."""
+    try:
+        from . import cloud
+        root = cloud.backup_root()
+        if root and os.path.isdir(root):
+            return Path(root) / cloud.BACKUP_DIR / "Profile"
+    except Exception:                                              # noqa: BLE001
+        pass
+    return None
+
+
+def own_zip_on(on_close: bool = True) -> bool:
+    """4.5: does the profile's back-up zip go to the user's back-up folder (in 'What
+    goes where': 'Back-up zip to your copy folder')? Chosen there: yes / no. Never
+    chosen: as before 4.5 - only while no lab folder is connected, and when
+    PeterPiper closes only with 'back up when PeterPiper closes' on."""
+    if own_backup_folder() is None:
+        return False
+    try:
+        from . import cloud
+        choice = cloud.profile_zip_choice()
+    except Exception:                                              # noqa: BLE001
+        choice = None
+    if choice is not None:
+        return bool(choice)
+    return not connected() and (not on_close or bool(_opts().get("backup_on_close", True)))
+
+
+def backup_places(user: Optional[str] = None, on_close: bool = False) -> List[Path]:
+    """4.5: the folders the profile's back-up zip goes to now: People/<me>/Backups
+    (a lab folder is connected; when PeterPiper closes only with that option on)
+    and the user's back-up folder (own_zip_on)."""
+    out: List[Path] = []
+    pd = _person(user)
+    if pd is not None and (not on_close or _opts().get("backup_on_close", True)):
+        out.append(pd / "Backups")
+    if own_zip_on(on_close):
+        own = own_backup_folder()
+        if own is not None:
+            out.append(own)
+    return out
+
+
+def backup_profile(user: Optional[str] = None, progress=None, cancelled=None,
+                   places: Optional[Iterable] = None) -> str:
     """Profile + settings + run list (the user's PeterPiper folder, as 'Export my
     profile' makes it) -> <backup folder>/PeterPiper backup <name> <date>.zip (one
     per day: today's is replaced; our own backups beyond BACKUPS_KEPT, oldest
-    first, are removed - nothing else). Returns the backup's path."""
+    first, are removed - nothing else). Returns the backup's path. 4.5: it goes to
+    every folder of `places` (default backup_places(): the lab folder and / or the
+    user's back-up folder); the first one written is the path returned, and a
+    place that cannot be written now does not stop the others."""
     from . import users, userprefs
     user = user or users.current()
     if not user:
         raise ValueError("No user is chosen.")
-    dest = backup_folder(user)
-    if dest is None:
-        raise ValueError("No lab folder is connected (and no backup folder is set).")
+    dests = [Path(p) for p in places] if places is not None else backup_places(user)
+    if not dests:
+        dest = backup_folder(user)
+        if dest is None:
+            raise ValueError("No lab folder is connected (and no backup folder is set).")
+        dests = [dest]
     tmp_dir = users.base_dir() / "_tmp"
     tmp_dir.mkdir(parents=True, exist_ok=True)
     stem = f"{BACKUP_PREFIX}{users.folder_name(user)} {datetime.now():%Y-%m-%d}"
     tmp = tmp_dir / f"{stem}.{secrets.token_hex(3)}.zip"
+    first, err = "", None
     try:
         users.export_profile(user, tmp)
-        dest.mkdir(parents=True, exist_ok=True)
-        res = copy_file(tmp, dest / f"{stem}.zip",
-                        (lambda d, t, n: progress(None, d, t, n)) if progress else None,
-                        cancelled, overwrite=True)
+        for dest in dests:
+            try:
+                dest.mkdir(parents=True, exist_ok=True)
+                res = copy_file(tmp, dest / f"{stem}.zip",
+                                (lambda d, t, n: progress(None, d, t, n))
+                                if progress and not first else None,
+                                cancelled, overwrite=True)
+            except OSError as exc:
+                err = exc
+                continue
+            first = first or res.dst
+            ours = sorted(p for p in dest.glob(f"{BACKUP_PREFIX}{users.folder_name(user)} "
+                                               f"????-??-??.zip"))
+            for p in ours[:-BACKUPS_KEPT]:
+                try:
+                    p.unlink()
+                except OSError:
+                    pass
     finally:
         try:
             tmp.unlink()
         except OSError:
             pass
-    ours = sorted(p for p in dest.glob(f"{BACKUP_PREFIX}{users.folder_name(user)} "
-                                       f"????-??-??.zip"))
-    for p in ours[:-BACKUPS_KEPT]:
-        try:
-            p.unlink()
-        except OSError:
-            pass
+    if not first:
+        raise err if err is not None else OSError("The back-up could not be written.")
     userprefs.set_server_option("last_backup", datetime.now().isoformat(timespec="seconds"))
-    userprefs.set_server_option("last_backup_file", res.dst)
-    return res.dst
+    userprefs.set_server_option("last_backup_file", first)
+    return first
 
 
 def backup_task(user: Optional[str] = None, center: Optional[T.TaskCenter] = None,
@@ -786,10 +1278,16 @@ def backup_due(now: Optional[datetime] = None) -> bool:
 _quit_hooked = False
 
 
+def _close_backup() -> None:
+    """The back-up when PeterPiper closes: to the places that are switched on."""
+    places = backup_places(on_close=True)
+    if places:
+        backup_profile(places=places)
+
+
 def _on_quit() -> None:
     try:
-        if _opts().get("backup_on_close", True) and backup_folder() is not None:
-            backup_profile()
+        _close_backup()
     except Exception:                                              # noqa: BLE001
         pass
     try:
@@ -813,8 +1311,7 @@ def program_end(shutdown: bool = True) -> None:
     install_quit_backup was asked), then - shutdown - the task center stops."""
     if _quit_hooked:
         try:
-            if _opts().get("backup_on_close", True) and backup_folder() is not None:
-                backup_profile()
+            _close_backup()
         except Exception:                                          # noqa: BLE001
             pass
     if shutdown:

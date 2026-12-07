@@ -178,6 +178,8 @@ def capture() -> dict:
 
     def shot(top, name, anchors, crop=None):
         for hidden in ("btn_smart", "smart_box"):    # an optional extra: not in this guide
+            if hidden == "btn_smart" and hasattr(top, "btn_analyse"):
+                continue             # 4.5: on the start window that name is Smart detect
             if hasattr(top, hidden):
                 getattr(top, hidden).setVisible(False)
         want = SHOT_THEME.get(name.split("_")[0], THEME)
@@ -334,6 +336,7 @@ def capture() -> dict:
     find = rect(d, d.lbl_find)
     find[2] = rect(d, d.btn_find)[0] + d.btn_find.width() - find[0]
     shot(d, "start", {"user": rect(d, who), "analyse": rect(d, d.btn_analyse),
+                      "smart": rect(d, d.btn_smart),
                       "compare": rect(d, d.btn_compare), "recent": rect(d, d.tree_recent),
                       "find": find, "find_btn": rect(d, d.btn_find)})
     d.close()
@@ -375,6 +378,7 @@ PAGES = [
          lead="Start PeterPiper, pick your name, then choose a movie.",
          pointers=[("user", "Your name: your work is kept apart from everybody else's", "box"),
                    ("analyse", "Analyse movies: choose your .nd2 movie", "box"),
+                   ("smart", "Smart detect: another way - a few answers per movie", "box"),
                    ("compare", "Compare / average saved runs", "box"),
                    ("recent", "Recent analyses: open one again", (0.5, 0.12))]),
     dict(n="2", title="Draw", shot="draw_cells",
@@ -527,7 +531,7 @@ def disc(p, cx, cy, d, label):
 
 
 def _ver() -> str:
-    """The version on every page: '4.4' from the program's own 4.4.0."""
+    """The version on every page: '4.5' from the program's own 4.5.0."""
     import peterpiper
     return ".".join(peterpiper.__version__.split(".")[:2])
 

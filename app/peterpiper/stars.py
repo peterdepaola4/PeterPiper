@@ -31,6 +31,11 @@ Rules of this file (the stars are the user's - never lost by a hiccup):
   * nothing here raises into the window: add / rename / remove / set_picture return a
     plain sentence ('' = it worked), load() and get() return what could be read.
 
+PeterPiper 4.5 (sub-experiments in the Compare window): a movie's 'group' is the
+stored name of what it is in - a sub-experiment's is '<experiment> › <sub>', so opening
+a star brings the nesting back. regroup({old: new}) makes the stars follow when such
+a name changes (an experiment renamed, or moved into / out of another one).
+
 No Qt here: a picture is PNG bytes made by the window.
 """
 from __future__ import annotations
@@ -270,6 +275,43 @@ def remove(star_id: str) -> str:
         except OSError:
             pass
     return why
+
+
+def regroup(names: dict) -> int:
+    """4.5: experiments got other stored names ({old: new}: one was renamed, or moved
+    into / out of another experiment). Each star's movies that were in `old` are in
+    `new` now, its colour is under the new name and its fingerprint follows. Returns
+    how many stars changed (0 too when the file cannot be read just now - nothing is
+    written then, nothing is lost)."""
+    names = {str(o): str(n) for o, n in (names or {}).items() if o and n and str(o) != str(n)}
+    if not names:
+        return 0
+    with _LOCK:
+        try:
+            stars = _read(strict=True)
+            changed = 0
+            for s in stars:
+                hit = False
+                for m in s.get("movies") if isinstance(s.get("movies"), list) else []:
+                    if isinstance(m, dict) and str(m.get("group") or "") in names:
+                        m["group"] = names[str(m["group"])]
+                        hit = True
+                gc = s.get("group_colours")
+                if isinstance(gc, dict) and any(str(k) in names for k in gc):
+                    new = {}
+                    for k, v in gc.items():          # (two that become one: the first)
+                        new.setdefault(names.get(str(k), k), v)
+                    s["group_colours"] = new
+                    hit = True
+                if hit:
+                    s["same"] = identity(str(s.get("page") or ""), s.get("view"),
+                                         s.get("movies"), s.get("group_colours"))
+                    changed += 1
+            if changed:
+                _write(stars)
+            return changed
+        except (OSError, ValueError):
+            return 0
 
 
 def set_picture(star_id: str, png: bytes) -> str:

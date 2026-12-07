@@ -50,6 +50,152 @@ def missing_text(n: int) -> str:
     return f"{n} earlier analys{'is is' if n == 1 else 'es are'} not on this computer."
 
 
+# ------------------------------------------------------------- 4.5: which are missing
+LIST_THEM = "List them"                       # the Compare window's link, next to 'Find them…'
+LIST_MISSING = "List what is missing"         # the same list, from 'Find my earlier work'
+LIST_TITLE = "Not on this computer"
+
+
+def _movies(runs) -> int:
+    return len({(r.get("key") or r.get("path") or "") for r in runs})
+
+
+def missing_words(runs) -> str:
+    """'3 movies (7 analysis files)' for missing runs (history.missing_runs()): both
+    numbers, so a count in a message and the count in a window are the same thing said
+    the same way. Until 4.4 the message after a search counted files and the window
+    counted movies - 7 and 3 for the same list. '' when nothing is missing."""
+    n_runs, n_mov = len(runs), _movies(runs)
+    if not n_runs:
+        return ""
+    return (f"{n_mov} movie{'' if n_mov == 1 else 's'}"
+            + (f" ({n_runs} analysis files)" if n_runs != n_mov else ""))
+
+
+def still_text(runs, button: str = LIST_THEM) -> str:
+    """The sentences after a search about what is still not found ('' = nothing)."""
+    if not runs:
+        return ""
+    return (f"{missing_words(runs)} {'is' if _movies(runs) == 1 else 'are'} still not on "
+            f"this computer - '{button}' shows which. If they are in another folder, look "
+            f"again in that folder.")
+
+
+class MissingDialog(QDialog):
+    """4.5 'List them': the movies of a list whose analysis files are not on this
+    computer. One row a movie: its name, how many analysis files, when the newest was
+    saved and the folder it was saved in (every file's whole path in the hover text).
+    Only a list - nothing is changed. `find` is True when 'Find them…' was pressed.
+    runs: history.missing_runs() (read here when None); who: the person whose list it
+    is when it is not yours (then there is no 'Find them…')."""
+
+    HEADERS = ("Movie", "Analysis files", "Last saved", "Was saved in")
+    ROWS_SHOWN = 12                              # more rows than this: the list scrolls
+    NAME_WIDTH = 300
+
+    def __init__(self, parent: Optional[QWidget] = None, runs=None, who: str = "",
+                 can_find: bool = True) -> None:
+        super().__init__(parent)
+        from PySide6.QtCore import Qt
+        from PySide6.QtWidgets import QHeaderView, QTreeWidget, QTreeWidgetItem
+        from .historydlg import when_text
+        self.setWindowTitle(LIST_TITLE)
+        self.find = False
+        runs = history.missing_runs() if runs is None else list(runs)
+        self.movies = history.missing_by_movie(runs)
+        n = len(self.movies)
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(16, 14, 16, 14)
+        lay.setSpacing(8)
+        whose = f"{who}'s" if who else "your"
+        self.lbl_top = W.wrapped_label(
+            (f"The analysis of one movie in {whose} list is not where it was saved" if n == 1
+             else f"The analyses of {n} movies in {whose} list ({len(runs)} files) are not "
+                  f"where they were saved")
+            + " - moved, renamed, or on a drive that is not plugged in."
+            + (" If you still need them, 'Find them…' looks in a folder you choose."
+               if can_find else ""))
+        lay.addWidget(self.lbl_top)
+        t = self.tree = QTreeWidget()
+        t.setColumnCount(len(self.HEADERS))
+        t.setHeaderLabels(list(self.HEADERS))
+        t.setRootIsDecorated(False)
+        t.setAlternatingRowColors(True)
+        t.setUniformRowHeights(True)
+        t.setTextElideMode(Qt.ElideMiddle)
+        t.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        for m in self.movies:
+            more = len(m["folders"]) - 1
+            where = (m["folders"][0] if m["folders"] else "") + (f"  (+{more} more)" if more > 0
+                                                               else "")
+            it = QTreeWidgetItem([m["name"], str(m["runs"]), when_text(m["saved"]), where])
+            it.setTextAlignment(1, int(Qt.AlignHCenter | Qt.AlignVCenter))
+            files = "\n".join(m["paths"][:12]) + (f"\n... and {m['runs'] - 12} more"
+                                                  if m["runs"] > 12 else "")
+            for c in range(len(self.HEADERS)):
+                it.setToolTip(c, f"{m['name']}\n\nWas saved as:\n{files}")
+            t.addTopLevelItem(it)
+        hd = t.header()
+        hd.setStretchLastSection(True)
+        for c in (1, 2):
+            hd.setSectionResizeMode(c, QHeaderView.ResizeToContents)
+        t.resizeColumnToContents(0)
+        t.setColumnWidth(0, min(self.NAME_WIDTH, t.columnWidth(0) + 12))
+        row_h = t.sizeHintForRow(0) if n else t.fontMetrics().height() + 6
+        t.setMinimumHeight(hd.sizeHint().height() + row_h * min(max(n, 3), self.ROWS_SHOWN) + 6)
+        lay.addWidget(t, 1)
+        self.btn_copy = W.button("Copy the list", self._copy,
+                                 "Copy this list as text - paste it into a note, an e-mail or "
+                                 "a spreadsheet.")
+        self.btn_find = W.button("Find them…", self._find,
+                                 "Choose the folder they are in now. Each is matched exactly "
+                                 "and the new place is remembered.", strong=True)
+        self.btn_find.setVisible(bool(can_find and n))
+        self.btn_close = W.button("Close", self.accept)
+        for b in (self.btn_copy, self.btn_find, self.btn_close):
+            b.setAutoDefault(False)
+        foot = QHBoxLayout()
+        foot.addWidget(self.btn_copy)
+        foot.addStretch(1)
+        foot.addWidget(self.btn_find)
+        foot.addWidget(self.btn_close)
+        lay.addLayout(foot)
+        self.resize(780, self.sizeHint().height())
+
+    def as_text(self) -> str:
+        """The list as lines of text (tab between the columns; every folder named)."""
+        from .historydlg import when_text
+        lines = ["\t".join(self.HEADERS)]
+        for m in self.movies:
+            lines.append("\t".join((m["name"], str(m["runs"]), when_text(m["saved"]),
+                                    " ; ".join(m["folders"]))))
+        return "\n".join(lines)
+
+    def _copy(self) -> None:
+        from PySide6.QtCore import QTimer
+        from PySide6.QtWidgets import QApplication
+        QApplication.clipboard().setText(self.as_text())
+        self.btn_copy.setText("Copied")
+        QTimer.singleShot(1500, lambda: self.btn_copy.setText("Copy the list"))
+
+    def _find(self) -> None:
+        self.find = True
+        self.accept()
+
+
+def list_missing(parent: Optional[QWidget]) -> bool:
+    """'List what is missing' / 'List them' for your own list: the list, and from it
+    'Find them…' (-> moved). True when something was found again."""
+    runs = history.missing_runs()
+    if not runs:
+        QMessageBox.information(parent, LIST_TITLE, "Every analysis in your list is on this "
+                                                    "computer - nothing is missing.")
+        return False
+    dlg = MissingDialog(parent, runs)
+    dlg.exec()
+    return moved(parent) if dlg.find else False
+
+
 # ------------------------------------------------------------------ the tools
 def moved(parent: Optional[QWidget]) -> bool:
     """'I moved my movies or results': look under the folder they are in now."""
@@ -63,13 +209,15 @@ def moved(parent: Optional[QWidget]) -> bool:
     if not folder:
         return False
     got = W.run_with_progress(parent, f"Looking for your analyses in {W.place_name(folder)}",
-                              lambda p: history.relocate_runs(folder, p))
+                              lambda p: history.relocate_runs(folder, p),
+                              stop_text=W.STOP, stop_tip=W.STOP_TIP)       # 4.5
     QMessageBox.information(
         parent, TITLE,
-        f"Found {got['found']} of your analyses under {folder}. The new place is remembered, "
+        (W.STOPPED_NOTE if got.get("stopped") else "")
+        + f"Found {got['found']} of your analyses under {folder}. The new place is remembered, "
         f"so others from the same folder are found too."
-        + (f"\n\n{got['still_missing']} are still not on this computer - if they are in "
-           f"another folder, do this again for that folder." if got["still_missing"] else ""))
+        + ("\n\n" + still_text(history.missing_runs(), LIST_MISSING)       # 4.5: both numbers
+           if got["still_missing"] else ""))
     return bool(got["found"])
 
 
@@ -92,11 +240,12 @@ def in_folder(parent: Optional[QWidget]) -> bool:
             history.record_run(nd2 if nd2 and Path(nd2).exists() else "", p, s)
         return got
     got = W.run_with_progress(parent, f"Looking for your analyses in {W.place_name(folder)}",
-                              find)
+                              find, stop_text=W.STOP, stop_tip=W.STOP_TIP)         # 4.5
     added = len({r["path"] for r in history.indexed_runs(100000)} - before)
     QMessageBox.information(
         parent, TITLE,
-        f"Found {len(got['mine'])} of your tracked analyses in {folder}: {added} added to your "
+        (W.STOPPED_NOTE if got.get("stopped") else "")
+        + f"Found {len(got['mine'])} of your tracked analyses in {folder}: {added} added to your "
         f"list (the rest were already there)."
         + (f"\n{got['others']} analyses of other users were left alone." if got["others"]
            else "")
@@ -198,7 +347,14 @@ class FindWorkDialog(QDialog):
             lay.addWidget(b)
         self.btn_close = W.button("Close", self.accept)
         self.btn_close.setAutoDefault(False)
+        self.btn_list = W.button(LIST_MISSING, lambda: self._run(list_missing),     # 4.5
+                                 "Which movies have an analysis that is not on this computer, "
+                                 "and where each was saved - so you can tell whether to look "
+                                 "for them.")
+        self.btn_list.setAutoDefault(False)
+        self.btn_list.setVisible(bool(missing))
         foot = QHBoxLayout()
+        foot.addWidget(self.btn_list)
         foot.addStretch(1)
         foot.addWidget(self.btn_close)
         lay.addLayout(foot)

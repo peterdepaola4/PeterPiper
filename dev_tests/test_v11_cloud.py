@@ -408,35 +408,49 @@ def check_fits(w, name):
 
 sd = SD.StorageDialog(None, P)
 shot1 = check_fits(sd, "storage")
-ok("E storage lists the places", sd.findChildren(SD._PathLabel)[0].path() == P[0].path)
-ok("E 'next to each movie' is the default", sd.rb_next.isChecked())
+# 4.5: the window is the table 'What goes where'; the places found are offered in
+# the menus of its 'Choose…' / 'Change…' links (the table itself: test_v45_where.py)
+menu = SD.place_menu(sd, sd.places)
+ok("E storage lists the places",
+   sd.places == P and [a.data() for a in menu.actions() if a.data()]
+   == [p.path for p in P] + ["other"])
+ok("E 'next to each movie' is the default",
+   sd.results_folder() == "" and sd.col_place["here"].full() == "Next to each movie")
 gd = next(p for p in P if p.service == "Google Drive" and p.kind == "personal")
 sd._menu_choice = lambda button, extra=None: gd.path
 sd._choose_results()
 ok("E a place for results -> <place>/PeterPiper results",
-   sd.lbl_results.path() == str(Path(gd.path) / "PeterPiper results") and sd.rb_folder.isChecked())
+   sd.results_folder() == str(Path(gd.path) / "PeterPiper results")
+   and sd.col_place["here"].full() == sd.results_folder())
 od = next(p for p in P if p.name == "OneDrive")
 sd._menu_choice = lambda button, extra=None: od.path
 sd._choose_backup()
+ok("E a back-up folder chosen: shown with its tick",
+   Path(sd.backup_folder()) == Path(od.path) and sd.chk_zip.isChecked()
+   and sd.lbl_zip_folder.toolTip() == sd.backup_folder())
 sd._save()
 ok("E Save stores both", Path(C.results_root()) == Path(gd.path) / "PeterPiper results" and
    Path(C.backup_root()) == Path(od.path) and sd.result() == 1)
 ok("E results then go into the cloud folder", Path(users.output_dir(nd2)) ==
    Path(gd.path) / "PeterPiper results" / "OUTPUT_movie_A" / users.folder_name("Test User"))
 sd2 = SD.StorageDialog(None, P)
-ok("E reopened shows the saved choice", sd2.rb_folder.isChecked() and
-   sd2.lbl_results.path() == C.results_root())
+ok("E reopened shows the saved choice", sd2.results_folder() == C.results_root()
+   and sd2.col_place["here"].full() == C.results_root()
+   and Path(sd2.backup_folder()) == Path(od.path) and sd2.chk_zip.isChecked())
 sd2._menu_choice = lambda button, extra=None: "none"
 sd2._choose_backup()
-sd2.rb_next.setChecked(True)
+sd2._menu_choice = lambda button, extra=None: "next"    # 'Next to each movie (the usual)'
+sd2._choose_results()
 sd2._save()
 ok("E back to defaults", C.results_root() == "" and C.backup_root() == "")
 sd.close()
 sd2.close()
 sd3 = SD.StorageDialog(None, [])
 shot2 = check_fits(sd3, "storage_none")
-ok("E nothing found: says what to install", any(SD.NONE_FOUND in lab.text() for lab in
-                                                sd3.findChildren(W.FitLabel)))
+ok("E nothing found: says what to install (on the 'Choose…' / 'Change…' links)",
+   SD.NONE_FOUND in sd3.col_link["copy"].toolTip()
+   and SD.NONE_FOUND in sd3.col_link["here"].toolTip()
+   and SD.NONE_FOUND not in sd.col_link["copy"].toolTip())
 sd3.close()
 TH.apply(APP, "daylight")
 sd4 = SD.StorageDialog(None, P)

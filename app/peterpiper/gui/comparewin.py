@@ -136,6 +136,27 @@ PeterPiper 4.4 - a graph-making machine:
   * Send to Prism writes into '<the default save folder>/Starred graphs' (never
     overwriting) and opens the file with its program (GraphPad Prism); the graph
     builder's graphs use graphbuilder.save_prism.
+PeterPiper 4.5 - sub-experiments (two levels: experiment, sub-experiment, movies):
+  * Nesting lives in the stored NAME: a sub-experiment is saved as '<experiment> ›
+    <sub>' (SUB_SEP; split_name / join_name / top_of / own_name). Nothing else in
+    compare_window.json changes ('groups', 'group_names', 'group_locks' hold the same
+    strings and lists), so 4.4 reads such a file as flat experiments and loses
+    nothing. A sub-experiment whose experiment is not listed makes it exist; more
+    than one separator: the first part is the experiment. A typed name never holds
+    the separator (clean_name).
+  * The list: an experiment's sub-experiments first (rows like an experiment's, one
+    level in, no lock), then its own movies. Ticking an experiment ticks everything
+    inside; its count is every movie inside.
+  * Right-click an experiment: 'Demote into "<the one above>"' (Tab), 'Put inside ▸',
+    'New sub-experiment...'; a sub-experiment: 'Promote to an experiment' (Shift+Tab),
+    'Put inside ▸', rename, colour, move up / down inside its experiment, delete
+    (empty only). Promoting / demoting never merges: a used name gets ' (2)'. A
+    renamed experiment takes its sub-experiments' stored names with it.
+  * Graphs: 'One line per' offers 'sub-experiment' and Show offers the two
+    'Sub-experiments: ...' entries only while a sub-experiment exists (_sync_levels).
+    'experiment' pools by the TOP experiment. A sub-experiment's line is named by its
+    own name when every line then has a different name, else all by the full name
+    (sub_labels). With no sub-experiment anywhere everything is as before 4.5.
 """
 from __future__ import annotations
 
@@ -153,7 +174,8 @@ import pyqtgraph as pg
 from PySide6.QtCore import (QBuffer, QByteArray, QEvent, QIODevice, QObject, QSize,
                             QStringListModel, Qt, QTimer, Signal)
 from PySide6.QtGui import QBrush, QColor, QKeySequence, QPalette, QShortcut
-from PySide6.QtWidgets import (QAbstractItemView, QCheckBox, QColorDialog, QComboBox, QDialog,
+from PySide6.QtWidgets import (QAbstractItemView, QApplication, QCheckBox, QColorDialog,
+                               QComboBox, QDialog,
                                QFileDialog, QGridLayout, QGroupBox, QHeaderView, QInputDialog,
                                QLabel, QLineEdit, QListWidget, QListWidgetItem, QMenu,
                                QMessageBox, QPushButton, QSizePolicy, QSpinBox, QSplitter,
@@ -209,7 +231,27 @@ KIND_TEXT = {"saved": "Saved", "session": "Autosave", "export": "Export"}
 COL_DIR = COL_SAME            # V2.8: the .nd2's folder (the tree shows which runs are one movie)
 FOLDER_ROLE = int(Qt.UserRole) + 3        # a movie folder row: its key (4.2: none made)
 GROUP_ROLE = int(Qt.UserRole) + 4         # an experiment row: its name ('' = none)
+def _also_copy(files) -> None:
+    """4.5 'What goes where': what Compare just wrote also goes to the user's copy
+    folder and the lab folder when 'Compare results and graphs' is ticked for them -
+    in the background. It never raises: a copy can never stop a save."""
+    try:
+        from .. import transfers
+        transfers.after_written([str(f) for f in (files or [])], kind="compare")
+    except Exception:                                              # noqa: BLE001
+        pass
+
+
 NO_GROUP = "Not in an experiment"
+USE_WIDTH = 64                            # the tick column (4.5: + one level with sub-experiments)
+# 4.5: sub-experiments. Nesting lives in the stored name, '<experiment> › <sub>' - so
+# 4.4 reads such a name as one flat experiment and nothing is lost
+SUB_SEP = " \u203a "
+SUB_INDENT = "      "                     # a sub-experiment in 'Move to experiment'
+SUB_LINE = "sub-experiment"               # 'One line per' (only while one exists)
+NAME_TIP = ("The name shown in the list and in the graphs. The sign › is kept for "
+            "sub-experiments (it says which experiment a sub-experiment is in), so a › you "
+            "type becomes a plain >.")
 # 4.2: the only columns shown (in this order); the others stay hidden for good
 SHOWN = (COL_USE, COL_LABEL, COL_LINE, COL_CELLS)
 LOADING = "loading…"
@@ -239,6 +281,11 @@ FORMATS = (("prism", "Prism (.prism)", True), ("png", "PNG (300 dpi)", True),
 MODES = (("runs", "Each movie: mean of its cells"),
          ("dishes", "Experiments: mean of movies"),
          ("pooled", "Experiments: all cells pooled"))
+# 4.5: offered only while a sub-experiment exists; each is its experiment mode (the
+# same arithmetic), one line per sub-experiment instead of per experiment
+SUB_MODES = (("subdishes", "Sub-experiments: mean of movies"),
+             ("subpooled", "Sub-experiments: all cells pooled"))
+SUB_MODE_BASE = {"subdishes": "dishes", "subpooled": "pooled"}
 # V2.8: hover explanations (for anyone new to the analysis); 4.2: experiments
 MODE_TIPS = {
     "runs": "One line per movie (dish): the mean of its own cells, error across its cells "
@@ -250,6 +297,13 @@ MODE_TIPS = {
     "pooled": "One line per experiment with every cell of all its movies thrown together "
               "(n = cells). For a look only - the error bars are too small, because cells of "
               "one dish are not independent replicates.",
+    "subdishes": "One line per SUB-EXPERIMENT: each movie (dish) is first averaged over its "
+                 "cells, then the movies of the sub-experiment are averaged (n = movies). A "
+                 "movie that sits directly in an experiment counts for that experiment's own "
+                 "line; a movie in no experiment is a line of its own.",
+    "subpooled": "One line per sub-experiment with every cell of all its movies thrown "
+                 "together (n = cells). For a look only - the error bars are too small, "
+                 "because cells of one dish are not independent replicates.",
 }
 ERROR_TIPS = {
     "SEM": "Standard error of the mean = SD / √n: how precisely the mean is known. The usual "
@@ -461,6 +515,45 @@ def output_folders(run_path: str) -> List[Tuple[str, Path]]:
     return out
 
 
+# ------------------------------------------------- 4.5: sub-experiment names
+def split_name(name: str) -> Tuple[str, str]:
+    """A stored experiment name -> (experiment, the sub-experiment's own name); the
+    second is '' for an experiment. With more than one separator the first part is
+    the experiment and the rest is the sub-experiment's own name."""
+    s = str(name or "").strip()
+    i = s.find(SUB_SEP)
+    if i <= 0:
+        return s, ""
+    top, own = s[:i].strip(), s[i + len(SUB_SEP):].strip()
+    return (top, own) if top and own else (s, "")
+
+
+def join_name(top: str, own: str) -> str:
+    """The stored name of sub-experiment `own` of experiment `top`."""
+    return f"{str(top).strip()}{SUB_SEP}{str(own).strip()}"
+
+
+def top_of(name: str) -> str:
+    """The experiment a stored name belongs to (an experiment: itself)."""
+    return split_name(name)[0]
+
+
+def own_name(name: str) -> str:
+    """The name its row shows: a sub-experiment's own name, an experiment's name."""
+    top, own = split_name(name)
+    return own or top
+
+
+def is_sub(name: str) -> bool:
+    """Is this stored name a sub-experiment's?"""
+    return bool(split_name(name)[1])
+
+
+def clean_name(text: str) -> str:
+    """A typed name: the › sign is kept for sub-experiments, a typed one becomes >."""
+    return str(text or "").replace("\u203a", ">").strip()
+
+
 def _natural(text: str) -> tuple:
     """'dish 10' after 'dish 2'."""
     parts = re.split(r"(\d+(?:\.\d+)?)", str(text).lower())
@@ -560,7 +653,10 @@ class _RunTree(QTreeWidget):
     4.2: 'Your experiments' - an experiment row each, its movies in it (one row per
     movie). Drag movies onto an experiment (or any row in it) to move them there.
     4.3: drag an experiment's own row up / down to change the order of the
-    experiments (a locked one keeps its place; the others move around it)."""
+    experiments (a locked one keeps its place; the others move around it).
+    4.5: a sub-experiment's row is dragged up / down inside its experiment (nesting
+    is changed by the right-click menu and by Tab / Shift+Tab, never by a drag);
+    movies dropped on a sub-experiment (or on a movie in it) go into it."""
 
     def __init__(self, owner) -> None:
         super().__init__()
@@ -594,18 +690,23 @@ class _RunTree(QTreeWidget):
         e.accept()
         if self._drag_group:                    # 4.3: an experiment row was dragged
             g, self._drag_group = self._drag_group, None
-            self.owner.drop_group(g, *self.drop_place(it, pt))
+            place = self.drop_place(it, pt, g)
+            if place is not None:               # (4.5: a sub-experiment stays in its own)
+                self.owner.drop_group(g, *place)
             return
         while it is not None and it.data(0, GROUP_ROLE) is None:
             it = it.parent()
         if it is not None:
             self.owner.put_selected_in(str(it.data(0, GROUP_ROLE)))
 
-    def drop_place(self, it, pt) -> Tuple[Optional[str], bool]:
+    def drop_place(self, it, pt, drag: Optional[str] = None):
         """Where a dragged experiment lands: (the experiment it is dropped at, after
         it?). On an experiment's row: before it in its upper half, after it in its
         lower half; on a movie: after that movie's experiment; on 'Not in an
-        experiment' or below everything: last (None, True)."""
+        experiment' or below everything: last (None, True). 4.5 drag = a
+        sub-experiment: see _sub_place (None = it is not moved)."""
+        if drag and is_sub(drag):
+            return self._sub_place(it, pt, drag)
         if it is None:
             return None, True
         after = True
@@ -616,6 +717,43 @@ class _RunTree(QTreeWidget):
             it = it.parent()
         g = it.data(0, GROUP_ROLE)
         return (str(g) if g else None), after
+
+    def _sub_place(self, it, pt, drag: str) -> Optional[Tuple[Optional[str], bool]]:
+        """4.5: where a dragged SUB-experiment lands among the sub-experiments of its
+        experiment: on another of them - before it (upper half) or after it; on a
+        movie inside one - after that one; on its experiment's own row - first
+        ((the experiment, False)); on a movie that sits directly in its experiment -
+        last ((None, True)). Anywhere else: None (not moved - a drag never changes
+        which experiment it is in)."""
+        top = top_of(drag)
+        row = it
+        while row is not None and row.data(0, GROUP_ROLE) is None:
+            row = row.parent()
+        if row is None:
+            return None
+        g = str(row.data(0, GROUP_ROLE) or "")
+        if g == top:
+            return (top, False) if row is it else (None, True)
+        if is_sub(g) and top_of(g) == top:
+            after = True
+            if row is it:
+                after = pt.y() >= self.visualItemRect(it).center().y()
+            return g, after
+        return None
+
+    def event(self, e):
+        """4.5: Tab / Shift+Tab on the row of an experiment / sub-experiment demote /
+        promote it (CompareWindow.list_tab). Only while the list itself has the
+        focus; a movie's row and every other widget keep the usual Tab."""
+        if e.type() == QEvent.KeyPress and e.key() in (Qt.Key_Tab, Qt.Key_Backtab) and \
+                not (e.modifiers() & (Qt.ControlModifier | Qt.AltModifier | Qt.MetaModifier)):
+            fw = QApplication.focusWidget()
+            if fw is None or fw is self:
+                back = e.key() == Qt.Key_Backtab or bool(e.modifiers() & Qt.ShiftModifier)
+                if self.owner.list_tab(back):
+                    e.accept()
+                    return True
+        return super().event(e)
 
 
 class _LineCombo(QComboBox):
@@ -739,7 +877,7 @@ class CompareWindow(QDialog):
         # its place when others are moved ('group_locks' in compare_window.json)
         gl = self._prefs().get("group_locks")
         self._locked: set = {str(g) for g in (gl if isinstance(gl, list) else [])
-                             if isinstance(g, str) and g.strip()}
+                             if isinstance(g, str) and g.strip() and not is_sub(g)}
         # 4.2: one row per movie - every analysis of one .nd2 is a set; the row shows
         # the set's current analysis (best, or one chosen with 'Use an older analysis')
         self._set_of: Dict[str, List[str]] = {}            # run path -> its movie's analyses
@@ -764,6 +902,10 @@ class CompareWindow(QDialog):
         self._colours: Dict[str, str] = {}          # colours chosen here (by run path)
         self._group_colours: Dict[str, str] = {}    # ... and by group name
         self._labels: Dict[str, str] = {}
+        # 4.5: the name as typed (or the file's own name), before two different
+        # movies with one name are told apart (_tell_apart) - _labels is what is shown
+        self._plain: Dict[str, str] = {}
+        self._theirs: Dict[str, str] = {}           # run path -> " (Ann's)" or ""
         self._groups: Dict[str, str] = {}
         self._nd2: Dict[str, str] = {}              # run path -> its .nd2 file name
         self._ident: Dict[str, dict] = {}           # run path -> what identifies its .nd2
@@ -848,7 +990,9 @@ class CompareWindow(QDialog):
         tip(self.lbl_title, "An experiment is your folder of movies from one day or run. Tick "
             "movies (or a whole experiment) to plot them; drag movies into an experiment to "
             "sort them. Each movie is listed once, with its best analysis - right-click it for "
-            "an older analysis, to open it in the analysis window or to show its folder.",
+            "an older analysis, to open it in the analysis window or to show its folder. "
+            "An experiment can hold sub-experiments: right-click an experiment to put it "
+            "inside another one.",
             title="Your experiments")
         self.lbl_help = W.wrapped_label("Tick movies to plot them. Drag movies into an "
                                         "experiment. Right-click a movie for more.", muted=True)
@@ -856,11 +1000,12 @@ class CompareWindow(QDialog):
         self.lbl_missing.setWordWrap(True)
         self.lbl_missing.setProperty("role", "warn")
         self.lbl_missing.setTextFormat(Qt.RichText)
-        self.lbl_missing.linkActivated.connect(lambda _l: self._my_data_is_in())
+        self.lbl_missing.linkActivated.connect(self._missing_link)
         self.lbl_missing.setVisible(False)
         tip(self.lbl_missing, "Movies in your list whose files are not where they were saved "
             "(another computer, or a moved data folder). 'Find them…' asks for the folder that "
-            "holds them now; each is matched exactly and the new place is remembered.",
+            "holds them now; each is matched exactly and the new place is remembered. "
+            "'List them' shows which movies, and where each was saved.",
             title="Not on this computer")
         self.tree = _RunTree(self)
         self.tree.setColumnCount(len(HEADERS))
@@ -892,7 +1037,7 @@ class CompareWindow(QDialog):
         hdr.setSectionResizeMode(QHeaderView.Fixed)
         hdr.setSectionResizeMode(COL_LABEL, QHeaderView.Stretch)
         hdr.setSectionResizeMode(COL_LINE, QHeaderView.Interactive)
-        self.tree.setColumnWidth(COL_USE, 64)
+        self.tree.setColumnWidth(COL_USE, USE_WIDTH)
         self.tree.setColumnWidth(COL_LINE, 132)
         fm = self.tree.fontMetrics()
         self.tree.setColumnWidth(COL_CELLS, max(56, fm.horizontalAdvance(LOADING) + 16))
@@ -1325,6 +1470,7 @@ class CompareWindow(QDialog):
         self._restore_table_layout()
         self._fill_default_list(nd2_path, out_dir, image_shape, n_timepoints)
         self._missing_note()
+        self._sync_levels()                 # 4.5: Show's sub-experiment choices, if any
         self._restore_view()
         sp_ = self._table_prefs.get("splits11")    # 1.1 layout: earlier sizes do not fit it
         if isinstance(sp_, list) and len(sp_) == 2:          # 4.2: the left / right split
@@ -1338,7 +1484,8 @@ class CompareWindow(QDialog):
             w.splitterMoved.connect(lambda *_a: self._width_timer.start())
         hdr.sectionResized.connect(self._section_resized)
         if hasattr(self.builder, "set_line_options"):     # 4.2 graph panel: 'One line per'
-            self.builder.set_line_options(list(LINE_OPTIONS))
+            self.builder.set_line_options(self._line_options())
+        self._line_opts_set = True                # (4.5: _sync_levels keeps them right)
         self._restore_builder()
         self._fit_settings()
         self._last_page = self.page()
@@ -1457,7 +1604,7 @@ class CompareWindow(QDialog):
     def _section_resized(self, logical: int, _old: int, new: int) -> None:
         if logical == COL_LINE and new > 0:       # 4.3: the experiments' counts still fit
             for g, it in getattr(self, "_gfolders", {}).items():
-                ms = self.group_members(g)
+                ms = self.group_movies(g)
                 was, self._busy = self._busy, True
                 try:
                     it.setText(COL_LINE, self.count_text(
@@ -1574,7 +1721,7 @@ class CompareWindow(QDialog):
 
     def _remember_label(self, path: str) -> None:
         k = f"path:{self._norm(path)}"
-        lab = self._labels.get(path, "")
+        lab = self.plain_name(path)
         d = self._prefs().get("labels")
         d = dict(d) if isinstance(d, dict) else {}
         if lab and lab != Path(self._nd2.get(path, path)).stem:
@@ -1590,7 +1737,7 @@ class CompareWindow(QDialog):
             return
         self._view_prefs = dict(
             ticked=[f"path:{self._norm(p)}" for p in self._paths if self._is_on(p)],
-            mode=self.mode(), comp=self.cmb_comp.currentData() or "",
+            mode=self.shown_mode(), comp=self.cmb_comp.currentData() or "",
             quantity=self.cmb_q.currentText(), graph=self.graph(),
             spec=(self.spec().to_dict() if self.spec() else None),
             kinetics=[k for k, cb in self.chk_kin.items() if cb.isChecked()],
@@ -1614,8 +1761,7 @@ class CompareWindow(QDialog):
                 self.chk_window.setChecked(v["same_window"])
             i = self.cmb_graph.findData(v.get("graph") or GRAPH_TIME)
             self.cmb_graph.setCurrentIndex(max(0, i))
-            i = self.cmb_mode.findData(v.get("mode") or "runs")
-            self.cmb_mode.setCurrentIndex(max(0, i))
+            self.set_mode(str(v.get("mode") or "runs"))
             tk = v.get("ticked")
             want = {str(k) for k in tk} if isinstance(tk, list) else set()
             # 4.2: a remembered analysis ticks its MOVIE (the movie's current analysis);
@@ -1840,7 +1986,9 @@ class CompareWindow(QDialog):
         # (4.4 view mode: 'me' is the person whose list this is - the names are theirs)
         me = self.view.name if self.view is not None else users.current()
         theirs = f" ({who}'s)" if who and me and who.lower() != me.lower() else ""
-        self._labels.setdefault(path, (str(lab) if lab else Path(nd2).stem) + theirs)
+        self._theirs[path] = theirs
+        self._plain.setdefault(path, (str(lab) if lab else Path(nd2).stem) + theirs)
+        self._labels.setdefault(path, self._plain[path])
         g = next((self._saved_groups[k] for k in self._group_keys(path)
                   if self._saved_groups.get(k)), "")
         self._groups.setdefault(path, str(g))
@@ -2014,6 +2162,10 @@ class CompareWindow(QDialog):
                 f"by {self._who.get(path)}" if self._who.get(path) else "",
                 self._app_ver.get(path, "")]
         lines.append("Analysis used: " + e(" · ".join(t for t in used if t)))
+        if self._labels.get(path, "") != self.plain_name(path):
+            lines.append("Another movie in your list has the same name: the folder (or a "
+                         "number) after the name tells them apart. Double-click the name "
+                         "to type your own.")
         if cells:
             lines.append("Cells: " + e(cells))
         run = self._runs.get(path)
@@ -2072,32 +2224,60 @@ class CompareWindow(QDialog):
         if not folder:
             return
         got = W.run_with_progress(self, f"Looking for your runs in {W.place_name(folder)}",
-                                  lambda p: history.relocate_runs(folder, p))
+                                  lambda p: history.relocate_runs(folder, p),
+                                  stop_text=W.STOP, stop_tip=W.STOP_TIP)   # 4.5
         before = set(self._paths)
         for r in history.indexed_runs():
             if r["path"] not in before:
                 self.add_run_file(r["path"], quiet=True, check=False)
+        from . import findwork as FW
         QMessageBox.information(
             self, "My data is in...",
-            f"Found {got['found']} of your runs under {folder}; their new place is remembered."
-            + (f" {got['still_missing']} are still not on this computer (another folder? Try "
-               f"again)." if got["still_missing"] else ""))
+            (W.STOPPED_NOTE if got.get("stopped") else "")
+            + f"Found {got['found']} of your runs under {folder}; their new place is remembered."
+            + (" " + FW.still_text(history.missing_runs())      # 4.5: movies and files, both
+               if got["still_missing"] else ""))
         self._missing_note()
 
     def _missing_note(self) -> None:
         """V3.0: how many of your runs are not on this computer (a profile from
-        another computer) - with what to do."""
+        another computer) - with what to do. 4.5: 'List them' shows which."""
+        from . import findwork as FW
         miss = history.missing_runs() if self.view is None else \
             history.missing_runs(folder=self.view.folder)       # 4.4: theirs, only read
         # 4.2: counted in movies (every analysis of one movie is one)
         n = len({(r.get("key") or r.get("path") or "") for r in miss})
         if hasattr(self, "lbl_missing"):
             self.lbl_missing.setText(
-                (f"{n} movie{' is' if n == 1 else 's are'} not on this computer"
-                 + (" - <a href='find'>Find them…</a>" if self.view is None else
+                (f"{n} movie{' is' if n == 1 else 's are'} not on this computer - "
+                 + ("<a href='find'>Find them…</a> · " if self.view is None else "")
+                 + f"<a href='list'>{FW.LIST_THEM}</a>"
+                 + ("" if self.view is None else
                     f" (only {html.escape(self.view.name)} can find them again)."))
                 if n else "")
             self.lbl_missing.setVisible(bool(n))
+
+    def _missing_link(self, link: str) -> None:
+        """The two links of the 'not on this computer' line."""
+        if str(link) == "list":
+            self._list_missing()
+        else:
+            self._my_data_is_in()
+
+    def _list_missing(self) -> None:
+        """4.5 'List them': which movies are not on this computer, and where each was
+        saved - so you can tell whether to look for them. Only a list."""
+        from . import findwork as FW
+        miss = history.missing_runs() if self.view is None else \
+            history.missing_runs(folder=self.view.folder)
+        if not miss:
+            self._missing_note()
+            return
+        dlg = FW.MissingDialog(self, miss, who="" if self.view is None else self.view.name,
+                               can_find=self.view is None)
+        dlg.exec()
+        if dlg.find:
+            self._my_data_is_in()
 
     def _find_in_folder(self) -> None:
         """V3.0: your runs anywhere under a folder (other computers, shared drives)."""
@@ -2120,12 +2300,13 @@ class CompareWindow(QDialog):
                 history.record_run(nd2 if nd2 and Path(nd2).exists() else "", p, s)
             return got
         got = W.run_with_progress(self, f"Looking for your runs in {W.place_name(folder)}",
-                                  find)
+                                  find, stop_text=W.STOP, stop_tip=W.STOP_TIP)     # 4.5
         for p in got["mine"]:
             if p not in before:
                 self.add_run_file(p, quiet=True, check=False)
         added = len([p for p in self._paths if p not in before])
-        msg = (f"Found {len(got['mine'])} of your tracked runs in {folder}: {added} added to "
+        msg = ((W.STOPPED_NOTE if got.get("stopped") else "")
+               + f"Found {len(got['mine'])} of your tracked runs in {folder}: {added} added to "
                f"your list (the rest were already there or are the same analysis)."
                + (f" {got['others']} other users' runs were not listed." if got["others"]
                   else "")
@@ -2183,33 +2364,66 @@ class CompareWindow(QDialog):
         return [q for q in dict.fromkeys(out) if q in self._cells]
 
     def _all_groups(self) -> List[str]:
+        """Every experiment and sub-experiment (the stored names), top to bottom: an
+        experiment, then its sub-experiments. 4.5: a sub-experiment whose experiment
+        is not listed makes that experiment exist (at the sub-experiment's place)."""
         names = list(self._group_names)
         for p in list(self._items):             # every run (also while the tree is rebuilt)
             g = self._groups.get(p, "").strip()
             if g and g not in names:
                 names.append(g)
-        return names
+        if not any(SUB_SEP in g for g in names):
+            return names                        # no sub-experiment: exactly as before 4.5
+        tops: List[str] = []
+        subs: Dict[str, List[str]] = {}
+        for g in names:
+            top = top_of(g)
+            if top not in subs:
+                tops.append(top)
+                subs[top] = []
+            if g != top and g not in subs[top]:
+                subs[top].append(g)
+        return [x for t in tops for x in [t] + subs[t]]
+
+    def _tops(self) -> List[str]:
+        """The experiments (no sub-experiments), top to bottom."""
+        return [g for g in self._all_groups() if not is_sub(g)]
+
+    def _subs_of(self, g: str) -> List[str]:
+        """The sub-experiments of experiment g (their stored names), top to bottom."""
+        if not g or is_sub(g):
+            return []
+        return [x for x in self._all_groups() if is_sub(x) and top_of(x) == g]
+
+    def has_subs(self) -> bool:
+        """4.5: is there a sub-experiment anywhere in the list?"""
+        return any(is_sub(g) for g in self._all_groups())
 
     def _save_group_names(self) -> None:
         self._group_names = self._all_groups()
-        self._locked &= set(self._group_names)
+        self._locked &= {g for g in self._group_names if not is_sub(g)}
         self._update_prefs(group_names=self._group_names,
                            group_locks=[g for g in self._group_names if g in self._locked])
 
     # ............................................ 4.3: order and lock of experiments
     def group_order(self) -> List[str]:
         """The experiments, top to bottom ('Not in an experiment' is always last and
-        not in this list)."""
-        return self._all_groups()
+        not in this list; 4.5: nor are the sub-experiments - see sub_order)."""
+        return self._tops()
+
+    def sub_order(self, g: str) -> List[str]:
+        """4.5: the sub-experiments of experiment g, top to bottom (stored names)."""
+        return self._subs_of(g)
 
     def is_locked(self, g: str) -> bool:
-        return bool(g) and g in self._locked
+        return bool(g) and g in self._locked and not is_sub(g)
 
     def set_locked(self, g: str, on: bool) -> None:
         """Lock / unlock experiment g's place in the list (remembered). Locked: it
         cannot be dragged or moved, and moving others never moves it. Renaming it
-        and moving movies in / out still work."""
-        if not g or g not in self._all_groups() or self.view_only("experiments"):
+        and moving movies in / out still work. (4.5: a sub-experiment has no lock.)"""
+        if not g or is_sub(g) or g not in self._all_groups() or \
+                self.view_only("experiments"):
             return
         if on:
             self._locked.add(g)
@@ -2230,7 +2444,7 @@ class CompareWindow(QDialog):
         was, self._busy = self._busy, True
         try:
             gf.setFlags(fl)
-            if not g:
+            if not g or is_sub(g):               # (4.5: a sub-experiment has no lock)
                 return
             lk = g in self._locked
             gf.setIcon(COL_CELLS, lock_icon(lk))
@@ -2248,12 +2462,30 @@ class CompareWindow(QDialog):
         experiment other than g)."""
         return [i for i, x in enumerate(order) if x == g or x not in self._locked]
 
+    def _siblings(self, g: str) -> List[str]:
+        """4.5: the names g is ordered among - the experiments, or (g a
+        sub-experiment) the sub-experiments of its experiment."""
+        return self._subs_of(top_of(g)) if is_sub(g) else self._tops()
+
+    def _set_siblings(self, g: str, new: Sequence[str]) -> None:
+        """g's siblings in this order (every sub-experiment stays under its
+        experiment) -> self._group_names."""
+        tops = self._tops()
+        subs = {t: self._subs_of(t) for t in tops}
+        if is_sub(g):
+            subs[top_of(g)] = list(new)
+        else:
+            tops = list(new)
+        self._group_names = [x for t in tops for x in [t] + subs.get(t, [])]
+
     def move_group(self, g: str, to: int) -> bool:
         """Move experiment g to place `to` (0 = top) of the experiments. Locked
         experiments keep their places: g takes the free place nearest to `to` (on
         the side it moves towards) and the other unlocked ones close up around the
-        locked ones. False: g is locked, unknown, or already there."""
-        order = self._all_groups()
+        locked ones. False: g is locked, unknown, or already there. 4.5: its
+        sub-experiments move with it; g a sub-experiment: its place among the
+        sub-experiments of its experiment."""
+        order = self._siblings(g)
         if g not in order or g in self._locked or self.view_only("experiments"):
             return False
         cur = order.index(g)
@@ -2268,7 +2500,7 @@ class CompareWindow(QDialog):
         new = list(order)
         for i, x in zip(slots, free):
             new[i] = x
-        self._group_names = new
+        self._set_siblings(g, new)
         self._save_group_names()
         self._rebuild_tree()
         gf = self._gfolders.get(g)
@@ -2279,7 +2511,7 @@ class CompareWindow(QDialog):
 
     def can_move_group(self, g: str, step: int) -> bool:
         """Can 'Move up' (step -1) / 'Move down' (+1) move experiment g?"""
-        order = self._all_groups()
+        order = self._siblings(g)
         if g not in order or g in self._locked:
             return False
         slots = self._slots(order, g)
@@ -2290,19 +2522,22 @@ class CompareWindow(QDialog):
         """'Move up' / 'Move down': to the next place up / down that is not locked."""
         if not self.can_move_group(g, step):
             return False
-        order = self._all_groups()
+        order = self._siblings(g)
         slots = self._slots(order, g)
         k = slots.index(order.index(g)) + (1 if step > 0 else -1)
         return self.move_group(g, slots[k])
 
     def drop_group(self, g: str, target: Optional[str], after: bool) -> bool:
         """A dragged experiment row dropped before / after experiment `target`
-        (None: at the end)."""
-        order = self._all_groups()
+        (None: at the end). 4.5: a sub-experiment's row, among the sub-experiments
+        of its experiment (target = its experiment: first)."""
+        order = self._siblings(g)
         if g not in order or g in self._locked:
             return False
         cur = order.index(g)
-        if target is None or target not in order:
+        if is_sub(g) and target == top_of(g):
+            ins = 0
+        elif target is None or target not in order:
             ins = len(order)
         else:
             ins = order.index(target) + (1 if after else 0)
@@ -2314,9 +2549,8 @@ class CompareWindow(QDialog):
         """4.2 'New experiment': an empty experiment - drag movies into it."""
         if self.view_only("experiments"):
             return None
-        name, ok = QInputDialog.getText(self, "New experiment", "Name of the experiment (e.g. "
-                                        "the day or run - '30 Nov run 1'):")
-        name = name.strip() if ok else ""
+        name, _ok = self._ask_name("New experiment", "Name of the experiment (e.g. "
+                                   "the day or run - '30 Nov run 1'):")
         if not name:
             return None
         if name not in self._all_groups():
@@ -2328,6 +2562,45 @@ class CompareWindow(QDialog):
             self.tree.scrollToItem(gf)
         return name
 
+    def _ask_name(self, title: str, label: str, text: str = "") -> Tuple[str, bool]:
+        """The small box that asks for the name of an experiment / sub-experiment:
+        (the name, OK pressed?). 4.5: a typed › becomes a plain > (clean_name) - the
+        box's hover text says why."""
+        def hover() -> None:                     # (the box is open by now)
+            w = QApplication.activeModalWidget()
+            if isinstance(w, QInputDialog) and w.windowTitle() == title:
+                for part in [w] + w.findChildren(QLineEdit) + w.findChildren(QLabel):
+                    tip(part, NAME_TIP, title=title)
+        QTimer.singleShot(0, hover)
+        name, ok = QInputDialog.getText(self, title, label, text=text)
+        return (clean_name(name) if ok else ""), bool(ok)
+
+    def _new_sub(self, top: str) -> Optional[str]:
+        """4.5 'New sub-experiment...': an empty sub-experiment in experiment `top`
+        (the last one there) - drag movies into it. Returns its stored name."""
+        if self.view_only("experiments") or not top or is_sub(top) or \
+                top not in self._all_groups():
+            return None
+        name, _ok = self._ask_name("New sub-experiment", f"Name of the sub-experiment in "
+                                   f"'{top}' (e.g. a day, a dish or a treatment):")
+        if not name:
+            return None
+        g = join_name(top, name)
+        order = self._all_groups()
+        if g not in order:
+            subs = self._subs_of(top)
+            order.insert(order.index(subs[-1] if subs else top) + 1, g)
+            self._group_names = order
+            self._save_group_names()
+        self._rebuild_tree()
+        gf = self._gfolders.get(g)
+        if gf is not None:
+            if gf.parent() is not None:
+                gf.parent().setExpanded(True)
+            self.tree.setCurrentItem(gf)
+            self.tree.scrollToItem(gf)
+        return g
+
     def _rename_group(self) -> None:
         if self.view_only("experiments"):
             return
@@ -2335,39 +2608,230 @@ class CompareWindow(QDialog):
         if not g:
             QMessageBox.information(self, "Rename experiment", "Click an experiment first.")
             return
-        name, ok = QInputDialog.getText(self, "Rename experiment", "New name:", text=g)
-        name = name.strip() if ok else ""
-        if not name or name == g:
+        # (4.5: a sub-experiment is renamed by its own name - it stays in its experiment)
+        name, _ok = self._ask_name("Rename sub-experiment" if is_sub(g) else
+                                   "Rename experiment", "New name:", text=own_name(g))
+        if not name or name == own_name(g):
             return
         self.rename_group(g, name)
 
     def rename_group(self, old: str, new: str) -> None:
         """4.2: rename an experiment (every analysis in it follows; remembered). A
         name already used: the two experiments become one. 4.3: it keeps its place
-        in the list (and its lock)."""
-        new = new.strip()
+        in the list (and its lock). 4.5: its sub-experiments follow (their stored
+        names start with the experiment's name); old a sub-experiment: new is its
+        new OWN name - it stays in its experiment."""
+        old = str(old or "").strip()
+        new = str(new or "").strip()
+        if is_sub(old):
+            top = top_of(old)
+            if new.startswith(top + SUB_SEP):    # (given together with its experiment)
+                new = new[len(top + SUB_SEP):]
+            new = clean_name(new)
+            new = join_name(top, new) if new else ""
+        else:
+            new = clean_name(new)
         if not old or not new or new == old or self.view_only("experiments"):
             return
         order = self._all_groups()               # 4.3: the full order, not only the
-        if new in order:                         # names saved so far
-            self._group_names = [x for x in order if x != old]
-        else:
-            self._group_names = [new if x == old else x for x in order]
+        ren = {old: new}                         # names saved so far
+        for s in self._subs_of(old):
+            ren[s] = join_name(new, own_name(s))
+        # a name that is used already: the two become one, where that one is
+        self._group_names = [ren.get(x, x) for x in order
+                             if not (x in ren and ren[x] in order)]
         if old in self._locked:
             self._locked.discard(old)
             if new not in order:
                 self._locked.add(new)
-        self.set_groups({p: new for p in list(self._cells) if self._groups.get(p) == old},
-                        ask=False)
-        if old in self._group_colours:
-            self._group_colours.setdefault(new, self._group_colours.pop(old))
+        self._open_as = {n: o for o, n in ren.items()}
+        self.set_groups({p: ren[self._groups.get(p)] for p in list(self._cells)
+                         if self._groups.get(p) in ren}, ask=False)
+        for o, n in ren.items():
+            self._colour_follows(o, n)
+        self._stars_follow(ren)
         self._save_group_names()
         self._rebuild_tree()
         self.refresh()
 
+    def _stars_follow(self, ren: Dict[str, str]) -> None:
+        """4.5: the starred graphs follow stored names that changed ({old: new}) - an
+        experiment renamed, or moved into / out of another one - so opening a star
+        later does not undo it. Only where there are sub-experiments: with none a
+        rename leaves the stars as it always did."""
+        if self.view is not None:
+            return
+        if any(is_sub(o) or is_sub(n) for o, n in ren.items()) or self.has_subs():
+            ST.regroup(ren)
+
+    def _colour_follows(self, old: str, new: str) -> None:
+        """A renamed / moved experiment keeps its colour: the one chosen in this
+        window and (4.5, only where there are sub-experiments - with none a rename
+        does what it always did) the one remembered for its name."""
+        if old in self._group_colours:
+            self._group_colours.setdefault(new, self._group_colours.pop(old))
+        if not (is_sub(old) or is_sub(new) or self.has_subs()):
+            return
+        c = self._remembered.get(str(old).strip().lower())
+        if c and str(new).strip().lower() not in self._remembered:
+            self._remember(new, c)
+            self._remembered = self._load_remembered()
+
+    # ............................................ 4.5: promote / demote / put inside
+    def _free_name(self, name: str) -> str:
+        """`name`, or 'name (2)', 'name (3)' ...: the first one no experiment or
+        sub-experiment has (promoting / demoting never merges two silently)."""
+        used = set(self._all_groups())
+        out, n = name, 1
+        while out in used:
+            n += 1
+            out = f"{name} ({n})"
+        return out
+
+    def above_of(self, g: str) -> str:
+        """The experiment directly above experiment g ('' = g is the first one)."""
+        tops = self._tops()
+        i = tops.index(g) if g in tops else 0
+        return tops[i - 1] if i > 0 else ""
+
+    def demote_problem(self, g: str, into: Optional[str] = None) -> str:
+        """'' when experiment g can become a sub-experiment of `into` (None: of the
+        experiment directly above it), else why not - in plain words."""
+        tops = self._tops()
+        if not g or is_sub(g) or g not in tops:
+            return "Only an experiment can be put inside another one."
+        if self._subs_of(g):
+            return (f"'{g}' has sub-experiments itself, and a sub-experiment cannot hold "
+                    "sub-experiments. Promote them or move them out first.")
+        if g in self._locked:
+            return f"'{g}' is locked in its place - unlock it first."
+        if into is None:
+            if tops.index(g) == 0:
+                return ("This is the first experiment: there is none above it to go into. "
+                        "'Put inside' lets you choose one.")
+        elif into == g or into not in tops:
+            return "Choose another experiment to put it inside."
+        return ""
+
+    def demote_group(self, g: str, into: Optional[str] = None) -> Optional[str]:
+        """4.5: experiment g becomes a sub-experiment of `into` (None: of the experiment
+        directly above it) - the last one there. Its movies, ticks and colour follow.
+        Never merged: a name used there already gets ' (2)', ' (3)' ... Returns its
+        new stored name; None: not possible (demote_problem says why)."""
+        if self.demote_problem(g, into) or self.view_only("experiments"):
+            return None
+        return self._move_into(g, into or self.above_of(g))
+
+    def promote_group(self, g: str) -> Optional[str]:
+        """4.5: sub-experiment g becomes an experiment of its own, placed right after
+        the experiment it was in. Its movies, ticks and colour follow. Never merged:
+        a name an experiment has already gets ' (2)', ' (3)' ... Returns its new
+        name (None: g is not a sub-experiment)."""
+        if not is_sub(g) or g not in self._all_groups() or self.view_only("experiments"):
+            return None
+        top = top_of(g)
+        new = self._free_name(clean_name(own_name(g)))
+        tops = self._tops()
+        subs = {t: [s for s in self._subs_of(t) if s != g] for t in tops}
+        tops.insert(tops.index(top) + 1, new)
+        self._renamed(g, new, [x for t in tops for x in [t] + subs.get(t, [])])
+        self._say_nested(g, new)
+        return new
+
+    def put_group_inside(self, g: str, into: str) -> Optional[str]:
+        """4.5 'Put inside': experiment g becomes a sub-experiment of experiment
+        `into`; a sub-experiment g moves into experiment `into`. Returns its new
+        stored name (None: not possible)."""
+        if not is_sub(g):
+            return self.demote_group(g, into)
+        if g not in self._all_groups() or into not in self._tops() or into == top_of(g) \
+                or self.view_only("experiments"):
+            return None
+        return self._move_into(g, into)
+
+    def _move_into(self, g: str, into: str) -> str:
+        new = self._free_name(join_name(into, clean_name(own_name(g))))
+        tops = [t for t in self._tops() if t != g]
+        subs = {t: [s for s in self._subs_of(t) if s != g] for t in tops}
+        subs[into].append(new)
+        self._renamed(g, new, [x for t in tops for x in [t] + subs[t]])
+        self._say_nested(g, new)
+        return new
+
+    def _say_nested(self, old: str, new: str) -> None:
+        """The calm line after a demote / promote / 'Put inside': where it is now, the
+        name it got when its own was taken there, and how to take it out again."""
+        e = html.escape
+        if is_sub(new):
+            text = (f"<b>{e(own_name(new))}</b> is now a sub-experiment of "
+                    f"<b>{e(top_of(new))}</b> - Shift+Tab (or right-click &gt; Promote) makes it "
+                    "an experiment again.")
+        else:
+            text = f"<b>{e(new)}</b> is an experiment of its own now."
+        if own_name(new) != own_name(old):
+            text += (f" It is called '{e(own_name(new))}' there, because '{e(own_name(old))}' "
+                     "was taken.")
+        self.say(text)
+
+    def _renamed(self, old: str, new: str, order: Sequence[str]) -> None:
+        """Stored name `old` is now `new` and the experiments are in this order: its
+        movies and colour follow, the list is made again with its row selected."""
+        self._open_as = {new: old}
+        self._group_names = list(order)
+        self._locked.discard(old)
+        self.set_groups({p: new for p in list(self._cells) if self._groups.get(p) == old},
+                        ask=False)
+        self._colour_follows(old, new)
+        self._stars_follow({old: new})
+        self._save_group_names()
+        self._rebuild_tree()
+        gf = self._gfolders.get(new)
+        if gf is not None:
+            self.tree.setCurrentItem(gf)
+            self.tree.scrollToItem(gf)
+        self.refresh()
+
+    def list_tab(self, back: bool) -> bool:
+        """4.5: Tab (back: Shift+Tab) pressed on the list. On the selected row of an
+        experiment Tab demotes it into the one above; on a sub-experiment's row
+        Shift+Tab promotes it. True = the key was used (a movie's row, 'Not in an
+        experiment', nothing selected: False - the usual Tab)."""
+        it = self.tree.currentItem()
+        g = it.data(0, GROUP_ROLE) if it is not None and it.isSelected() else None
+        if not g:
+            return False
+        g = str(g)
+        if self.view_only("experiments"):
+            return True
+        e = html.escape
+        if back:
+            if is_sub(g):
+                self.promote_group(g)
+            else:
+                self.say(f"'{e(g)}' is an experiment already - Shift+Tab promotes a "
+                         "sub-experiment.")
+        elif is_sub(g):
+            self.say(f"'{e(own_name(g))}' is a sub-experiment already - Shift+Tab makes it "
+                     "an experiment again.")
+        else:
+            why = self.demote_problem(g)
+            if why:
+                self.say(e(why), "warn")
+            else:
+                self.demote_group(g)
+        return True
+
     def group_members(self, g: str) -> List[str]:
-        """4.2: the movies shown in experiment g ('' = not in an experiment)."""
+        """4.2: the movies shown in experiment g ('' = not in an experiment). 4.5: g
+        a stored name - the movies DIRECTLY in it (group_movies: everything inside)."""
         return [q for q in self._paths if (self._groups.get(q, "").strip() or "") == g]
+
+    def group_movies(self, g: str) -> List[str]:
+        """4.5: every movie inside experiment g - its own and those of its
+        sub-experiments (a sub-experiment, or '': the same as group_members)."""
+        if not g or is_sub(g):
+            return self.group_members(g)
+        return [q for q in self._paths if top_of(self._groups.get(q, "")) == g]
 
     def _delete_group(self) -> None:
         """4.2: delete an EMPTY experiment (its movies are moved out first)."""
@@ -2379,16 +2843,27 @@ class CompareWindow(QDialog):
             return
         self.delete_group(g)
 
+    def delete_problem(self, g: str) -> str:
+        """'' when g can be deleted: it holds no movie and (4.5) no sub-experiment;
+        else why not."""
+        if self.group_members(g):
+            return (f"'{own_name(g)}' still holds movies - drag them into another "
+                    f"experiment (or onto '{NO_GROUP}') first.")
+        if self._subs_of(g):
+            return (f"'{g}' still holds sub-experiments - promote them, put them inside "
+                    "another experiment or delete them first.")
+        return ""
+
     def delete_group(self, g: str) -> bool:
-        """Delete experiment g if it holds no movie; False (and a note) if it does."""
+        """Delete experiment g if it holds no movie (4.5: and no sub-experiment);
+        False (and a note) if it does."""
         if self.view_only("experiments"):
             return False
-        if self.group_members(g):
-            QMessageBox.information(self, "Delete experiment",
-                                    f"'{g}' still holds movies - drag them into another "
-                                    f"experiment (or onto '{NO_GROUP}') first.")
+        why = self.delete_problem(g)
+        if why:
+            QMessageBox.information(self, "Delete experiment", why)
             return False
-        self._group_names = [x for x in self._group_names if x != g]
+        self._group_names = [x for x in self._all_groups() if x != g]
         self.set_groups({p: "" for p in list(self._cells) if self._groups.get(p) == g},
                         ask=False)               # older analyses of no listed movie
         self._save_group_names()
@@ -2444,7 +2919,9 @@ class CompareWindow(QDialog):
             return
         cur = self._current_colour_map().get(g, "#000000") if self.mode() != "runs" else \
             self._group_colours.get(g, "#000000")
-        c = QColorDialog.getColor(QColor(cur), self, f"Colour of experiment {g}")
+        c = QColorDialog.getColor(QColor(cur), self, (
+            f"Colour of sub-experiment {own_name(g)}" if is_sub(g) else
+            f"Colour of experiment {g}"))
         if c.isValid():
             self.set_group_colour(g, c.name().upper())
 
@@ -2457,14 +2934,17 @@ class CompareWindow(QDialog):
         was, self._busy = self._busy, True
         try:
             for g, it in self._gfolders.items():
-                ms = self.group_members(g)
+                ms = self.group_movies(g)        # 4.5: every movie inside it
                 on = [q for q in ms if self._is_on(q)]
                 it.setText(COL_VER, f"{len(on)} of {len(ms)} movies plotted")
                 # 4.3: short enough for the Cell line column ('5 of 5 ticked'); the
                 # full words in its hover
                 it.setText(COL_LINE, self.count_text(len(on), len(ms)))
+                what = ("sub-experiment" if is_sub(g) else
+                        "experiment (its sub-experiments included)" if self._subs_of(g) else
+                        "experiment")
                 it.setToolTip(COL_LINE, f"{len(ms)} movie{'' if len(ms) == 1 else 's'} in "
-                              f"this experiment, {len(on)} of them ticked (plotted).")
+                              f"this {what}, {len(on)} of them ticked (plotted).")
                 it.setForeground(COL_LINE, dim)
                 it.setCheckState(COL_USE, Qt.Checked if on and len(on) == len(ms)
                                  else Qt.PartiallyChecked if on else Qt.Unchecked)
@@ -2527,7 +3007,7 @@ class CompareWindow(QDialog):
     def _cell_clicked(self, item, col: int) -> None:
         """4.3: a click on an experiment's lock locks / unlocks its place."""
         g = item.data(0, GROUP_ROLE)
-        if g and col == COL_CELLS and self.view is None:
+        if g and not is_sub(str(g)) and col == COL_CELLS and self.view is None:
             self.set_locked(str(g), not self.is_locked(str(g)))
 
     def _cell_double(self, item, col: int) -> None:
@@ -2788,14 +3268,71 @@ class CompareWindow(QDialog):
             a.setToolTip(self._view_tip(f"'{a.text().rstrip('.')}'"))
 
     def _fill_put_menu(self, m: QMenu) -> None:
-        """'Move to experiment ▸': every experiment, 'Not in an experiment', a new one."""
+        """'Move to experiment ▸': every experiment (4.5: its sub-experiments under
+        it, one level in), 'Not in an experiment', a new one."""
         m.clear()
+        m.setToolTipsVisible(True)
         for g in self._all_groups():
-            m.addAction(g, lambda g=g: self.put_selected_in(g))
-        m.addAction(NO_GROUP, lambda: self.put_selected_in(""))
+            if is_sub(g):
+                a = m.addAction(SUB_INDENT + own_name(g), lambda g=g: self.put_selected_in(g))
+                a.setToolTip(f"Move the selected movies into this sub-experiment of "
+                             f"'{top_of(g)}'.")
+            else:
+                a = m.addAction(g, lambda g=g: self.put_selected_in(g))
+                a.setToolTip("Move the selected movies into this experiment.")
+        m.addAction(NO_GROUP, lambda: self.put_selected_in("")).setToolTip(
+            "Take the selected movies out of their experiment.")
         m.addSeparator()
         m.addAction("New experiment...", lambda: (lambda n: n and self.put_selected_in(n))(
-            self._new_group()))
+            self._new_group())).setToolTip(
+            "Make a new experiment and move the selected movies into it.")
+
+    def _fill_inside_menu(self, m: QMenu, g: str) -> None:
+        """4.5 'Put inside ▸': the other experiments - experiment g becomes a
+        sub-experiment of the one picked; a sub-experiment g moves into it. Greyed,
+        with the reason as its hover text, when that cannot be done."""
+        m.clear()
+        m.setToolTipsVisible(True)
+        own = own_name(g)
+        if is_sub(g):
+            others = [t for t in self._tops() if t != top_of(g)]
+            why = "" if others else "There is no other experiment to move it into."
+        else:
+            others = [t for t in self._tops() if t != g]
+            why = self.demote_problem(g, others[0]) if others else \
+                "There is no other experiment to put it inside."
+        for t in others:
+            m.addAction(t, lambda t=t: self.put_group_inside(g, t)).setToolTip(
+                f"'{own}' becomes a sub-experiment of '{t}'. Its movies stay in it.")
+        m.setEnabled(not why)
+        m.menuAction().setToolTip(why or (
+            f"Move '{own}' into another experiment." if is_sub(g) else
+            f"Make '{own}' a sub-experiment of another experiment - pick which. Its movies "
+            "stay in it."))
+
+    def _fill_sub_menu(self, m: QMenu, g: str) -> None:
+        """4.5: the right-click menu of sub-experiment g."""
+        own, top = own_name(g), top_of(g)
+        a = m.addAction("Promote to an experiment", lambda: self.promote_group(g))
+        a.setShortcut(QKeySequence("Shift+Tab"))
+        a.setShortcutVisibleInContextMenu(True)
+        a.setToolTip(f"Take '{own}' out of '{top}': it becomes an experiment of its own, "
+                     f"right after '{top}'. Its movies stay in it. Shift+Tab does the same.")
+        self._fill_inside_menu(m.addMenu("Put inside"), g)
+        m.addAction(f"Rename '{own}'...", self._rename_group).setToolTip(
+            f"Another name for this sub-experiment (it stays in '{top}').")
+        m.addAction("Colour...", lambda: self._group_colour_dialog(g)).setToolTip(
+            "The colour of this sub-experiment's line in the graphs.")
+        for text, step in (("Move up", -1), ("Move down", 1)):
+            a = m.addAction(text, lambda s=step: self.move_group_step(g, s))
+            a.setEnabled(self.can_move_group(g, step))
+            a.setToolTip(f"{text} past the next sub-experiment of '{top}'. You can also drag "
+                         "its row.")
+        a = m.addAction(f"Delete '{own}'", self._delete_group)
+        why = self.delete_problem(g)
+        a.setEnabled(not why)
+        a.setToolTip("Deletes the empty sub-experiment." if not why else
+                     "Move its movies out first (drag them onto another experiment).")
 
     def analyses_of(self, path: str) -> List[str]:
         """4.2: every analysis of this run's movie, newest first."""
@@ -2855,18 +3392,30 @@ class CompareWindow(QDialog):
                     "saved runs).")
                 m.addSeparator()
                 m.addAction("Rename in the graph...",
-                            lambda: self.tree.editItem(it, COL_LABEL))
-                m.addAction("Colour...", lambda: self._run_colour_dialog(p))
-                self._fill_put_menu(m.addMenu("Move to experiment"))
+                            lambda: self.tree.editItem(it, COL_LABEL)).setToolTip(
+                    "Another name for this movie in the list and in the graphs.")
+                m.addAction("Colour...", lambda: self._run_colour_dialog(p)).setToolTip(
+                    "The colour of this movie's line (when experiments are plotted: of its "
+                    "experiment's line).")
+                put = m.addMenu("Move to experiment")
+                self._fill_put_menu(put)
+                put.menuAction().setToolTip("Put the selected movies into an experiment or a "
+                                            "sub-experiment (the same as dragging them there).")
                 a = m.addAction("Remove from the list", self._remove_clicked)
                 a.setShortcuts(_delete_keys())
                 a.setToolTip("Only from this list - no file is deleted.")
+        elif it is not None and is_sub(str(it.data(0, GROUP_ROLE) or "")):
+            self.tree.setCurrentItem(it)         # 4.5: a sub-experiment
+            self._fill_sub_menu(m, str(it.data(0, GROUP_ROLE)))
         elif it is not None and it.data(0, GROUP_ROLE) is not None:
             g = str(it.data(0, GROUP_ROLE))
             self.tree.setCurrentItem(it)
             if g:
-                m.addAction(f"Rename '{g}'...", self._rename_group)
-                m.addAction("Colour...", lambda: self._group_colour_dialog(g))
+                m.addAction(f"Rename '{g}'...", self._rename_group).setToolTip(
+                    "Another name for this experiment. Its movies and sub-experiments "
+                    "follow.")
+                m.addAction("Colour...", lambda: self._group_colour_dialog(g)).setToolTip(
+                    "The colour of this experiment's line in the graphs.")
                 # 4.3: the order of the experiments, and the lock that keeps one in place
                 lk = self.is_locked(g)
                 for text, step in (("Move up", -1), ("Move down", 1)):
@@ -2880,15 +3429,38 @@ class CompareWindow(QDialog):
                 a.setToolTip("Let it be moved again." if lk else
                              "Keep this experiment where it is in the list: it cannot be "
                              "dragged, and moving the others never moves it.")
+                # 4.5: sub-experiments - into the experiment above (Tab), into one
+                # that is picked, or a new empty one in this experiment
+                m.addSeparator()
+                above = self.above_of(g)
+                why = self.demote_problem(g)
+                a = m.addAction(f'Demote into "{above}"' if above else
+                                "Demote into the experiment above",
+                                lambda: self.demote_group(g))
+                a.setShortcut(QKeySequence(Qt.Key_Tab))
+                a.setShortcutVisibleInContextMenu(True)
+                a.setEnabled(not why)
+                a.setToolTip(why or f"'{g}' becomes a sub-experiment of '{above}', the "
+                             "experiment above it. Its movies stay in it. Tab does the same.")
+                self._fill_inside_menu(m.addMenu("Put inside"), g)
+                m.addAction("New sub-experiment...", lambda: self._new_sub(g)).setToolTip(
+                    f"Make an empty sub-experiment in '{g}', then drag movies into it.")
+                m.addSeparator()
                 a = m.addAction(f"Delete '{g}'", self._delete_group)
                 empty = not self.group_members(g)
-                a.setEnabled(empty)
-                a.setToolTip("Deletes the empty experiment." if empty else
-                              "Move its movies out first (drag them onto another experiment).")
-            m.addAction("New experiment...", self._new_group)
+                a.setEnabled(empty and not self._subs_of(g))
+                a.setToolTip("Move its movies out first (drag them onto another experiment)."
+                             if not empty else
+                             "It still holds sub-experiments: promote them, put them inside "
+                             "another experiment or delete them first." if self._subs_of(g)
+                             else "Deletes the empty experiment.")
+            m.addAction("New experiment...", self._new_group).setToolTip(
+                "Make a new, empty experiment - then drag movies into it.")
         else:
-            m.addAction("New experiment...", self._new_group)
-            m.addAction("Untick all", lambda: self.set_checked([], wait=False))
+            m.addAction("New experiment...", self._new_group).setToolTip(
+                "Make a new, empty experiment - then drag movies into it.")
+            m.addAction("Untick all", lambda: self.set_checked([], wait=False)).setToolTip(
+                "Untick every movie: nothing is plotted.")
         self._view_lock_menu(m, ("Use an older analysis", "Show in folder", "Untick all"))
         return m
 
@@ -2958,7 +3530,7 @@ class CompareWindow(QDialog):
         if self.view_only("colours", quiet=True):
             return
         self._colours[p] = colour
-        self._remember(self._labels.get(p, ""), colour)
+        self._remember(self.plain_name(p), colour)
         self._remembered = self._load_remembered()
         self.refresh()
 
@@ -2997,7 +3569,8 @@ class CompareWindow(QDialog):
             finally:
                 self._busy = was
         elif col == COL_LABEL:
-            self._labels[p] = item.text(COL_LABEL).strip() or Path(self._nd2.get(p, p)).stem
+            self._plain[p] = item.text(COL_LABEL).strip() or Path(self._nd2.get(p, p)).stem
+            self._labels[p] = self._plain[p]      # (_mark_duplicates tells same names apart)
             if p in self._runs:
                 self._runs[p].label = self._labels[p]
             self._remember_label(p)
@@ -3172,10 +3745,18 @@ class CompareWindow(QDialog):
 
     def _group_ticked(self, gf) -> None:
         """An experiment's tick: on = every movie in it, off = none (they load in the
-        background)."""
+        background). 4.5: everything inside it - the movies of its sub-experiments too."""
         on = gf.checkState(COL_USE) != Qt.Unchecked
-        kids = [str(gf.child(j).data(0, PATH_ROLE)) for j in range(gf.childCount())
-                if gf.child(j).data(0, PATH_ROLE)]
+        kids: List[str] = []
+
+        def walk(it) -> None:
+            for j in range(it.childCount()):
+                ch = it.child(j)
+                if ch.data(0, GROUP_ROLE) is not None:
+                    walk(ch)
+                elif ch.data(0, PATH_ROLE):
+                    kids.append(str(ch.data(0, PATH_ROLE)))
+        walk(gf)
         with self._ticking(kids if on else []):
             for q in kids:
                 if q in self._cells:
@@ -3280,6 +3861,7 @@ class CompareWindow(QDialog):
         finally:
             self._busy = was
         sel = cur in self._selected_paths()
+        self._tell_apart()                    # 4.5: the movie now carries this one's name
         self._rebuild_tree()
         if sel and path in self._items:
             self.tree.setCurrentItem(self._items[path])
@@ -3295,10 +3877,76 @@ class CompareWindow(QDialog):
         return [self._runs[p] for p in self._paths if self._is_on(p) and p in self._runs]
 
     def mode(self) -> str:
+        """'runs' | 'dishes' | 'pooled' - how the lines are made (4.5: the two
+        'Sub-experiments: ...' choices are 'dishes' / 'pooled' too - the same
+        arithmetic, one line per sub-experiment; see level() and shown_mode())."""
+        m = self.cmb_mode.currentData() or "runs"
+        return SUB_MODE_BASE.get(m, m)
+
+    def shown_mode(self) -> str:
+        """The Show box's own choice: mode(), or 'subdishes' / 'subpooled' (4.5)."""
         return self.cmb_mode.currentData() or "runs"
 
+    def level(self) -> str:
+        """4.5: 'sub' when Show is one of the 'Sub-experiments: ...' choices (one line
+        per sub-experiment), else 'top' (one line per experiment)."""
+        return "sub" if self.shown_mode() in SUB_MODE_BASE else "top"
+
     def set_mode(self, mode: str) -> None:
-        self.cmb_mode.setCurrentIndex(max(0, self.cmb_mode.findData(mode)))
+        i = self.cmb_mode.findData(mode)
+        if i < 0:                 # 4.5: no sub-experiment (left): the same for experiments
+            i = self.cmb_mode.findData(SUB_MODE_BASE.get(mode, mode))
+        self.cmb_mode.setCurrentIndex(max(0, i))
+
+    def _line_options(self) -> List[str]:
+        """The graph panel's 'One line per' choices; 4.5: 'sub-experiment' only while
+        a sub-experiment exists."""
+        opts = list(LINE_OPTIONS)
+        if self.has_subs():
+            opts.insert(1, SUB_LINE)
+        return opts
+
+    def _sync_levels(self) -> None:
+        """4.5: the choices that need a sub-experiment - 'One line per: sub-experiment'
+        and Show's two 'Sub-experiments: ...' entries - are offered only while at
+        least one sub-experiment exists. With none, both boxes are never touched
+        here: they are what they were before 4.5."""
+        if not hasattr(self, "cmb_mode"):
+            return
+        has = self.has_subs()
+        if getattr(self, "_subs_offered", False) == has:
+            return
+        self._subs_offered = has
+        # a movie in a sub-experiment sits two levels in: the tick column is one level
+        # wider then, so its tick box is never cut off
+        self.tree.setColumnWidth(COL_USE, USE_WIDTH + (self.tree.indentation() if has else 0))
+        cmb = self.cmb_mode
+        cur = cmb.currentData()
+        cmb.blockSignals(True)
+        try:
+            for key, _text in SUB_MODES:
+                i = cmb.findData(key)
+                if i >= 0:
+                    cmb.removeItem(i)
+            if has:
+                for key, text in SUB_MODES:
+                    cmb.addItem(text, key)
+                    cmb.setItemData(cmb.count() - 1, MODE_TIPS[key], Qt.ToolTipRole)
+            i = cmb.findData(cur)
+            if i < 0:                           # its sub-experiments are gone
+                i = cmb.findData(SUB_MODE_BASE.get(cur, cur))
+            cmb.setCurrentIndex(max(0, i))
+            # the box as wide as its longest entry now (its width is otherwise kept
+            # from the first time it was shown)
+            pol = cmb.sizeAdjustPolicy()
+            cmb.setSizeAdjustPolicy(QComboBox.AdjustToContents)
+            cmb.setSizeAdjustPolicy(pol)
+        finally:
+            cmb.blockSignals(False)
+        if hasattr(self, "_width_timer"):        # (the settings are all there)
+            self._cap_combos()
+        if getattr(self, "_line_opts_set", False):
+            self.builder.set_line_options(self._line_options())
 
     def graph(self) -> str:
         """'time' (the time course) or a kinetics parameter key."""
@@ -3312,18 +3960,49 @@ class CompareWindow(QDialog):
         self.refresh()
 
     def _group_of(self, path: str) -> str:
-        return self._groups.get(path, "").strip() or self._labels.get(path, Path(path).stem)
+        """The line a movie belongs to when experiments are plotted: its experiment,
+        else its own name. 4.5: its TOP experiment (every movie inside it, its
+        sub-experiments included) - or, when Show is 'Sub-experiments: ...', its
+        sub-experiment by its stored name (a movie directly in an experiment: that
+        experiment)."""
+        g = self._groups.get(path, "").strip()
+        if g and self.level() != "sub":
+            g = top_of(g)
+        return g or self._labels.get(path, Path(path).stem)
 
     def groups(self) -> List[tuple]:
-        """[(group name, [runs])] of the ticked runs, in list order."""
+        """[(group name, [runs])] of the ticked runs, in list order (4.5: the name is
+        the line's key - group_labels() has the names shown)."""
         out: Dict[str, List[C.Run]] = {}
         for r in self.chosen():
             out.setdefault(self._group_of(r.path), []).append(r)
         return list(out.items())
 
+    def sub_labels(self, paths: Sequence[str]) -> Dict[str, str]:
+        """4.5: {a line's key: the name shown} for one line per sub-experiment of
+        these movies. Key: the stored name of the movie's sub-experiment (or of its
+        experiment when it sits directly in one), else the movie's own name. A
+        sub-experiment is shown by its OWN name when every line then has a different
+        name; else every sub-experiment by its full name ('Experiment › Sub')."""
+        short: Dict[str, str] = {}
+        for q in paths:
+            g = self._groups.get(q, "").strip()
+            key = g or self._labels.get(q, Path(q).stem)
+            short[key] = own_name(g) if g and is_sub(g) else key
+        if len(set(short.values())) == len(short):
+            return short
+        return {k: k for k in short}
+
+    def group_labels(self) -> Dict[str, str]:
+        """{groups() key: its name in legends, tables and Prism} - only where the
+        two differ (4.5: sub-experiments shown by their own names)."""
+        if self.level() != "sub":
+            return {}
+        return self.sub_labels([r.path for r in self.chosen()])
+
     # --------------------------------------------------------- cell line
     def _auto_line(self, path: str) -> Optional[CL.CellLine]:
-        return (CL.match(self._labels.get(path, "")) or CL.match(self._nd2.get(path, "")) or
+        return (CL.match(self.plain_name(path)) or CL.match(self._nd2.get(path, "")) or
                 CL.match(Path(path).name))
 
     def cell_line_of(self, path: str) -> Tuple[str, Optional[CL.CellLine], bool]:
@@ -3335,8 +4014,25 @@ class CompareWindow(QDialog):
                 return UNKNOWN, None, True
             cl = CL.by_name(ov)
             return (cl.name if cl else ov), cl, True
+        own = self._own_line(path)               # 4.5: confirmed when the movie was done
+        if own:
+            cl = CL.by_name(own)
+            return (cl.name if cl else own), cl, False
         cl = self._auto_line(path)
         return (cl.name if cl else UNKNOWN), cl, False
+
+    def _own_line(self, path: str) -> str:
+        """4.5: the cell type kept WITH the run (a movie done with smart detect: 'What
+        was this movie?'), '' when it has none. Your own choice in this window still
+        comes first; a name in the file name comes after it."""
+        seen = self.__dict__.setdefault("_own_lines", {})    # (read once per run file)
+        if path not in seen:
+            try:
+                from ..roifile import read_summary
+                seen[path] = str((read_summary(path) or {}).get("cell_type") or "").strip()
+            except Exception:                                      # noqa: BLE001
+                seen[path] = ""
+        return seen[path]
 
     def _colour_line(self, path: str):
         """For celllines.assign_colours(lines=...): CellLine, a typed name (str),
@@ -3417,7 +4113,7 @@ class CompareWindow(QDialog):
         self._saved_lines[self.run_key(path)] = name
         self._update_prefs(cell_lines=self._merged_lines())
         self._colours.pop(path, None)                       # re-colour from the new family
-        self._forget(self._labels.get(path, ""))
+        self._forget(self.plain_name(path))
         self._remembered = self._load_remembered()
         self._show_line(path)
         self._ask_unknown()
@@ -3441,6 +4137,7 @@ class CompareWindow(QDialog):
         sets.sort(key=lambda ps: self._saved_at.get(ps[0], ""), reverse=True)
         self._set_of = {q: list(ps) for ps in sets for q in ps}    # 4.2: a movie's analyses
         self._dup_sets = [ps for ps in sets if len(ps) > 1]
+        self._tell_apart()                    # 4.5: two movies never share a name
         colour_of, ver_of, key_of = {}, {}, {}
         for k, ps in enumerate(self._dup_sets):
             for j, q in enumerate(ps):
@@ -3474,6 +4171,102 @@ class CompareWindow(QDialog):
         finally:
             self._busy = was
         self._make_folders(self._dup_sets)
+
+    # ------------------------------------------- one name, two movies (4.5)
+    def plain_name(self, path: str) -> str:
+        """The name as typed (or the file's own name) - without the folder or number
+        that tells two movies with one name apart."""
+        return self._plain.get(path) or self._labels.get(path, "")
+
+    def own_name_of(self, path: str) -> str:
+        """The name you typed for this run ('' = it carries its file's name)."""
+        plain = self.plain_name(path)
+        auto = Path(self._nd2.get(path, path)).stem
+        return "" if plain in (auto, auto + self._theirs.get(path, "")) else plain
+
+    def _folder_parts(self, ps: Sequence[str]) -> List[str]:
+        """The folders the movie's .nd2 was in when it was analysed, outermost first
+        (its newest analysis that knows; [] = not known)."""
+        for q in ps:
+            full = str(self._nd2_path.get(q) or "")
+            if full:
+                parts = [s for s in re.split(r"[\\/]+", full) if s][:-1]
+                if parts:
+                    return parts
+        return []
+
+    def _tell_apart(self) -> None:
+        """Two DIFFERENT movies never share a name in the list - one name is one line
+        in every graph, table and Prism file. A movie that carries its file's own
+        name gets its folder after it ('name (folder)'; as many folders as tell
+        them apart). Names that are still the same (typed twice, or no folder is
+        known) get ' (2)', ' (3)' ... in the order the movies were analysed.
+        A movie's name is the name of the analysis it shows (current_analysis); its
+        other analyses keep theirs until they are shown."""
+        low = str.casefold
+        movies, seen = [], set()                  # [(the analysis shown, all of them)]
+        for p in self._cells:
+            if p in seen:
+                continue
+            ps = [q for q in self._set_of.get(p, [p]) if q in self._cells] or [p]
+            if p not in ps:
+                ps = [p]
+            seen.update(ps)
+            cur = self.current_analysis(p)
+            movies.append((cur if cur in ps else ps[0], ps))
+        all_of = dict(movies)
+        new = {cur: self.plain_name(cur) for cur, _ps in movies}
+
+        def clashes():
+            by: Dict[str, List[str]] = {}
+            for cur, _ps in movies:
+                by.setdefault(low(new[cur]), []).append(cur)
+            return {nm: ms for nm, ms in by.items() if len(ms) > 1}
+
+        # 1. the folder, for the movies that carry their file's name
+        for nm, ms in clashes().items():
+            parts = {q: self._folder_parts([q] + all_of[q]) for q in ms
+                     if self.own_name_of(q) == ""}
+            auto = [q for q in ms if parts.get(q)]
+            if not auto:
+                continue
+            others = {low(v) for v in new.values()} - {nm}
+            for depth in range(1, 5):
+                names = {}
+                for q in auto:
+                    stem, th = self.plain_name(q), self._theirs.get(q, "")
+                    if th and stem.endswith(th):
+                        stem = stem[:-len(th)]
+                    names[q] = f"{stem} ({'/'.join(parts[q][-depth:])}){th}"
+                flat = [low(v) for v in names.values()]
+                apart = len(set(flat)) == len(flat) and not (set(flat) & others)
+                if apart or depth == 4 or all(len(parts[q]) <= depth for q in auto):
+                    new.update(names)             # (not apart at any depth: step 2)
+                    break
+        # 2. a number, for what is still the same
+        taken = {low(v) for v in new.values()}
+        for nm, ms in sorted(clashes().items()):
+            ms = sorted(ms, key=lambda q: (min(self._saved_at.get(x, "") for x in all_of[q]),
+                                           q))
+            n = 1
+            for q in ms[1:]:
+                n += 1
+                while low(f"{new[q]} ({n})") in taken:
+                    n += 1
+                new[q] = f"{new[q]} ({n})"
+                taken.add(low(new[q]))
+        was, self._busy = self._busy, True
+        try:
+            for q in self._cells:
+                name = new.get(q) or self.plain_name(q)
+                if self._labels.get(q) == name:
+                    continue
+                self._labels[q] = name
+                self._cells[q][COL_LABEL].setText(name)
+                if q in self._runs:
+                    self._runs[q].label = name
+        finally:
+            self._busy = was
 
     def _make_folders(self, sets: List[List[str]]) -> None:
         """V2.8: the list as folders - one per group. 4.2: one per experiment (in the
@@ -3531,30 +4324,32 @@ class CompareWindow(QDialog):
                     load.append(cur)
                 shown.append(cur)
             self._shown = shown
-            order = [g for g in self._all_groups()] + [""]
-            for gi, g in enumerate(order):
+            # 4.5: a renamed / demoted / promoted row stays as open as it was
+            open_as = self.__dict__.pop("_open_as", None) or {}
+            names = self._all_groups()
+
+            def by_name(x):
+                return _natural(self._labels.get(x, ""))
+            for gi, g in enumerate([x for x in names if not is_sub(x)] + [""]):
                 movies = [q for q in shown if (self._groups.get(q, "").strip() or "") == g]
                 if not movies and not g:
                     continue
-                gf = _RunItem()
-                gf.setData(0, GROUP_ROLE, g)
-                gf.setData(0, SORT_ROLE, gi)
-                self._lock_look(gf, g)             # 4.3: draggable unless locked; the lock
-                gf.setCheckState(COL_USE, Qt.Unchecked)
-                gf.setText(COL_LABEL, (g or NO_GROUP))
-                gf.setToolTip(COL_LABEL, tip_html(
-                    "Your movies from one day or run. Tick it to plot all its movies; drag "
-                    "movies here to add them; drag this row up or down to change the order "
-                    "(the lock on the right keeps it in place); double-click to rename it; "
-                    "right-click for more."
-                    if g else "Movies not in an experiment yet - drag them onto an experiment "
-                    "(or make one with 'New experiment').", title=g or NO_GROUP))
-                gf.setToolTip(COL_USE, "Tick to plot every movie of this experiment.")
+                gf = self._group_row(g, gi)
                 self.tree.addTopLevelItem(gf)
                 self._gfolders[g] = gf
-                for q in sorted(movies, key=lambda x: _natural(self._labels.get(x, ""))):
+                # 4.5: its sub-experiments first (each with its movies), then its own
+                subs = [x for x in names if g and is_sub(x) and top_of(x) == g]
+                for si, s in enumerate(subs):
+                    sf = self._group_row(s, si)
+                    gf.addChild(sf)
+                    self._gfolders[s] = sf
+                    for q in sorted((q for q in shown
+                                     if self._groups.get(q, "").strip() == s), key=by_name):
+                        sf.addChild(self._items[q])
+                    sf.setExpanded(was_open.get(open_as.get(s, s), True))
+                for q in sorted(movies, key=by_name):
                     gf.addChild(self._items[q])
-                gf.setExpanded(was_open.get(g, True))
+                gf.setExpanded(was_open.get(open_as.get(g, g), True))
         finally:
             self._busy = busy0
             self.tree.setSortingEnabled(was)
@@ -3562,9 +4357,39 @@ class CompareWindow(QDialog):
             self._attach_combo(q)
             self._show_line(q)
             self._show_cells(q)                   # its hover: the analyses, the experiment
+        self._sync_levels()                       # 4.5: choices that need a sub-experiment
         self._refresh_groups_panel()
         for q in load:                            # ticks moved onto a movie's analysis
             self._start_load(q)
+
+    def _group_row(self, g: str, index: int) -> _RunItem:
+        """The row of an experiment ('' = 'Not in an experiment') or - 4.5, g with
+        the separator - of a sub-experiment (its own name; no lock)."""
+        gf = _RunItem()
+        gf.setData(0, GROUP_ROLE, g)
+        gf.setData(0, SORT_ROLE, index)
+        self._lock_look(gf, g)                     # 4.3: draggable unless locked; the lock
+        gf.setCheckState(COL_USE, Qt.Unchecked)
+        if is_sub(g):
+            own, top = own_name(g), top_of(g)
+            gf.setText(COL_LABEL, own)
+            gf.setToolTip(COL_LABEL, tip_html(
+                f"A sub-experiment of '{html.escape(top)}'. Tick it to plot all its movies; "
+                "drag movies here to add them; drag this row up or down inside its "
+                "experiment; double-click to rename it; right-click to make it an experiment "
+                "of its own (Promote) and for more.", title=own))
+            gf.setToolTip(COL_USE, "Tick to plot every movie of this sub-experiment.")
+            return gf
+        gf.setText(COL_LABEL, (g or NO_GROUP))
+        gf.setToolTip(COL_LABEL, tip_html(
+            "Your movies from one day or run. Tick it to plot all its movies; drag "
+            "movies here to add them; drag this row up or down to change the order "
+            "(the lock on the right keeps it in place); double-click to rename it; "
+            "right-click for more."
+            if g else "Movies not in an experiment yet - drag them onto an experiment "
+            "(or make one with 'New experiment').", title=g or NO_GROUP))
+        gf.setToolTip(COL_USE, "Tick to plot every movie of this experiment.")
+        return gf
 
     def duplicate_sets(self) -> List[List[str]]:
         """Ticked runs that are analyses of one .nd2: [[path, path, ...], ...]."""
@@ -3640,8 +4465,8 @@ class CompareWindow(QDialog):
             runs = self.chosen()
             keys = [r.path for r in runs]
             # the run's cell line: from its (edited) name, else from its .nd2 name
-            names = [self._labels.get(r.path, "") if CL.match(self._labels.get(r.path, ""))
-                     or self._labels.get(r.path, "").lower() in self._remembered
+            names = [self.plain_name(r.path) if CL.match(self.plain_name(r.path))
+                     or self.plain_name(r.path).lower() in self._remembered
                      or r.path in self._line_override
                      else r.nd2 for r in runs]
             lines = [self._colour_line(r.path) for r in runs]
@@ -3687,7 +4512,7 @@ class CompareWindow(QDialog):
         self._current_colour_map()
         for key in list(self._unknown):
             label = self._unknown_custom.get(key) or (
-                key if self.mode() != "runs" else self._labels.get(key, key))
+                key if self.mode() != "runs" else (self.plain_name(key) or key))
             if label.lower() in self._asked:
                 continue
             self._asked.add(label.lower())
@@ -3929,7 +4754,9 @@ class CompareWindow(QDialog):
         warn = warn.replace(" Each line uses its own interval, so the time points do not "
                             "line up.", "")
         lines = []
+        shown = self.group_labels()               # 4.5: a sub-experiment's own name
         for g, rs in self.groups():
+            g = shown.get(g, g)
             gl = C.group_line(g, [series[r.path] for r in rs], self.mode())
             lines.append(gl)
             if gl.note:
@@ -3954,8 +4781,9 @@ class CompareWindow(QDialog):
             return [], [], sp, ""
         minutes, warn = C.time_units(runs)
         base = None if self.chk_own_base.isChecked() else int(self.sp_base.value())
+        shown = self.group_labels()               # 4.5: a sub-experiment's own name
         groups = [(r.label, [r]) for r in runs] if self.mode() == "runs" else \
-            [(g, list(rs)) for g, rs in self.groups()]
+            [(shown.get(g, g), list(rs)) for g, rs in self.groups()]
         try:
             lines, w2 = XP.pair_lines(sp, groups, self.mode(), base, minutes)
         except KeyError as e:
@@ -4341,9 +5169,12 @@ class CompareWindow(QDialog):
         (cell line) and groups as the list shows them now). 4.2: for 'One line per':
         name = the movie, group = its experiment (a movie in none: itself, as on the
         averages page), condition = its cell line ('' = not known). Made in the
-        background job when the run loads."""
+        background job when the run loads. 4.5: group = its TOP experiment; subgroup
+        = the name of its line for 'One line per: sub-experiment' (sub_labels);
+        subkey = the sub-experiment it is in, as stored ('' = none)."""
         from .. import graphbuilder as GB
         out = []
+        shown = self.sub_labels([r.path for r in self.chosen()])
         for r in self.chosen():
             rd = self._rd.get(r.path)
             if rd is None or rd.meas is not r.meas:
@@ -4355,7 +5186,10 @@ class CompareWindow(QDialog):
             rd.name = self._labels.get(r.path) or r.label
             line = self.cell_line_of(r.path)[0]
             rd.condition = "" if line == UNKNOWN else line
-            rd.group = self._groups.get(r.path, "").strip() or rd.name
+            g = self._groups.get(r.path, "").strip()
+            rd.group = top_of(g) or rd.name
+            rd.subgroup = shown.get(g or rd.name, g or rd.name)
+            rd.subkey = g if is_sub(g) else ""
             out.append(rd)
         return out
 
@@ -4376,6 +5210,8 @@ class CompareWindow(QDialog):
                     cols[rd.condition] = CL.shades(cl.family, 1)[0]
             if rd.group in self._group_colours:
                 cols.setdefault(rd.group, self._group_colours[rd.group])
+            if rd.subkey in self._group_colours:      # 4.5: a sub-experiment's line
+                cols.setdefault(rd.subgroup, self._group_colours[rd.subkey])
         return cols
 
     def _update_builder(self) -> None:
@@ -4553,7 +5389,7 @@ class CompareWindow(QDialog):
     # ------------------------------------------------- V2.7 saved plot settings
     def plot_settings(self) -> dict:
         sp = self.spec()
-        return dict(spec=sp.to_dict() if sp else None, mode=self.mode(),
+        return dict(spec=sp.to_dict() if sp else None, mode=self.shown_mode(),
                     error=self.style.error, own_base=self.chk_own_base.isChecked(),
                     base=int(self.sp_base.value()), title=self.ed_title.text(),
                     formats=[k for k, cb in self.chk_fmt.items() if cb.isChecked()],
@@ -4706,6 +5542,7 @@ class CompareWindow(QDialog):
                     files = write(lambda f=None, t="", i=i: progress(
                         None if f is None else (i + float(f)) / n, t))
                     outlog.record("compare", name, files, sentence)
+                    _also_copy(files)
                     done.append((shown, (note + " " if note else "") +
                                  f"saved {len(files)} file(s)", list(files),
                                  bool(files) and not note))
@@ -4783,6 +5620,7 @@ class CompareWindow(QDialog):
         self.saved = files
         from .. import outlog                    # V2.8: the log of every save
         outlog.record("compare", name, files, sentence)
+        _also_copy(files)
         return files
 
     # ------------------------------------------- 4.4: saving in the background
@@ -4889,6 +5727,7 @@ class CompareWindow(QDialog):
             files = write(progress)
             from .. import outlog                # the log of every save (also when this
             outlog.record("compare", name, files, sentence)      # window is closed by now)
+            _also_copy(files)
             return files
 
         def finished(t) -> None:
@@ -5022,7 +5861,7 @@ class CompareWindow(QDialog):
             name, _cl, chosen = self.cell_line_of(p)
             out.append(dict(
                 path=str(p), key=self.run_key(p), nd2=str(self._nd2.get(p, "")),
-                label=str(self._labels.get(p) or r.label),
+                label=str(self.plain_name(p) or r.label),
                 group=str(self._groups.get(p, "")).strip(),
                 line=str(name) if chosen else "",
                 colour=str(cmap.get(p if by_run else self._group_of(p)) or "")))
@@ -5032,6 +5871,7 @@ class CompareWindow(QDialog):
         """The colours of the experiments of these movies: the ones chosen here and,
         when experiments are plotted, the ones shown."""
         groups = {m["group"] or m["label"] for m in movies}
+        groups |= {top_of(m["group"]) for m in movies if m["group"]}    # 4.5
         out = {g: c for g, c in self._group_colours.items() if g in groups and c}
         if self.mode() != "runs":
             try:
@@ -5049,7 +5889,7 @@ class CompareWindow(QDialog):
         if self.page() == "graphs":
             sp = self.builder.spec()
             return {"spec": sp.to_dict() if sp is not None else None,
-                    "line": self.builder.cmb_line.currentText(), "mode": self.mode()}
+                    "line": self.builder.cmb_line.currentText(), "mode": self.shown_mode()}
         v = self.plot_settings()
         v.pop("formats", None)
         v.pop("kinetics", None)
@@ -5063,7 +5903,8 @@ class CompareWindow(QDialog):
             t = self.builder.sentence()
             for a, b in ((", per run", ", per movie"), (", per condition", ", per cell line"),
                          (", per group", ", per experiment"), (" per run", " per movie"),
-                         (" per condition", " per cell line"), (" per group", " per experiment")):
+                         (" per condition", " per cell line"), (" per group", " per experiment"),
+                         (" per sub-group", " per sub-experiment")):          # 4.5
                 t = t.replace(a, b)
             return t
         pl = self.pair_lines()
@@ -5076,7 +5917,9 @@ class CompareWindow(QDialog):
                 from .. import kinetics as K
                 t = f"{K.PARAM_NAMES.get(self.graph(), self.graph())} - {t}"
         how = {"runs": "each movie", "dishes": "experiments (mean of movie means)",
-               "pooled": "experiments (all cells pooled)"}.get(self.mode(), "")
+               "pooled": "experiments (all cells pooled)",
+               "subdishes": "sub-experiments (mean of movie means)",
+               "subpooled": "sub-experiments (all cells pooled)"}.get(self.shown_mode(), "")
         return f"{t}, {how}" if how else t
 
     def _star_picture(self, widget) -> Optional[bytes]:
@@ -5210,11 +6053,17 @@ class CompareWindow(QDialog):
             return info
         for m, row in rows:                     # names, experiments, cell lines: as starred
             label = str(m.get("label") or "").strip()
-            if label and self._labels.get(row) != label:
+            if label and label not in (self.plain_name(row), self._labels.get(row)):
                 self.set_label(row, label)
         gr = {row: str(m.get("group") or "").strip() for m, row in rows
               if self._groups.get(row, "").strip() != str(m.get("group") or "").strip()}
         if gr:
+            if any(is_sub(g) for g in gr.values()):
+                # 4.5: sub-experiments the star brings back come in the order they had
+                # in the list when it was starred (so its lines do too)
+                known = self._all_groups()
+                self._group_names = known + [g for g in dict.fromkeys(gr.values())
+                                             if g and g not in known]
             self.set_groups(gr, ask=False)
         for m, row in rows:
             line = str(m.get("line") or "").strip()
@@ -5259,7 +6108,7 @@ class CompareWindow(QDialog):
         view = star.get("view") if isinstance(star.get("view"), dict) else {}
         if star.get("page") == "builder":
             from .. import graphbuilder as GB
-            if mode and view.get("mode") and view.get("mode") != self.mode():
+            if mode and view.get("mode") and view.get("mode") != self.shown_mode():
                 self.set_mode(str(view["mode"]))          # (the colours follow it)
             if show:
                 self.show_page("graphs")
@@ -5430,6 +6279,7 @@ class CompareWindow(QDialog):
             files = [str(f) for f in write(progress)]
             from .. import outlog
             outlog.record("compare", stem, files, sentence)
+            _also_copy(files)
             return files
 
         def finished(t) -> None:

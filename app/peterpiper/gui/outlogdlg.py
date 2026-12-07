@@ -3,6 +3,9 @@ V2.8 'Saved files...': every save PeterPiper made (peterpiper.outlog), newest fi
 Pick a save on the left to see its files; double-click a save or a file to open
 it (a folder opens in Explorer, a file in its program). Missing files are
 marked - they were moved or deleted since.
+
+4.5: the column 'Also copied to' says where PeterPiper copied a save by itself
+('copy folder', 'lab folder', both, or empty) - from outlog's list of what was sent.
 """
 from __future__ import annotations
 
@@ -21,6 +24,11 @@ from . import widgets as W
 KINDS = {"export": "Export", "compare": "Compare / average", "graph": "Graph",
          "batch": "Batch analysis", "kinetics": "Kinetics", "saved": "SAVE",
          "session": "Autosave", "run": "Saved run"}
+COLUMNS = ("When", "What", "Name", "Files", "Also copied to", "Folder")
+COL_COPIED, COL_FOLDER = 4, 5
+COPIED_TIP = ("Where PeterPiper also copied this save by itself: your copy folder, the lab "
+              "folder, both - or nowhere (empty). What goes where is set in Storage & "
+              "cloud.")
 
 
 def run_entries(seen=()) -> list:
@@ -71,6 +79,7 @@ class OutputsDialog(QDialog):
         lay.addWidget(W.wrapped_label(
             "Every save, newest first. Click a save to see its files; double-click a save to "
             "open its folder, or a file to open it. Type to filter by name, folder or kind. "
+            "'Also copied to' says where PeterPiper copied a save by itself. "
             f"The log itself: {plain_path(str(outlog.log_path()))}", muted=True))
         self.ed = QLineEdit()
         self.ed.setPlaceholderText("Filter (name, folder, kind ...)")
@@ -78,12 +87,13 @@ class OutputsDialog(QDialog):
         lay.addWidget(self.ed)
         split = QSplitter(Qt.Vertical)
         split.setChildrenCollapsible(False)
-        self.table = QTableWidget(0, 5)
-        self.table.setHorizontalHeaderLabels(["When", "What", "Name", "Files", "Folder"])
+        self.table = QTableWidget(0, len(COLUMNS))
+        self.table.setHorizontalHeaderLabels(list(COLUMNS))
+        self.table.horizontalHeaderItem(COL_COPIED).setToolTip(COPIED_TIP)
         self.table.setSelectionBehavior(QAbstractItemView.SelectRows)
         self.table.setEditTriggers(QAbstractItemView.NoEditTriggers)
         self.table.verticalHeader().setVisible(False)
-        self.table.horizontalHeader().setSectionResizeMode(4, QHeaderView.Stretch)
+        self.table.horizontalHeader().setSectionResizeMode(COL_FOLDER, QHeaderView.Stretch)
         self.table.itemSelectionChanged.connect(self._show_files)
         self.table.cellDoubleClicked.connect(
             lambda r, _c: _open(self._rows[r]["folder"]) if r < len(self._rows) else None)
@@ -101,6 +111,7 @@ class OutputsDialog(QDialog):
         lay.addWidget(W.row(self.btn_folder, self.btn_file, W.button("Close", self.accept)))
         self.table.itemSelectionChanged.connect(self._buttons)
         self._rows = []
+        self._copied = []
         self._fill()
 
     def _fill(self) -> None:
@@ -109,19 +120,27 @@ class OutputsDialog(QDialog):
         seen = [f for e in logged for f in (e.get("files") or [])]
         every = sorted(logged + run_entries(seen),          # 1.2.2: the run list too
                        key=lambda d: str(d.get("when", "")), reverse=True)
-        self._rows = [e for e in every if not q or q in " ".join(
-            str(e.get(k, "")) for k in ("name", "folder", "kind", "detail")).lower()]
+        try:                                    # 4.5: where each save was also copied
+            index = outlog.sent_index()
+            copied = [outlog.copied_to_text(e, index) for e in every]
+        except Exception:                                          # noqa: BLE001
+            copied = [""] * len(every)
+        keep = [i for i, e in enumerate(every) if not q or q in " ".join(
+            [str(e.get(k, "")) for k in ("name", "folder", "kind", "detail")]
+            + [copied[i]]).lower()]
+        self._rows = [every[i] for i in keep]
+        self._copied = [copied[i] for i in keep]
         self.table.setRowCount(0)
         from .historydlg import when_text
-        for e in self._rows:
+        for e, also in zip(self._rows, self._copied):
             i = self.table.rowCount()
             self.table.insertRow(i)
             for c, v in enumerate((when_text(str(e.get("when", ""))),
                                    KINDS.get(e.get("kind"), str(e.get("kind", ""))),
                                    str(e.get("name", "")), str(len(e.get("files") or [])),
-                                   plain_path(str(e.get("folder", ""))))):
+                                   also, plain_path(str(e.get("folder", ""))))):
                 it = QTableWidgetItem(v)
-                it.setToolTip(str(e.get("detail") or v))
+                it.setToolTip(COPIED_TIP if c == COL_COPIED else str(e.get("detail") or v))
                 self.table.setItem(i, c, it)
         self.table.resizeColumnsToContents()
         if self._rows:

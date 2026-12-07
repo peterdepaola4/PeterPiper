@@ -658,8 +658,22 @@ class SetupDialog(QDialog):
                 "Choose one movie, or several at once (Ctrl / Shift + click): they become "
                 "your queue, analysed one after another - draw or check the ROIs, SAVE, "
                 "export, then Next movie."))
+        # 4.5: the other way to analyse movies - by a few answers per movie
+        self.btn_smart = BigChoice(
+            "Smart detect", "One movie or a folder - a few answers each",
+            self._smart_detect,
+            "Another way to analyse: choose one movie, several, or a folder (every .nd2 in "
+            "it and in the folders inside it; nothing is moved). PeterPiper finds the "
+            "cells, asks only about the ones it is unsure of, shows you the whole picture "
+            "to confirm, follows the cells and exports. It remembers how each kind of "
+            "movie is done and which cells you keep, so the next movies need fewer clicks.")
         self.btn_queue = BigChoice("Continue your queue", "", self._continue_queue,
-                                   "Open the next movie of your queue that is still to do.")
+                                   "Open the next movie of your queue that is still to do. "
+                                   "Right-click for more: take movies off the queue, start "
+                                   "it again, or empty it.")
+        self.btn_queue.setContextMenuPolicy(Qt.CustomContextMenu)     # 4.5
+        self.btn_queue.customContextMenuRequested.connect(
+            lambda pos: self._queue_menu(None).exec(self.btn_queue.mapToGlobal(pos)))
         self.btn_compare = BigChoice(
             "Compare / average saved runs", "Runs you saved before - no image needed",
             self._compare_runs,
@@ -667,7 +681,7 @@ class SetupDialog(QDialog):
             "replicate dishes grouped and averaged - mean of the dish means ± SEM (n = "
             "dishes), plus the pooled cells and a per-dish table. Saved as Prism (.prism), "
             "PNG / JPEG / SVG / TIFF / PDF, CSV and Excel.")
-        for b in (self.btn_analyse, self.btn_queue, self.btn_compare):
+        for b in (self.btn_analyse, self.btn_smart, self.btn_queue, self.btn_compare):
             lay.addWidget(b, 1)
         return w
 
@@ -832,7 +846,9 @@ class SetupDialog(QDialog):
         ql.setSpacing(6)
         self.tree_queue = _tree(["#", "Movie", "Status"], 1)
         self.tree_queue.setToolTip("Movies chosen together, analysed one after another. "
-                                   "Double-click one to open it.")
+                                   "Double-click one to open it. Right-click for more.")
+        self.tree_queue.setContextMenuPolicy(Qt.CustomContextMenu)    # 4.5
+        self.tree_queue.customContextMenuRequested.connect(self._queue_row_menu)
         self.tree_queue.itemDoubleClicked.connect(lambda *_: self._open_queued())
         ql.addWidget(self.tree_queue, 1)
         ql.addWidget(W.wrapped_label(
@@ -853,8 +869,8 @@ class SetupDialog(QDialog):
         if self.server_panel is not None:
             self.tabs.addTab(self.server_panel, "Lab folder && backup")
             self.server_panel.changed.connect(self._server_changed)
-            self.tabs.setTabToolTip(2, "Your lab's shared folder: connect, the options for "
-                                       "copying there automatically, backups.")
+            self.tabs.setTabToolTip(2, "Your lab's shared folder: connect, what goes there "
+                                       "by itself, backups.")
         return self.tabs
 
     def _server_changed(self) -> None:
@@ -992,7 +1008,7 @@ class SetupDialog(QDialog):
         w = QWidget()
         lay = QHBoxLayout(w)
         lay.setContentsMargins(0, 0, 0, 0)
-        lay.setSpacing(8)
+        lay.setSpacing(6)                            # 4.5: one more button (Addons) fits
         self.btn_saved = W.button("Saved files", self._saved_files,
                                   "Every file PeterPiper saved (exports, comparisons, batch "
                                   "runs), newest first - click to open it or its folder.")
@@ -1001,7 +1017,8 @@ class SetupDialog(QDialog):
         opener = _storage_opener()
         if opener is not None:                       # 1.1: only when the part is there
             self.btn_storage = W.button("Storage && cloud", lambda: opener(self),
-                                        "Where results are kept, and back-ups.")
+                                        "What goes where: this computer, your copy folder, "
+                                        "the lab folder - and the back-ups of your profile.")
             lay.addWidget(self.btn_storage)
         self.btn_update = W.button(                  # 1.1 (4.3: also asked at the start,
             "Check for updates", self._check_updates,    # once a day - updatecheck.py)
@@ -1046,17 +1063,29 @@ class SetupDialog(QDialog):
         menu.setToolTipsVisible(True)
         self.btn_more.setMenu(menu)
         lay.addWidget(self.btn_more)
+        self.btn_addons = W.button(                  # 4.5: what you added yourself
+            "Addons", self._addons,
+            "Small extra programs you added yourself: see them, read about them, add one "
+            "from a folder, remove one. None comes with PeterPiper.")
+        lay.addWidget(self.btn_addons)
         lay.addStretch(1)
         self.task_status = _task_status(self)       # 4.0: what runs in the background
         if self.task_status is not None:
             lay.addWidget(self.task_status)
-        lay.addWidget(W.text_size_row(lambda: self.settings.ui_font_pt, self._set_text_size))
+        size_row = W.text_size_row(lambda: self.settings.ui_font_pt, self._set_text_size)
+        size_row.layout().setSpacing(4)             # 4.5: room for the Addons button
+        lay.addWidget(size_row)
         lay.addWidget(QLabel("Theme"))
         self.cmb_theme = ThemeCombo(lambda: self.settings)
         lay.addWidget(self.cmb_theme)
         self.theme_more = ThemeMore(self.cmb_theme)   # 4.4: more colours, locked
         lay.addWidget(self.theme_more)
         return w
+
+    def _addons(self) -> None:
+        """4.5: the Addons window (the list; add from a folder; remove)."""
+        from .addonswin import open_addons
+        open_addons(self)
 
     # ------------------------------------------------------------- state
     def _show_movie(self, on: bool) -> None:
@@ -1167,6 +1196,13 @@ class SetupDialog(QDialog):
         from .batchdlg import BatchDialog
         todo = [it["nd2"] for it in batchqueue.items() if it["status"] == "todo"]
         BatchDialog(self.settings, self, paths=todo).exec()
+
+    def _smart_detect(self) -> None:
+        """4.5: one movie, several or a folder done by a few answers per movie
+        (gui/smartfolder.py)."""
+        from .smartfolder import SmartFolderDialog
+        SmartFolderDialog(self.settings, self).exec()
+        self._fill_recent()
 
     def _templates(self) -> None:
         from .templatedlg import TemplateDialog
@@ -1329,6 +1365,76 @@ class SetupDialog(QDialog):
         batchqueue.clear()
         self._refresh_queue()
         self.tabs.setCurrentIndex(0)
+
+    # 4.5: the queue's right-click menu ------------------------------------------
+    def _queue_menu(self, nd2: Optional[str] = None) -> QMenu:
+        """The right-click menu of the queue: on the 'Continue your queue' choice
+        (nd2 = None - it is about the next movie to do) and on a row of the Queue
+        list (nd2 = that movie). Only the list changes: no movie, analysis or export
+        is touched. Emptying takes two clicks (an entry inside an entry)."""
+        its = batchqueue.items()
+        todo = [it["nd2"] for it in its if it["status"] == "todo"]
+        done = [it["nd2"] for it in its if it["status"] != "todo"]
+        one = nd2 or (todo[0] if todo else None)
+        menu = QMenu(self)
+        menu.setToolTipsVisible(True)
+        acts = self._queue_actions = {}
+        if one:
+            name = Path(one).name
+            acts["open"] = menu.addAction(
+                "Open this movie" if nd2 else "Open the next movie",
+                lambda p=one: self._request(p, None))
+            acts["open"].setToolTip(name)
+        if nd2 is None:
+            acts["show"] = menu.addAction("Show the queue",
+                                          lambda: self.tabs.setCurrentIndex(1))
+            acts["show"].setToolTip("The list of every movie in it, with what is done.")
+        menu.addSeparator()
+        if one:
+            acts["remove"] = menu.addAction(
+                "Take this movie off the queue" if nd2 else "Take the next movie off the queue",
+                lambda p=one: self._queue_take_off([p]))
+            acts["remove"].setToolTip(f"{name} - the file is not touched.")
+        if done:
+            acts["remove_done"] = menu.addAction(
+                f"Take the finished movies off ({len(done)})",
+                lambda d=tuple(done): self._queue_take_off(d))
+            acts["remove_done"].setToolTip(
+                "Saved, exported and skipped movies leave the list. Nothing you saved or "
+                "exported is touched.")
+            acts["restart"] = menu.addAction(
+                f"Start the queue again (all {len(its)} to do)", self._queue_restart)
+            acts["restart"].setToolTip(
+                "Every movie counts as still to do again. Nothing you saved or exported "
+                "is touched.")
+        if its:
+            menu.addSeparator()
+            sub = menu.addMenu(f"Empty the queue ({len(its)} movie{'s' if len(its) != 1 else ''})")
+            sub.setToolTipsVisible(True)
+            acts["empty"] = sub.addAction(
+                f"Yes, take all {len(its)} off the queue" if len(its) != 1
+                else "Yes, take it off the queue", self._clear_queue)
+            acts["empty"].setToolTip("Only the list is emptied: no movie, analysis or "
+                                     "export is touched.")
+        return menu
+
+    def _queue_row_menu(self, pos) -> None:
+        if not self.tree_queue.topLevelItemCount():       # nothing to act on
+            return
+        row = self.tree_queue.itemAt(pos)
+        if row is not None:
+            self.tree_queue.setCurrentItem(row)
+        self._queue_menu(row.data(0, Qt.UserRole) if row is not None else None).exec(
+            self.tree_queue.viewport().mapToGlobal(pos))
+
+    def _queue_take_off(self, paths) -> None:
+        batchqueue.remove_many(paths)
+        self._refresh_queue()
+
+    def _queue_restart(self) -> None:
+        batchqueue.restart()
+        self._prefetched = False                    # the next movie may be another one
+        self._refresh_queue()
 
     # ---------------------------------------------------- recent analyses
     def _fill_recent(self, wait_s: float = 0.3) -> None:

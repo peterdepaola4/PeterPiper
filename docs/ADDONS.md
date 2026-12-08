@@ -92,7 +92,7 @@ What `api` offers. This part stays the same between versions:
 |---|---|
 | `api.id`, `api.name`, `api.version` | The addon's own, from `addon.json`. |
 | `api.folder` | Where its files are. Read them; do not write there (a changed folder is not started). |
-| `api.peterpiper` | PeterPiper's version, e.g. `"4.5.0"`. |
+| `api.peterpiper` | PeterPiper's version, e.g. `"4.5.1"`. |
 | `api.on(event, fn)`, `api.off(event, fn)` | Listen to a happening (list below). Taken off again by itself when the addon stops. |
 | `api.load()`, `api.save(dict)` | A small store of the addon's own, one per user. |
 | `api.user()` | The current user's name. |

@@ -97,6 +97,9 @@ jobs:
           assert b"\r" not in z.read(cmd), "the .command has CR characters"
           bat = z.read(f"{name}/{name}.bat")
           assert bat.count(b"\r\n") == bat.count(b"\n"), "the .bat is not CRLF"
+          # 4.5.1: ONE start file per system, nothing named after an older version
+          starts = sorted(f for f in files if f.lower().endswith((".bat", ".command", ".sh")))
+          assert starts == [f"{name}.bat", f"{name}.command"], f"start files: {starts}"
           print("both launchers OK in", z.filename)
           EOF
       - uses: actions/upload-artifact@v5
@@ -134,8 +137,10 @@ jobs:
         run: |
           mkdir -p "$RUNNER_TEMP/Peter Piper test"
           ditto -x -k dl/*.zip "$RUNNER_TEMP/Peter Piper test"
-          # the one launcher by its name: the folder also holds the small stand-in
-          # PeterPiperV4.3.command (4.3's update message names it), tried in step 3
+          # (4.5.1) ONE start file for this system in the folder, nothing named after
+          # an older version
+          n=$(ls "$RUNNER_TEMP/Peter Piper test"/*/*.command | wc -l | tr -d ' ')
+          [ "$n" = "1" ] || { echo "::error::expected ONE .command in the folder, found $n"; exit 1; }
           L=$(ls "$RUNNER_TEMP/Peter Piper test"/*/PeterPiper.command)
           echo "LAUNCHER=$L" >> "$GITHUB_ENV"
           ls -l "$L"
@@ -158,13 +163,6 @@ jobs:
           export HOME="$RUNNER_TEMP/fresh home"
           PETERPIPER_INSTALL_ONLY=1 "$LAUNCHER" </dev/null | tee "$RUNNER_TEMP/again.txt"
           grep -q "Already installed" "$RUNNER_TEMP/again.txt"
-          # (4.4) the stand-in a 4.3 user double-clicks after the update: it only starts
-          # the launcher, so it must end the same way
-          S="$(dirname "$LAUNCHER")/PeterPiperV4.3.command"
-          test -x "$S" || { echo "::error::the stand-in .command is not executable"; exit 1; }
-          bash -n "$S"
-          PETERPIPER_INSTALL_ONLY=1 "$S" </dev/null | tee "$RUNNER_TEMP/standin.txt"
-          grep -q "Already installed" "$RUNNER_TEMP/standin.txt"
       - name: 3b. (4.4) After an update with another package list - packages into the same install
         run: |
           export HOME="$RUNNER_TEMP/fresh home"

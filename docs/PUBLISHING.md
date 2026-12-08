@@ -60,8 +60,8 @@ This puts the address in Help > About PeterPiper, `CITATION.cff`, the manual's c
 
 1. Build and check the zip: `python build/build_zip.py --out release --unzip release`
    (it says "byte-identical to the repository" when the zip matches the code).
-2. GitHub > **Releases > Draft a new release**: tag `v4.5.0`, title `PeterPiper 4.5.0`, paste the
-   PeterPiper 4.5.0 part of `CHANGELOG.md`, attach `release\PeterPiperV4.5.zip` (one zip for
+2. GitHub > **Releases > Draft a new release**: tag `v4.5.1`, title `PeterPiper 4.5.1`, paste the
+   PeterPiper 4.5.1 part of `CHANGELOG.md`, attach `release\PeterPiperV4.5.zip` (one zip for
    Windows and Mac; the file is always named `PeterPiperV<x.y>.zip` - the folder inside it
    is always `PeterPiper`), **Publish**. That zip is the only download (4.3: there is no separate
    Mac app / `.dmg` any more). Publishing starts the *Launchers (one zip)* check
@@ -116,9 +116,14 @@ in every later version:
 - In that folder: `PeterPiper.bat`, `PeterPiper.command` (the shortcuts on people's Desktops
   and in Applications point at these two names) and `app/RELEASE_FILES.txt` (the build writes
   it; an update removes old program files by it).
-- `PeterPiperV4.3.bat` / `PeterPiperV4.3.command` stay in the repository. A person who still
-  has 4.3 is told by 4.3 to double-click that name, whatever the newest version is. They only
-  start the real launcher and are removed at the program's first start.
+- No start file has a version in its name (4.5.1; the 4.4.0 and 4.5.0 zips carried two small
+  stand-ins named `PeterPiperV4.3.bat` / `.command`). Every older version with an update button
+  (1.1 ... 4.3) unpacks the release as a new folder `PeterPiper` and opens it: that folder
+  shows ONE start file per system, whichever version a person comes from, and the new version
+  then takes every older version in. Do not add files named after older versions: a 4.2 or
+  4.3 still on the computer takes a never-started folder that holds `PeterPiperV4.0.bat` (and
+  whose name starts with `PeterPiperV`) for an old 4.0 and offers to clear it out.
+  `dev_tests/test_v45_anyversion.py` runs every released version's own code against the zip.
 - Build the zip on one kind of checkout (the releases so far: Windows, `core.autocrlf=true`).
   The same text with other line endings counts as changed files - an update still works, it
   only replaces more files.

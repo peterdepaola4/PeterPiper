@@ -1,5 +1,55 @@
 # Changelog
 
+## PeterPiper 4.5.1 (2026-12-07)
+
+The program's work is unchanged from 4.5.0: the same windows, the same ROIs and the same
+numbers. What changed is what is in the download, and how completely an older version is
+taken in. PeterPiper 4.4 and 4.5.0 update themselves in their own folder (*Check for
+updates* > *Update now*); no packages are fetched.
+
+1. **One start file, whichever version you come from.** The folder in the zip has
+   `PeterPiper.bat` (Windows) and `PeterPiper.command` (Mac), and no other start file.
+   The 4.4.0 and 4.5.0 zips also had two small files named `PeterPiperV4.3.bat` /
+   `PeterPiperV4.3.command`, because PeterPiper 4.3's update message names that file.
+   They only started the real launcher, they helped people coming from 4.3 only, and
+   they made a new folder look as if it held a 4.3. They are gone.
+   - Coming from 1.1, 1.2, 4.0, 4.2 or 4.3: *Check for updates* there unpacks the new
+     folder `PeterPiper` next to the old one and opens it. Double-click `PeterPiper.bat`
+     (Mac: `PeterPiper.command`). The old version's message may name a file with its own
+     number, such as `PeterPiperV4.3.bat`; there is no such file. (The old versions
+     cannot be changed any more.)
+   - A copy unpacked from the 4.4.0 or 4.5.0 zip that still has the two small files
+     loses them at its next start, as before.
+2. **Taking an older version in leaves nothing of PeterPiper's behind** (the window
+   *Older PeterPiper versions are on this computer*). Two things used to stay:
+   - the folder `.github` in the old program folder (every release zip has it), so the
+     emptied folder was not removed;
+   - in an old install made on a computer without Python (4.0 - 4.3), the folders `uv`
+     and `python` in `.PeterPiperV<x.y>` - often more than the packages themselves.
+
+   Both now go to the Recycle Bin (Mac: Trash) with the rest and can be restored from
+   there. Your own files in those folders stay, as before. The Python that the running
+   PeterPiper itself was made from is never moved. An install folder that still has `uv`
+   and `python` from a take-in with 4.4 or 4.5.0 is offered once more.
+3. **A version that was taken in is not offered again.** When an old install folder
+   still held a file that is not PeterPiper's, the window came back at every start with
+   nothing to move. A version is now offered only while something of PeterPiper's is
+   left to move.
+4. **A test for all of it** (`dev_tests/test_v45_anyversion.py`, for developers): every
+   released version's own code is taken from the repository's tags and run against the
+   zip - the update of 1.1.0, 1.2.0, 1.2.1, 1.2.2, 4.0.0, 4.0.1, 4.2.0 and 4.3.0 (a new
+   folder) and of 4.4.0 and 4.5.0 (in place) - and the new version then takes in every
+   older version (1.0 - 4.3) on a made-up computer.
+
+Tested on Windows: all 69 developer suites that run without the lab's movies pass. The
+released 4.4.0 and 4.5.0 zips were updated to 4.5.1 for real with their own update code
+(as a copy started once, and as one never started): in place, no packages fetched, the
+folder afterwards equal to the new zip byte for byte. GitHub's computers installed the
+zip and passed its self-test on Windows and on both kinds of Mac, each with Python and
+through uv. Not tried by a person: an update from a real install of 1.1 - 4.3 on
+someone's computer (their own update code was run against the zip, not their windows),
+taking in a real install made through uv, anything on a real Mac screen.
+
 ## PeterPiper 4.5.0 (2026-12-07)
 
 Tracking and the measured values are unchanged from 4.4: the same movie gives the same

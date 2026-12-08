@@ -3,7 +3,7 @@ fluorescence time series (formerly PD4nav; PeterPiper continues PD4nav V3.0).
 The version is set here, once: every other place uses __version__, APP_NAME and
 APP_TITLE."""
 
-__version__ = "4.5.0"
+__version__ = "4.5.1"
 APP_NAME = "PeterPiperV4.5"
 APP_TITLE = "PeterPiper"          # the name alone; saved into ROI / session files ("app")
 # filled in by build/set_github.py once the project is on GitHub / archived on Zenodo

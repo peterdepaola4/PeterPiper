@@ -119,11 +119,10 @@ def part_a():
     ok("A one top folder, 'PeterPiper/' - no version",
        all(n.startswith("PeterPiper/") for n in names) and bz.app_name() == "PeterPiper"
        and U.FOLDER == "PeterPiper")
-    ok("A both launchers, PeterPiper.bat and PeterPiper.command; with a version only 4.3's two "
-       "stand-ins (part I)",
+    ok("A both launchers, PeterPiper.bat and PeterPiper.command; no start file with a version "
+       "in its name (4.5.1; part I)",
        "PeterPiper/PeterPiper.bat" in names and "PeterPiper/PeterPiper.command" in names
-       and sorted(n.split("/")[-1] for n in files
-                  if re.search(r"PeterPiperV[\d.]+\.(bat|command)$", n)) == sorted(U.STAND_INS))
+       and not [n for n in files if re.search(r"PeterPiperV[\d.]+\.(bat|command)$", n)])
     ok("A the .command is executable in the zip (0755, unix) and LF only; the .bat is CRLF",
        ci.create_system == 3 and (ci.external_attr >> 16) & 0o777 == 0o755 and b"\r" not in cmd
        and cmd.startswith(b"#!/bin/bash\n") and bat.count(b"\r\n") == bat.count(b"\n") > 0,
@@ -170,11 +169,10 @@ def part_b():
     ok("B the release file taken is PeterPiperV<x.y>.zip (the same name 4.0 - 4.3 look for)",
        U.pick_asset(rel)["name"] == "PeterPiperV4.4.zip"
        and U.pick_asset({"assets": rel["assets"][:2]}) is None)
-    ok("B this repository: PeterPiper.bat / PeterPiper.command; with a version only 4.3's two "
-       "stand-ins",
+    ok("B this repository: PeterPiper.bat / PeterPiper.command; no start file with a version "
+       "in its name",
        BAT.is_file() and CMD.is_file()
-       and sorted(f.name for f in list(REPO.glob("PeterPiperV*.bat"))
-                  + list(REPO.glob("PeterPiperV*.command"))) == sorted(U.STAND_INS))
+       and not list(REPO.glob("PeterPiperV*.bat")) and not list(REPO.glob("PeterPiperV*.command")))
     try:
         mode = subprocess.run(["git", "-C", str(REPO), "ls-files", "-s", "PeterPiper.command"],
                               capture_output=True, text=True).stdout.split(" ")[0]
@@ -745,14 +743,14 @@ def part_f():
        and "Start PeterPiper from there" in o["second"], o["second"])
     dlg = (OLD43 / "peterpiper" / "gui" / "updatedlg.py").read_text(encoding="utf-8")
     named = o["launcher"]
-    stand_in = dest is not None and (dest / named).is_file() and (not real_zip or (
-        U.STAND_IN_MARK in (dest / named).read_text(encoding="utf-8", errors="replace")))
+    starts = sorted(q.name for q in dest.iterdir()
+                    if q.suffix.lower() in (".bat", ".command")) if dest is not None else []
     ok("F 4.3 cannot be changed: its message says 'Start it with " + named + " in that "
-       "folder' and it opens the folder - the real zip has a file of that name there (a "
-       "stand-in that starts PeterPiper, part I)",
+       "folder' and it opens the folder - (4.5.1) the folder it opens has ONE start file per "
+       "system, PeterPiper.bat / PeterPiper.command, and none with a version in its name",
        "Start it with {U.launcher_name()} in that folder" in dlg
        and "W.open_path(str(dest))" in dlg and named.startswith("PeterPiperV4.3.")
-       and named in U.STAND_INS and (stand_in if real_zip else True), named)
+       and starts == sorted(U.LAUNCHERS), f"{named}; start files there: {starts}")
     if real_zip and dest is not None:
         with zipfile.ZipFile(zp) as zz:
             want = sorted(n[len("PeterPiper/"):] for n in zz.namelist() if not n.endswith("/"))
@@ -1216,45 +1214,57 @@ def part_h():
 
 # ===================================================================== I
 def part_i():
-    """4.3's message after it unpacked a newer version names PeterPiperV4.3.bat /
-    .command: the zip has stand-ins of that name; and after an update PeterPiper
-    opens again by itself."""
+    """4.5.1: ONE start file per system in the zip, none named after an older version
+    (the 4.4.0 and 4.5.0 zips had two small stand-ins, PeterPiperV4.3.bat / .command);
+    one left from those zips is still removed when the program starts; and after an
+    update PeterPiper opens again by itself."""
     z = BUILT.get("zip")
     if z is None:
         print("SKIP I (no zip was built in part A)")
         return
     names43 = ("PeterPiperV4.3.bat", "PeterPiperV4.3.command")
     with zipfile.ZipFile(z) as zz:
-        sb = zz.read("PeterPiper/" + names43[0])
-        ci = zz.getinfo("PeterPiper/" + names43[1])
-        sc = zz.read(ci)
+        starts = sorted(n for n in zz.namelist()
+                        if n.lower().endswith((".bat", ".command", ".sh")))
         zz.extractall(OUT / "i")
     dest = OUT / "i" / "PeterPiper"
-    mark = U.STAND_IN_MARK.encode()
-    ok("I the zip has the two files 4.3's message names (PeterPiperV4.3.bat / .command)",
-       U.STAND_INS == names43)
-    ok("I each is a few lines that only start the real launcher (.bat CRLF; .command LF, 0755)",
-       mark in sb and mark in sc and b"PeterPiper.bat" in sb and b"PeterPiper.command" in sc
-       and len(sb) < 1000 and len(sc) < 1000 and sb.count(b"\r\n") == sb.count(b"\n") > 0
-       and b"\r" not in sc and sc.startswith(b"#!/bin/bash\n")
-       and (ci.external_attr >> 16) & 0o777 == 0o755 and b"install" not in sb + sc)
-    ok("I a fresh copy with the stand-ins in it is NOT taken for an older version (it is never "
-       "offered for the Recycle Bin)", A._program_version(dest) is None
+    ok("I the zip has ONE start file per system, PeterPiper.bat and PeterPiper.command, and no "
+       "other .bat / .command / .sh anywhere in it - nothing is named after an older version",
+       starts == sorted("PeterPiper/" + n for n in U.LAUNCHERS) and U.STAND_INS == names43,
+       str(starts))
+    ok("I a fresh copy is not taken for an older version",
+       A._program_version(dest) is None and U.kind_of_install(dest) == "zip")
+    # a folder unpacked from the 4.4.0 / 4.5.0 zip and never started still has the two
+    # stand-ins: made here as those zips had them (a few lines with their mark)
+    mark = U.STAND_IN_MARK
+    mk(dest / names43[0], ("@echo off\r\nrem " + mark + "\r\n"
+                           '"%~dp0PeterPiper.bat" %*\r\n').encode("ascii"))
+    mk(dest / names43[1], ("#!/bin/bash\n# " + mark + "\n"
+                           'exec /bin/bash "$(dirname "$0")/PeterPiper.command" "$@"\n'
+                           ).encode("ascii"))
+    ok("I a copy with the stand-ins of the 4.4.0 / 4.5.0 zip in it is NOT taken for an older "
+       "version (it is never offered for the Recycle Bin)", A._program_version(dest) is None
        and U.kind_of_install(dest) == "zip")
     p0 = U.plan(z, dest)
     gone = U.remove_stand_ins(dest)
-    ok("I the first start removes them; the real launchers stay",
+    ok("I the program's start removes them; the real launchers stay",
        sorted(gone) == sorted(names43) and not any((dest / n).exists() for n in names43)
        and all((dest / n).is_file() for n in U.LAUNCHERS), str(gone))
     p1 = U.plan(z, dest)
-    ok("I an update in this folder never puts them back (nothing to do: same release)",
+    ok("I an update in this folder never writes them (nothing to do: same release)",
        p0["mode"] == p1["mode"] == "in_place" and not p0["new"] and not p0["changed"]
        and not p1["new"] and not p1["changed"] and not p1["removed"], str(p1)[:200])
     (dest / names43[0]).write_text("a file of my own with that name", encoding="utf-8")
     ok("I a file of that name that is not the stand-in is left alone",
        U.remove_stand_ins(dest) == [] and (dest / names43[0]).is_file())
-    ok("I a developer copy is never changed", U.remove_stand_ins(REPO) == []
-       and all((REPO / n).is_file() for n in names43))
+    dev = OUT / "i" / "dev" / "PeterPiper"
+    mk(dev / ".git" / "HEAD")
+    mk(dev / "app" / "peterpiper" / "__init__.py")
+    mk(dev / "PeterPiper.bat")
+    mk(dev / names43[0], ("rem " + mark + "\r\n").encode("ascii"))
+    ok("I a developer copy is never changed", U.kind_of_install(dev) == "developer"
+       and U.remove_stand_ins(dev) == [] and (dev / names43[0]).is_file()
+       and U.remove_stand_ins(REPO) == [])
     # ---- after an update PeterPiper opens again by itself
     from peterpiper import platforms as PL
     started = []
@@ -1404,27 +1414,6 @@ def part_j():
     if WIN:
         ok("J run for real: after an update the launcher is started as by a double-click (a "
            "stand-in launcher that only writes a file; folder name with a space)", real_start())
-        # the file 4.3's update message names, run for real in cmd.exe next to a made-up
-        # PeterPiper.bat: it writes what it was given, removes the stand-in (as the
-        # program does when it starts), says one more line and ends with its own code
-        sf = OUT / "j" / "stand in & (x)" / "PeterPiper"
-        standin = mk(sf / U.STAND_INS[0], (REPO / U.STAND_INS[0]).read_bytes())
-        mk(sf / U.LAUNCHERS[0], b'@echo off\r\n> "%~dp0started.txt" echo started %*\r\n'
-                                b'del "%~dp0PeterPiperV4.3.bat"\r\necho still running\r\nexit /b 7\r\n')
-        p = subprocess.run(["cmd.exe", "/d", "/c", "call", str(standin), "one", "two words"],
-                           stdin=subprocess.DEVNULL, capture_output=True, timeout=60)
-        mark = sf / "started.txt"
-        text = mark.read_text(encoding="mbcs", errors="replace").strip() if mark.exists() else ""
-        said = (p.stdout + p.stderr).decode("mbcs", "replace").strip()
-        ok("J run for real: PeterPiperV4.3.bat (the file 4.3's message names) hands its own "
-           "window over to the PeterPiper.bat of its folder, with what it was given (folder "
-           "name with a space, '&' and brackets)", text == 'started one "two words"', repr(text))
-        ok("J ... in the SAME window, to the end: the launcher goes on after it removed the "
-           "stand-in, and its exit code is the window's (no second window is opened - one "
-           "opened with 'start' stays open as an empty prompt when PeterPiper is closed)",
-           said == "still running" and p.returncode == 7 and not standin.exists()
-           and "start " not in (REPO / U.STAND_INS[0]).read_text(encoding="utf-8").replace(
-               '"start"', ""), (said, p.returncode))
     else:
         print("SKIP J the real start of a launcher (it opens a Terminal window on a Mac: run it "
               "with  python dev_tests/test_v44_onefolder.py --real-start)")

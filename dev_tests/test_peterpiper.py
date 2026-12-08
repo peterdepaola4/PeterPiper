@@ -94,9 +94,9 @@ ALLOWED = re.compile(r"PD4nav (?:older|V\{|V2|profile - |saved settings|trained 
 
 
 def part_a():
-    ok("A APP_NAME PeterPiperV4.5, APP_TITLE PeterPiper, version 4.5.0",
+    ok("A APP_NAME PeterPiperV4.5, APP_TITLE PeterPiper, version 4.5.1",
        (peterpiper.APP_NAME, peterpiper.APP_TITLE, peterpiper.__version__)
-       == ("PeterPiperV4.5", "PeterPiper", "4.5.0"))
+       == ("PeterPiperV4.5", "PeterPiper", "4.5.1"))
     stray = []
     for p in sorted((REPO / "app").rglob("*.py")):
         for i, line in enumerate(p.read_text(encoding="utf-8").splitlines(), 1):
@@ -111,13 +111,13 @@ def part_a():
        "from the program",
        'set "HOME_DIR=%USERPROFILE%\\.PeterPiper"' in bat and "title PeterPiper %PPVER%" in bat
        and '"%%A"=="__version__"' in bat
-       # PeterPiperV4.3.bat is only the stand-in for 4.3's update message: it starts this one
-       and "stand-in-for-peterpiper" in (REPO / "PeterPiperV4.3.bat").read_text(encoding="ascii"))
+       # 4.5.1: one start file per system - none named after an older version
+       and not list(REPO.glob("PeterPiperV*.bat")) and not list(REPO.glob("PeterPiperV*.command")))
     q = (REPO / "READ ME.txt").read_text(encoding="utf-8")
     c = (REPO / "CITATION.cff").read_text(encoding="utf-8")
     ok("A quick start and citation: PeterPiper 4.5 (formerly PD4nav)",
        q.startswith("PeterPiper 4.5") and "PD4nav" in q
-       and "version: 4.5.0" in c and "formerly PD4nav" in c)
+       and "version: 4.5.1" in c and "formerly PD4nav" in c)
 
 
 # ===================================================================== B

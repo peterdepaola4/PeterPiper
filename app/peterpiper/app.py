@@ -217,7 +217,7 @@ def main() -> int:
     from .gui.widgets import app_icon
     app.setWindowIcon(app_icon())
     _install_excepthook(app)
-    try:                                  # 4.4: 4.3's stand-in launchers did their job
+    try:                                  # a stand-in left from the 4.4.0 / 4.5.0 zip
         from . import updater
         updater.remove_stand_ins()
     except Exception:                                              # noqa: BLE001

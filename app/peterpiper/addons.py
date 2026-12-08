@@ -301,7 +301,7 @@ class Api:
 
         id, name, version     the addon's own, from its addon.json
         folder                where its files are (read them; do not write there)
-        peterpiper            PeterPiper's version, e.g. "4.5.0"
+        peterpiper            PeterPiper's version, e.g. "4.5.1"
         on(event, fn)         listen to an event of events.py (movie_opened,
                               roi_added, saved, exported, ...); taken off again
                               by itself when the addon stops

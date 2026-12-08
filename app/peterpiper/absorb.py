@@ -16,7 +16,9 @@ folder (users.base_dir()), so every version sees them. What each version keeps
 for itself:
   - its program folder (e.g. ...\\PeterPiperV1.1 with PeterPiperV1.1.bat and app\\),
   - %USERPROFILE%\\.PeterPiperV1.1: its private Python (venv, about 0.5 GB),
-    shortcuts_for.txt (the .bat its shortcuts start) and error logs,
+    shortcuts_for.txt (the .bat its shortcuts start) and error logs; 4.0 and
+    newer, where the launcher fetched Python itself: also the folders uv (the
+    pinned uv and its cache) and python (4.5.1: taken in too),
   - the PeterPiper.lnk shortcuts (program folder, Desktop, Start menu),
   - on a Mac: an older PeterPiper.app (from a .dmg) in /Applications or
     ~/Applications (4.0; the small PeterPiper.app the launcher makes itself
@@ -72,9 +74,16 @@ LNK = "PeterPiper.lnk"
 PROGRAM_FILES = {"read me.txt", "license", "license.txt", "license.md", "citation.cff",
                  "changelog.md", "contributing.md", "security.md", "peterpiper.lnk",
                  ".gitignore", ".gitattributes"}
-PROGRAM_DIRS = {"app", "docs", "build", "__pycache__", "_update_backup"}
+# 4.5.1: .github too - every release zip has it (GitHub's issue forms and checks), and
+# with it left behind an emptied program folder was never removed
+PROGRAM_DIRS = {"app", "docs", "build", "__pycache__", "_update_backup", ".github"}
 # what a version's own %USERPROFILE%\.PeterPiperV<x.y> holds
 HOME_FILES = {"shortcuts_for.txt"}
+# 4.5.1: the folders the launcher makes there - venv (the packages) and, where it
+# fetched Python itself because the computer had none (4.0 and newer), uv (the pinned
+# uv and its cache) and python. Before, uv and python were left behind as "not
+# PeterPiper's" - often more than the venv.
+HOME_DIRS = {"venv", "uv", "python"}
 HOME_LOG_RE = re.compile(r"^error_\d*\.txt$", re.I)
 
 
@@ -112,6 +121,14 @@ def default_places() -> Places:
     dirs = [d for d in (_special_folder(0x10), _special_folder(0x02)) if d]  # Desktop, Programs
     apps = ([Path("/Applications"), Path.home() / "Applications"] if platforms.IS_MAC else [])
     in_use = [Path(sys.prefix), Path(sys.executable).parent]
+    # 4.5.1: also the Python this install was made from (with uv it is in the install
+    # folder itself, <install>/python) - an older version's folder holding it stays
+    for base in (getattr(sys, "base_prefix", ""), getattr(sys, "base_exec_prefix", "")):
+        if base and Path(base) not in in_use:
+            in_use.append(Path(base))
+    base_exe = getattr(sys, "_base_executable", "") or ""
+    if base_exe and Path(base_exe).parent not in in_use:
+        in_use.append(Path(base_exe).parent)
     # what the shortcuts should start: the .bat (Windows) / the .command (Mac)
     # (4.4: PeterPiper.bat / PeterPiper.command - no version in the name)
     bat = (prog / f"{APP_TITLE}{'.command' if platforms.IS_MAC else '.bat'}") if prog else None
@@ -182,8 +199,8 @@ def _program_version(folder: Path) -> Optional[Tuple[int, int]]:
             return None
         names = os.listdir(folder)
         # 4.4: a folder with PeterPiper.bat / .command is the one-folder program (4.4
-        # or newer), never an older version - also when 4.3's stand-in launchers
-        # (updater.STAND_INS) are still in it (a copy that was never started)
+        # or newer), never an older version - also when the stand-in launchers of the
+        # 4.4.0 / 4.5.0 zip (updater.STAND_INS) are still in it (never started)
         if any(n.lower() in ("peterpiper.bat", "peterpiper.command") for n in names):
             return None
         for n in names:
@@ -383,13 +400,25 @@ def set_dont_ask(found: List[Found], data: Path) -> None:
         pass
 
 
+def has_work(f: Found, pl: Places) -> bool:
+    """4.5.1: something of that version would be moved. A version that was taken in
+    before, whose folders still hold only files that are not PeterPiper's, has none -
+    it used to be offered again at every start, with nothing to do."""
+    try:
+        return any(_removable(i, f, pl) for i in plan(f).remove)
+    except Exception:                                              # noqa: BLE001
+        return True
+
+
 def to_offer(places: Optional[Places] = None) -> List[Found]:
-    """The versions to offer at start: absorbable and not 'don't ask'-ed (a
-    version comes back when a folder of it appears that was not seen then)."""
+    """The versions to offer at start: absorbable, with something to move (4.5.1,
+    has_work) and not 'don't ask'-ed (a version comes back when a folder of it
+    appears that was not seen then)."""
     try:
         pl = places if places is not None else default_places()
         skip = set(_load_state(pl.data).get("dont_ask") or [])
-        return [f for f in find(pl) if f.absorbable and not set(f.keys()) <= skip]
+        return [f for f in find(pl)
+                if f.absorbable and has_work(f, pl) and not set(f.keys()) <= skip]
     except Exception:                                              # noqa: BLE001
         return []
 
@@ -466,7 +495,9 @@ def plan(f: Found) -> Plan:
                 names = []
             for n in names:
                 item = f.home / n
-                if n.lower() == "venv" or n.lower() in HOME_FILES or HOME_LOG_RE.match(n):
+                low = n.lower()
+                if (low == "venv" or (low in HOME_DIRS and item.is_dir())
+                        or low in HOME_FILES or HOME_LOG_RE.match(n)):
                     p.remove.append(item)
                 else:
                     p.keep.append((item, NOT_OURS))

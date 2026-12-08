@@ -65,11 +65,15 @@ LAUNCHERS = (f"{FOLDER}.bat", f"{FOLDER}.command")
 # the list of a release's files, written into the zip by build/build_zip.py
 MANIFEST = "app/RELEASE_FILES.txt"
 REQUIREMENTS = ("app/requirements.txt", "app/requirements-compatible.txt")
-# 4.4: PeterPiper 4.3's own message after it unpacked a newer version says "Start it
-# with PeterPiperV4.3.bat (Mac: .command) in that folder" - 4.3 is out and cannot be
-# changed. So the zip carries these two small stand-ins, which only start the real
-# launcher. They are removed at the program's first start (remove_stand_ins) and an
-# update in place never puts them back (plan).
+# The 4.4.0 and 4.5.0 zips carried two small stand-ins with these names (PeterPiper
+# 4.3's own message after it unpacked a newer version says "Start it with
+# PeterPiperV4.3.bat (Mac: .command) in that folder"); they only started the real
+# launcher. 4.5.1: the zip has ONE start file per system and nothing named after an
+# older version - the new folder looks the same whichever version a person comes
+# from (1.1 ... 4.3; each of them opens that folder), and this program takes every
+# older version in at its first start (absorb). What stays here: a stand-in still
+# lying in a folder unpacked from one of those two zips is removed when the program
+# starts (remove_stand_ins), and an update in place never writes one (plan).
 STAND_INS = ("PeterPiperV4.3.bat", "PeterPiperV4.3.command")
 STAND_IN_MARK = "stand-in-for-peterpiper"
 # never written by an update, whatever a zip contains
@@ -287,7 +291,7 @@ def plan(zpath: Path, folder: Path) -> dict:
         if PROTECTED.search(rel):
             continue
         if same_folder and rel in STAND_INS:
-            continue                    # only for a fresh unpack by 4.3 (see STAND_INS)
+            continue                    # a 4.4.0 / 4.5.0 zip's stand-ins: never written
         local = folder / rel
         if not local.exists():
             new.append(rel)
@@ -302,8 +306,8 @@ def plan(zpath: Path, folder: Path) -> dict:
 
 
 def remove_stand_ins(folder: Optional[Path] = None) -> List[str]:
-    """Remove the stand-in launchers (STAND_INS) from a zip install: they did their
-    one job when this program started. Only a file that is such a stand-in (its own
+    """Remove the stand-in launchers (STAND_INS: the 4.4.0 and 4.5.0 zips had them)
+    from a zip install. Only a file that is such a stand-in (its own
     mark is in it) is removed; a developer copy is never changed. Best effort;
     returns the names removed."""
     out: List[str] = []

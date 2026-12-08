@@ -104,12 +104,13 @@ UPDATING  (4.4)
                    minute and start it again.)
     REMOVED FILES  files a newer release no longer has are taken away - only
                    PeterPiper's own program files, never a file of yours.
-  COMING FROM 4.3 OR OLDER: its "Check for updates" unpacks 4.5 as a NEW
-  folder "PeterPiper" next to the old folder (e.g. PeterPiperV4.3) and opens
-  it. Its message names a file PeterPiperV4.3.bat (Mac: .command): double-
-  click it - it starts  PeterPiper.bat  (Mac: PeterPiper.command), the one
-  file to use from now on, and is then removed. (Coming from 4.0 - 4.2:
-  double-click PeterPiper.bat / PeterPiper.command.) That
+  COMING FROM 4.3 OR OLDER (1.1, 1.2, 4.0, 4.2, 4.3): its "Check for
+  updates" unpacks 4.5 as a NEW folder "PeterPiper" next to the old folder
+  (e.g. PeterPiperV4.3) and opens it. In that folder double-click
+  PeterPiper.bat  (Mac: PeterPiper.command) - the one start file,
+  whichever version you come from. (The old version's message may name a
+  file with its own number, such as PeterPiperV4.3.bat: there is no such
+  file.) That
   first start installs once (about 5 minutes). The Desktop / Start-menu
   shortcut (Mac: PeterPiper in Applications) then starts the new folder.
   Your users, settings and runs are all there, and PeterPiper offers to

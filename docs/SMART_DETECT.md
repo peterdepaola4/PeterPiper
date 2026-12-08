@@ -230,7 +230,7 @@ Every movie done with smart detect carries a generated paragraph in its saved fi
 and its exported Methods text, of this form (numbers filled in per movie):
 
 > ROIs (nucleus, on Cy5) were outlined by AUTO-DETECT and selected with PeterPiper's
-> smart detect (4.5.0): of 58 outlined, 6 were shown to the analyst one by one (2 of
+> smart detect (4.5.1): of 58 outlined, 6 were shown to the analyst one by one (2 of
 > them spot checks drawn at random among those the rule was sure about) and the other
 > 52 were by a logistic regression (ridge penalty 1; kept at p >= 0.5; asked when
 > 0.25 < p < 0.75) on each ROI's log area, circularity, a flag for the outer 6 um of

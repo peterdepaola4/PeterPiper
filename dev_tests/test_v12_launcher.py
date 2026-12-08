@@ -581,7 +581,13 @@ def part_e():
 # ===================================================================== F
 def part_f():
     pl = T["pl"]
-    # fresh tree for the offer state
+    # 4.5.1: 1.0 was taken in (part E). Its install folder still holds the person's own
+    # settings files and nothing of PeterPiper's: it is found, but not offered again
+    ok("F 4.5.1: a version that was taken in is not offered again while only files that are "
+       "not PeterPiper's are left in its folder (before: the window came back at every start)",
+       A.to_offer(pl) == [] and any(f.version == (1, 0) and not A.has_work(f, pl)
+                                    for f in A.find(pl)), str(A.find(pl)))
+    mk(T["h10"] / "venv" / "pyvenv.cfg")        # something of it is there again
     left = A.to_offer(pl)
     A.set_dont_ask(left, pl.data)
     st = json.loads((pl.data / A.STATE_FILE).read_text())

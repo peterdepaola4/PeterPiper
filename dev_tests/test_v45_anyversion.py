@@ -233,10 +233,14 @@ def part_b():
             continue
         got = sorted(p.relative_to(dest).as_posix() for p in dest.rglob("*") if p.is_file())
         good = got == BUILT["files"] and listing(folder) == before
-        if good and not WIN:
+        # the Mac start file must stay runnable where the old version ran from a zip on a
+        # Mac at all: 4.0 and newer. (1.x from a zip was Windows only - on a Mac it was the
+        # app from a .dmg, which never unpacks this zip - and its unpacking drops the bit.)
+        runnable = not WIN and v.startswith("4.")
+        if good and runnable:
             good = os.access(dest / "PeterPiper.command", os.X_OK)
-        ok(f"B {tag}: every file of the release is there" + ("" if WIN else " (the .command "
-           "executable)") + "; its own folder is unchanged", good, f"{len(got)} files")
+        ok(f"B {tag}: every file of the release is there" + (" (the .command executable)"
+           if runnable else "") + "; its own folder is unchanged", good, f"{len(got)} files")
         starts = start_files(dest)
         if o["says_the_bat"]:
             ok(f"B {tag}: its message says 'Start it with the .bat in that folder' and it opens "
